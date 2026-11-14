@@ -68,10 +68,12 @@ impl Node {
     /// taken.
     pub(crate) async fn offer_blocklist(&self, statement: &bridge_core::Statement, now: i64) -> NodeResult<bool> {
         let network = self.network().ok_or_else(NodeError::not_found)?;
-        let state = self.with_core(|core| Arc::clone(&core.state))?;
+        // Only the named publishers - no snapshot of the state is held while the list is verified and stored (an
+        // append meanwhile would have to copy the whole state).
+        let named = self.with_core(|core| core.state.manifest().blocklists.clone())?;
         // Verified once, outside every lock (up to 10,000 entries); only the swap happens under it.
         let list = Blocklist::verify(statement, &network.net, now)?;
-        if !state.manifest().blocklists.as_ref().is_some_and(|named| named.contains(&list.publisher)) {
+        if !named.as_ref().is_some_and(|named| named.contains(&list.publisher)) {
             return Err(NodeError::forbidden("blocklist: the manifest does not name this publisher"));
         }
         let version = list.version;
@@ -110,6 +112,9 @@ impl Node {
             }
         }
         let named: Vec<Id> = state.manifest().blocklists.clone().unwrap_or_default();
+        // The snapshot goes before anything waits (store, peers): an append meanwhile would have to copy the whole
+        // state (`state_copies`; Windows CI, 14.11.2026 - the store's write made the window long enough).
+        drop(state);
         let keep: Vec<String> = named.iter().map(ToString::to_string).collect();
         let net = network.net.to_string();
         if let Err(error) = self.blocking(move |store| store.blocklists_retain(&net, &keep)).await {
