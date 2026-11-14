@@ -42,6 +42,8 @@ Knoten werden sauber gestoppt). Darin:
   öffentlicher Adresse öffnet keine Apps (er vertraut dem Tailscale-Proxy auf diesem PC).
 - Jeder Knoten läuft als eigener Prozess (`bridgecontroll node …`) mit Neustart nach Abstürzen; Einstellungen,
   Protokoll und Löschen über „⋯“. „Mit Windows starten“ unten links (aus, bis du es einschaltest).
+- **Einstellungen** (Startseite unten, Kopf jedes Dashboards): **Aussehen** mit Farb-Vorlagen (Standard, Wie Windows,
+  Nacht, Wald, Abendrot, Violett – nur die Farben ändern sich), Start mit Windows, Startmenü, Updates, App-Ordner.
 - **Adressen anderer Knoten** (Einstellungen je Knoten): welche Adressen der Knoten anruft, die ein anderer Knoten
   selbst gewählt hat – „Öffentlich“, „Öffentlich + Tailnet“ (**Standard** in BridgeControll: dazu die Tailscale-Bereiche
   100.64.0.0/10 und fd7a:115c:a1e0::/48, nötig, wenn die Knoten sich über Tailscale erreichen) oder „Alle (unsicher)“

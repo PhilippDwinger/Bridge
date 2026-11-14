@@ -76,9 +76,12 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
             Ok(svg) => Answer::json(200, &json!({"svg": svg})),
             Err(error) => Answer::error(400, &error),
         },
-        ["settings"] => match body.get("login_autostart").and_then(Value::as_bool) {
-            Some(enabled) => result(ops::set_login_autostart(app, enabled).map(|()| json!({"ok": true}))),
-            None => Answer::error(400, "login_autostart fehlt"),
+        ["settings"] => match (body.get("login_autostart").and_then(Value::as_bool), body.get("theme")) {
+            (Some(enabled), None) => result(ops::set_login_autostart(app, enabled).map(|()| json!({"ok": true}))),
+            (None, Some(theme)) => {
+                result(crate::appearance::save(&app.options.app_dir, theme.as_str().unwrap_or_default()))
+            }
+            _ => Answer::error(400, "login_autostart oder theme"),
         },
         ["startmenu"] => result(ops::set_startmenu(app).await),
         ["restore"] => result(crate::backup::restore(app, &body).await),

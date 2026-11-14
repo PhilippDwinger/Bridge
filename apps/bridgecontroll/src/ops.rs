@@ -1033,6 +1033,8 @@ pub async fn overview(app: &App) -> Value {
         },
         "public": crate::public::summary(app).await,
         "update": app.updater.status(),
+        "appearance": crate::appearance::view(&app.options.app_dir),
+        "app_dir": app.options.app_dir.display().to_string(),
     })
 }
 

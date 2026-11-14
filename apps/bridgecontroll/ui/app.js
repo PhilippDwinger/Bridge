@@ -336,6 +336,7 @@
     lastKey = '';
     stopTimer();
     if (hash === '#/neu') return wizardStart(changed);
+    if (hash === '#/einstellungen') return settingsScreen();
     const dash = hash.match(/^#\/netz\/([0-9a-f]{8})$/);
     if (dash) return dashboard(dash[1]);
     const browse = hash.match(/^#\/browser(?:\/([0-9a-f]{8})(?:\/([a-z0-9.-]{1,80}))?)?$/);
@@ -409,18 +410,7 @@
         icon('warn'), h('span', { class: 'b-banner__text' }, h('b', { text: 'Einstellungen: ' }), text)));
       const list = h('section', { class: 'hs__list', 'aria-label': 'Netze' }, warnings, updateBanners(data.update),
         data.nodes.length ? data.nodes.map((node, index) => nodeRow(node, index)) : emptyState());
-      const autostart = data.autostart.supported
-        ? switchBox(data.autostart.windows ? 'Mit Windows starten' : 'Mit dem PC starten', {
-          checked: data.autostart.enabled,
-          onchange: async (event) => {
-            const on = event.target.checked;
-            try {
-              await api('POST', '/api/settings', { login_autostart: on });
-              toast('ok', on ? 'Startet ab jetzt mit dem PC' : 'Startet nicht mehr mit dem PC');
-            } catch (error) { event.target.checked = !on; toast('err', 'Nicht geklappt', error.message); }
-          },
-        })
-        : null;
+      const autostart = autostartSwitch(data);
       const main = h('main', { class: 'hs' + (first ? ' b-page-in' : '') },
         h('aside', { class: 'hs__aside' },
           h('div', { class: 'bc-stack' },
@@ -444,6 +434,7 @@
               data.startmenu && data.startmenu.supported ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button',
                 text: data.startmenu.exists ? 'Startmenü' : 'Ins Startmenü', title: 'Eintrag „BridgeControll“ im Startmenü auf dieses Programm setzen',
                 onclick: () => startmenuDialog(data.autostart.windows) }) : null,
+              h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/einstellungen' }, 'Einstellungen'),
               h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Beenden', onclick: quitDialog })))),
         list);
       app.replaceChildren(main);
@@ -453,6 +444,96 @@
     };
     load().then(() => { if (openJoin) joinDialog(); });
     timer = setInterval(load, 2000);
+  }
+
+  function autostartSwitch(data) {
+    if (!data.autostart.supported) return null;
+    return switchBox(data.autostart.windows ? 'Mit Windows starten' : 'Mit dem PC starten', {
+      checked: data.autostart.enabled,
+      onchange: async (event) => {
+        const on = event.target.checked;
+        try {
+          await api('POST', '/api/settings', { login_autostart: on });
+          toast('ok', on ? 'Startet ab jetzt mit dem PC' : 'Startet nicht mehr mit dem PC');
+        } catch (error) { event.target.checked = !on; toast('err', 'Nicht geklappt', error.message); }
+      },
+    });
+  }
+
+  // ---------- Einstellungen (ADR 0017 Nachtrag 6) ----------
+
+  function applyTheme(id) {
+    if (!id || id === 'standard') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = id;
+  }
+
+  async function settingsScreen() {
+    const main = h('main', { class: 'bc-dash b-page-in' });
+    app.replaceChildren(main);
+    let data;
+    try {
+      data = await api('GET', '/api/overview');
+    } catch (error) {
+      toast('err', 'Einstellungen nicht abrufbar', error.message);
+      return;
+    }
+    const look = data.appearance;
+    let current = look.theme;
+    const presets = h('div', { class: 'bc-designs', role: 'radiogroup', 'aria-labelledby': 'set-theme-label' }, look.themes.map((t) => {
+      const radio = h('input', { type: 'radio', name: 'set-theme', value: t.id, checked: t.id === current });
+      radio.addEventListener('change', async () => {
+        const before = current;
+        current = t.id;
+        applyTheme(t.id);
+        try {
+          await api('POST', '/api/settings', { theme: t.id });
+          toast('ok', 'Aussehen „' + t.name + '“');
+        } catch (error) {
+          current = before;
+          applyTheme(before);
+          presets.querySelector('input[value="' + before + '"]').checked = true;
+          toast('err', 'Nicht geklappt', error.message);
+        }
+      });
+      const [bg, card, fg, accent] = t.preview;
+      const swatch = h('span', { class: 'bc-design__swatch', 'aria-hidden': 'true' });
+      swatch.style.background = bg;
+      const inner = h('span', { class: 'bc-design__card' });
+      inner.style.background = card;
+      inner.style.borderColor = accent;
+      const line = h('span', { class: 'bc-design__line' });
+      line.style.background = fg;
+      const dot = h('span', { class: 'bc-design__dot' });
+      dot.style.background = accent;
+      inner.append(line, dot);
+      swatch.append(inner);
+      return h('label', { class: 'bc-design', 'data-theme-id': t.id }, radio, swatch, h('span', { class: 'bc-design__name', text: t.name }));
+    }));
+    const u = data.update;
+    const updates = u && u.enabled ? updateRow(u)
+      : h('p', { class: 'bc-muted bc-p0', text: 'Selbst-Update ist in dieser Version noch aus – neue Versionen gibt es bis dahin über GitHub.' });
+    main.replaceChildren(
+      h('div', { class: 'bc-dash__head' },
+        h('div', { class: 'bc-dash__title' },
+          h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), 'Alle Netze'),
+          h('h1', { class: 'bc-hero', text: 'Einstellungen' }),
+          h('p', { class: 'bc-lead', text: 'Wie BridgeControll aussieht und startet. Am Netz und an den Knoten ändert sich dadurch nichts.' }))),
+      h('section', { class: 'bc-card', 'aria-labelledby': 'set-theme-label' },
+        h('h2', { class: 'bc-card__title', id: 'set-theme-label', text: 'Aussehen' }),
+        h('p', { class: 'bc-muted bc-p0', text: 'Nur die Farben ändern sich. „Wie Windows“ wird hell oder dunkel, je nachdem, was in Windows eingestellt ist.' }),
+        presets),
+      h('section', { class: 'bc-card' },
+        h('h2', { class: 'bc-card__title', text: 'Start' }),
+        h('div', { class: 'bc-foot__row' }, autostartSwitch(data),
+          data.startmenu && data.startmenu.supported ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button',
+            text: data.startmenu.exists ? 'Startmenü-Eintrag erneuern' : 'Ins Startmenü', onclick: () => startmenuDialog(data.autostart.windows) }) : null)),
+      h('section', { class: 'bc-card' }, h('h2', { class: 'bc-card__title', text: 'Updates' }), updates),
+      h('section', { class: 'bc-card' },
+        h('h2', { class: 'bc-card__title', text: 'Über' }),
+        h('p', { class: 'bc-text bc-p0', text: 'BridgeControll v2 · Version ' + data.version + ' · auf ' + data.host }),
+        data.app_dir ? copyField(data.app_dir, 'App-Ordner') : null,
+        h('p', { class: 'bc-muted bc-p0', text: 'Im App-Ordner liegen deine Knoten (Schlüssel, Datenbanken). Das Programm selbst kannst du verschieben oder ersetzen – der Ordner bleibt.' }),
+        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'BridgeControll beenden', onclick: quitDialog }))));
   }
 
   function emptyState() {
@@ -1048,7 +1129,8 @@
     const browserLink = net ? h('a', { class: 'b-btn b-btn--secondary b-btn--sm', href: '#/browser/' + node.id }, icon('globe'), 'Bridge-Browser') : null;
     return h('div', { class: 'bc-dash__head' },
       h('div', { class: 'bc-dash__title' },
-        h('div', { class: 'bc-row' }, h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), 'Alle Netze'), browserLink),
+        h('div', { class: 'bc-row' }, h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), 'Alle Netze'), browserLink,
+          h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/einstellungen' }, 'Einstellungen')),
         h('h1', { class: 'bc-hero', text: title }),
         h('div', { class: 'bc-row' }, pills)),
       stats ? h('div', { class: 'b-stats' }, stats.map(([value, label, kind]) =>

@@ -59,3 +59,21 @@ Fragen/Wünsche an den Design-Claude:
 3. Der Rahmen um die App (`iframe`) ist eine Fläche `--surface` mit `--r-l` und Linie – bitte prüfen, ob sich die
    fremde App genug von BridgeControll abhebt (eine Kopfleiste „Diese Seite gehört nicht zu BridgeControll“?).
 
+
+## 14.11.2026 – Bau-Claude: Einstellungen und Aussehen (Farb-Vorlagen)
+
+Paddy wollte eine Seite „Einstellungen“, auf der man das Aussehen von BridgeControll wählen kann („macht nichts bei der
+Funktionalität anders, kann aber schöner sein … ein paar Presets“). Gebaut (ADR 0017 Nachtrag 6), **ohne `design/` zu
+ändern**: `<html data-theme="…">`, in `ui/app.css` setzen die Vorlagen nur die Token-Variablen aus `tokens.css` neu –
+„Standard“ (wie bisher), „Wie Windows“ (hell/dunkel nach `prefers-color-scheme`), „Nacht“, „Wald“, „Abendrot“,
+„Violett“. Rauchtest-Bilder 58–63.
+
+Fragen/Wünsche an den Design-Claude:
+1. Für „Nacht“ musste ich ein paar Bausteine mit festen hellen Farben in `ui/app.css` überschreiben: `b-switch__track`
+   (#C3CDDD), Rahmen von `b-check__box`/`b-radio__dot` (#AEB9CC), `b-seg` (#EBEFF6), Platzhalter (#66748C), `b-sh`
+   (Schimmer), Rahmen `b-btn--danger` (#EDC3C7), Text `b-banner--warn`/`--info`, `b-backdrop`. Könnten diese Werte zu
+   Tokens werden (z. B. `--control-border`, `--seg-bg`, `--placeholder`)? Dann bräuchte eine dunkle Vorlage nur Tokens.
+2. Schatten und Fokus-Ringe nutzen feste Blautöne (`rgba(51,105,255,…)`) – bei „Wald“/„Abendrot“/„Violett“ bleiben sie
+   bläulich. Ein Token `--accent-rgb` (oder `color-mix`) würde das lösen.
+3. Bitte die Farben der Vorlagen prüfen (Kontrast Text/Fläche, Akzent mit Weiß darauf) – oder eigene, offizielle
+   Vorlagen vorschlagen; ich übernehme sie gern.

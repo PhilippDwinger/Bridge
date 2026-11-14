@@ -688,6 +688,31 @@ def main():
             shot("41-netz-wiederherstellen", dialog=True)
             page.click(".b-form button:has-text('Abbrechen')")
 
+            # Einstellungen → Aussehen (ADR 0017 Nachtrag 6): the presets change only the colors.
+            page.goto(base + "/#/einstellungen")
+            page.wait_for_selector("label[data-theme-id='nacht']")
+            shot("58-einstellungen")
+            plain = lambda name: page.screenshot(path=os.path.join(args.shots, name + ".png"), full_page=True)
+            for number, theme in ((59, "nacht"), (60, "wald"), (61, "abendrot"), (62, "violett")):
+                page.goto(base + "/#/einstellungen")
+                page.wait_for_selector(f"label[data-theme-id='{theme}']")
+                page.click(f"label[data-theme-id='{theme}']")
+                page.wait_for_function(f"document.documentElement.dataset.theme === '{theme}'")
+                if theme == "nacht":
+                    page.wait_for_timeout(700)
+                    plain("59-einstellungen-nacht")
+                    number = None
+                page.goto(base + "/" + owner_hash)
+                page.wait_for_selector("h2:has-text('Knoten')", timeout=30000)
+                page.wait_for_timeout(700)
+                plain(f"{number or 63}-dashboard-{theme}")
+            page.reload()
+            page.wait_for_selector("h2:has-text('Knoten')", timeout=30000)
+            assert page.evaluate("document.documentElement.dataset.theme") == "violett", "kept and served with the page"
+            page.goto(base + "/#/einstellungen")
+            page.click("label[data-theme-id='standard']")
+            page.wait_for_function("document.documentElement.dataset.theme === undefined")
+
             page.evaluate("fetch('/api/quit', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})")
             browser.close()
         process.wait(timeout=30)

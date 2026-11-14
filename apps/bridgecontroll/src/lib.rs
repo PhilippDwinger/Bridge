@@ -16,6 +16,7 @@
 //! `bridge-core`, `bridge-transport` (HTTP client to the local nodes) and the node program's library.
 
 pub mod api;
+pub mod appearance;
 pub mod assets;
 pub mod autostart;
 pub mod backup;

@@ -436,7 +436,13 @@ async fn checked(app: &App, request: Request<Incoming>) -> Answer {
         return api::route(app, &Call { method: &method, path: &path, query: &query, body: &body }).await;
     }
     match assets::get(&path) {
-        Some(asset) if method == Method::GET => Answer { page: path == "/", ..Answer::asset(asset) },
+        Some(asset) if method == Method::GET && path == "/" => {
+            // The start page carries the chosen colors (ADR 0017 Nachtrag 6) - no flash of the default ones.
+            let theme = crate::appearance::load(&app.options.app_dir);
+            let body = Bytes::from(crate::appearance::page(asset.bytes, theme));
+            Answer { page: true, body, ..Answer::asset(asset) }
+        }
+        Some(asset) if method == Method::GET => Answer::asset(asset),
         _ => Answer::error(404, "Nicht gefunden"),
     }
 }

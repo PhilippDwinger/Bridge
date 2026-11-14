@@ -198,6 +198,22 @@
   2. **Logos** aus dem Entwurf „Bridge 4 Design“ (Board L) in `ui/logo/` (nicht in `design/`, das gehört dem
      Design-Claude): B01 Bildmarke mit „4“-Sticker, B02 „br.4“ auf der Startseite, B07 App-Kachel als Favicon und
      Programm-Symbol, Z04 klein. Die „4“ ist als Pfad gesetzt (Sora 700), damit sie auch in `<img>` stimmt.
+- **Nachtrag 6 (Einstellungen und Aussehen, 14.11.2026)** – Paddy: „ein Settings-Tab, wo man auch das Design von
+  BridgeControll ändern kann. Das macht nichts bei der Funktionalität anders, aber kann schöner sein … ein paar
+  Presets.“
+  1. **Seite „Einstellungen“** (`#/einstellungen`, Knopf auf der Startseite unten und im Kopf jedes Dashboards): Aussehen, Start
+     (mit Windows starten, Startmenü), Updates (automatisch, jetzt suchen), Über (Version, App-Ordner). Die Schalter
+     sind dieselben wie bisher unten links – nur gesammelt.
+  2. **Aussehen = Farb-Vorlagen** (nur Farben; Schriften, Abstände und alle Bausteine bleiben): „Standard“ (Bridge-Blau,
+     wie bisher), „Wie Windows“ (hell oder dunkel nach der Windows-Einstellung), „Nacht“ (dunkel), „Wald“, „Abendrot“,
+     „Violett“. Technik: `<html data-theme="…">`, die Vorlagen setzen nur die Token-Variablen aus `design/tokens.css`
+     neu (in `ui/app.css`; `design/` bleibt unberührt). Für „Nacht“ bekommen die wenigen Bausteine mit festen hellen
+     Farben (Schalter-Spur, Segment-Hintergrund, Rahmen von Häkchen/Radio, Platzhalter, Ladeschimmer) dunkle Werte –
+     Frage an den Design-Claude in `design/FRAGEN.md`.
+  3. Gespeichert in `<App-Ordner>/appearance.json` (`{"theme": "<id>"}`, ≤ 4 KiB; Unbekanntes → „Standard“). Die
+     Seite kommt gleich mit `data-theme` aus dem Programm (kein Aufblitzen); die ID stammt nur aus der festen Liste.
+     API: `GET /api/overview` → `appearance: {theme, themes: [{id, name, preview}]}`, `POST /api/settings`
+     `{"theme": "<id>"}` (Unbekanntes → 400). Die Anmelde-Seite bleibt „Standard“.
 - **Folgen**:
   - Phase 3 hat ihr „per Klick“: Assistent, Beitritt per Link, Siegeln/Entziehen, Sperren, Einladungen mit QR-Code.
   - Getestet: Steuer-API mit echten Knoten-Prozessen (erstellen → beitreten → siegeln → Stufe sichtbar → Mitglied
