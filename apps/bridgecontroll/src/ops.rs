@@ -1209,6 +1209,7 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
                 "name": hosted.name,
                 "version": hosted.version,
                 "hosts": hosted.hosts.len(),
+                "host_ids": hosted.hosts.iter().map(Id::as_str).collect::<Vec<_>>(),
                 "owner": hosted.owner.as_str(),
                 "state": hosted.state,
                 "banned": state.is_banned(&hosted.app, now),

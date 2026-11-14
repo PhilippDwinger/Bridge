@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bridge_core::Id;
-use bridge_core::app::{MAX_APP_BYTES, MAX_APP_DESCRIPTION_CHARS, MAX_APP_FILES, MAX_APP_NAME_CHARS, check_path};
+use bridge_core::app::{
+    MAX_APP_BYTES, MAX_APP_DESCRIPTION_CHARS, MAX_APP_FILES, MAX_APP_HOSTS, MAX_APP_NAME_CHARS, check_path,
+};
 use bridge_net::names::check_name;
 use bridge_net::statements::check_text;
 use bridge_net::{Service, Services, is_web_host};
@@ -425,6 +427,78 @@ pub async fn delete(app: &App, id: &str, body: &Map<String, Value>) -> Result<Va
     let names = patient(|| bridge_node_cli::apps::delete(&dir, &app_id, Some(&url))).await?;
     crate::templates::forget(&dir, &app_id);
     Ok(json!({"ok": true, "app": app_id.as_str(), "names": names}))
+}
+
+/// `POST /api/nodes/<owner>/app-hosts` `{"app","hosts":[…]}` (docs/07 §8a "Mithosten"): a new version of an own app
+/// with the same files and the chosen hosts. The owner node always stays a host; every other host needs a `web` seal.
+pub async fn change_hosts(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
+    let entry = entry_of(app, id).await?;
+    admin_client(app, &entry)?;
+    let dir = app.node_dir(&entry);
+    let app_id = Id::parse(text(body, "app").trim()).map_err(|_| "keine App-ID".to_owned())?;
+    let list = body.get("hosts").and_then(Value::as_array).ok_or("hosts: eine Liste von Knoten-IDs")?;
+    if list.len() > MAX_APP_HOSTS {
+        return Err(format!("Höchstens {MAX_APP_HOSTS} Hosts je App."));
+    }
+    let mut wanted: Vec<Id> = Vec::with_capacity(list.len() + 1);
+    for value in list {
+        let host = value.as_str().and_then(|text| Id::parse(text).ok()).ok_or("hosts: keine Knoten-ID")?;
+        if !wanted.contains(&host) {
+            wanted.push(host);
+        }
+    }
+    if bridge_node_cli::backup::app_of(&dir).as_ref() == Some(&app_id) {
+        return Err("Das Owner-Backup verwaltet BridgeControll selbst (es liegt auf allen Web-Hosts).".into());
+    }
+    let keys = crate::moderation::app_keys(&dir).await;
+    if !keys.iter().any(|key| key["id"] == json!(app_id.as_str())) {
+        return Err("Diese App hat ihren Schlüssel nicht im Ordner des Owner-Knotens – ihre Hosts wählt, wer den \
+                    Schlüssel hat."
+            .into());
+    }
+    // The owner node stays a host; every other one needs a `web` seal (checked in the network as this PC sees it).
+    {
+        let cache = app.poller.cache(&entry.id);
+        let cache = cache.read().await;
+        let owner = cache.info.as_ref().map(|info| info.card.id().clone()).ok_or("Der Owner-Knoten läuft nicht.")?;
+        let state = &cache.net.as_ref().ok_or("Der Owner-Knoten lädt noch das Log.")?.state;
+        if !wanted.contains(&owner) {
+            wanted.insert(0, owner.clone()); // the new hosts fetch the files from it
+        }
+        if wanted.len() > MAX_APP_HOSTS {
+            return Err(format!("Höchstens {MAX_APP_HOSTS} Hosts je App."));
+        }
+        let now = now_ms();
+        if let Some(host) = wanted.iter().find(|host| *host != &owner && !is_web_host(state, host, now)) {
+            return Err(format!(
+                "Knoten {} hat kein Siegel mit „Apps (web)“ – erst neu siegeln (Dienst „Apps (web)“ anhaken).",
+                host.as_str().chars().take(12).collect::<String>()
+            ));
+        }
+    }
+    let hosted_dir = dir.clone();
+    let current = tokio::task::spawn_blocking(move || bridge_node::admin::hosted_apps(&hosted_dir, 1000))
+        .await
+        .map_err(|e| e.to_string())??
+        .into_iter()
+        .find(|hosted| hosted.app == app_id)
+        .ok_or("Diese App liegt nicht (mehr) auf dem Owner-Knoten.")?;
+    let add: Vec<Id> = wanted.iter().filter(|host| !current.hosts.contains(host)).cloned().collect();
+    let remove: Vec<Id> = current.hosts.iter().filter(|host| !wanted.contains(host)).cloned().collect();
+    if add.is_empty() && remove.is_empty() {
+        return Ok(json!({"ok": true, "changed": false, "hosts": ids(&current.hosts)}));
+    }
+    let url = entry.local_url();
+    let done =
+        patient(|| bridge_node_cli::apps::change_hosts(&dir, &app_id, add.clone(), remove.clone(), Some(&url))).await?;
+    Ok(json!({
+        "ok": true, "changed": true, "version": done.version, "hosts": ids(&done.hosts),
+        "unreached": ids(&done.unreached),
+    }))
+}
+
+fn ids(list: &[Id]) -> Vec<&str> {
+    list.iter().map(Id::as_str).collect()
 }
 
 #[cfg(test)]

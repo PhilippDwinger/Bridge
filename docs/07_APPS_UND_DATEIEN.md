@@ -305,6 +305,15 @@ Owner-Knotens **„Neue Version“** (Version + 1, dieselben Hosts). Dahinter di
 - *Phase 8*: Ist das Netz öffentlich, zeigt jede Website mit Namen die Adresse und **„Öffentlich“** (`<öffentliche
   Adresse>/web/<name>/` – mit Bridge Login, docs/11 §9). Eigene Apps (Schlüssel im Ordner) haben **„Löschen“** statt
   „Sperren“ (§10); „Sperren“ bleibt für fremde Apps.
+- **Mithosten** (15.11.2026, Paddy: „wie kann ein anderer Knoten eine Website mithosten?“): je eigene App
+  **„Hosts“** → Dialog mit allen Knoten des Netzes. Wählbar ist jeder Knoten mit Siegel samt Dienst `web` (sonst der
+  Hinweis, ihn erst mit „Apps (web)“ zu siegeln); der **Owner-Knoten bleibt immer Host** (von ihm holen die neuen
+  Hosts die Dateien, und nur so bleibt die Website hier im Dashboard). Speichern = §8 `app hosts`: neue Version mit
+  denselben Dateien und den gewählten Hosts (höchstens 64); neue Hosts holen alles selbst (§4), abgewählte hören auf.
+  `POST /api/nodes/<owner>/app-hosts {"app","hosts":[…]}` – nur Owner, nur Apps mit Schlüssel im Ordner, nicht das
+  Owner-Backup (docs/12 §10); IDs geprüft, doppelte zählen einmal. Mehr Hosts heißt: die Website ist auch erreichbar,
+  wenn ein PC aus ist, der Bridge-Browser anderer PCs findet mehr Quellen, und `builtin:records` läuft auf jedem Host
+  (Einträge über das Ereignis-Log, docs/13 §4).
 
 ## 9. Grenzen und offene Punkte von Phase 4a
 - Kein `Range` und kein `If-None-Match` beim Ausliefern (der `ETag` ist da; Videos spielen, Springen geht noch nicht).

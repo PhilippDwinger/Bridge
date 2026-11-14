@@ -1274,6 +1274,8 @@
             onclick: (event) => templateEdit(id, data, key, event.currentTarget) }) : null,
           !a.banned && own && !key.template ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Neue Version',
             onclick: () => siteDialog(id, data, key) }) : null,
+          !a.banned && own && a.state === 'serving' ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Hosts',
+            onclick: () => hostsDialog(id, data, a) }) : null,
           own ? h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: 'Löschen', onclick: () => deleteSiteDialog(id, a) })
             : (a.banned ? null : h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: 'Sperren',
               onclick: () => banDialog(id, a.id, a.name || 'diese App', true) })))); }) : [h('p', { class: 'bc-empty-line', text: data.app_keys.length
@@ -1565,6 +1567,34 @@
       action = h('p', { class: 'bc-muted bc-p0', text: 'Bridge Login braucht eine öffentliche Adresse – erst „Öffentlich machen“.' });
     }
     return h('div', { class: 'bc-stack--tight', id: 'abilities' }, h('h2', { class: 'bc-h2', text: 'Was kann mein Netz?' }), rows, action);
+  }
+
+  // Mithosten (docs/07 §8a): which nodes of the network serve this website; the owner node always stays a host.
+  function hostsDialog(ownerId, data, a) {
+    const current = a.host_ids || [];
+    const boxes = [];
+    const order = (n) => (n.self ? 0 : current.includes(n.id) ? 1 : 2);
+    const rows = data.nodes.slice().sort((x, y) => order(x) - order(y) || (x.name || x.id).localeCompare(y.name || y.id)).map((n) => {
+      const st = n.standing || {};
+      const web = !st.banned && typeof st.level === 'number' && st.level >= 1 && (st.services || []).includes('web');
+      const now = n.self || current.includes(n.id);
+      const box = checkBox(n.name || short(n.id), { value: n.id, checked: now, disabled: n.self || (!web && !now) });
+      boxes.push(box);
+      const hint = n.self ? 'Owner-Knoten – bleibt immer Host'
+        : !web ? (now ? 'Siegel ohne „Apps (web)“ – abwählen' : 'braucht ein Siegel mit „Apps (web)“')
+          : (now ? 'Host' : 'kann mithosten');
+      return h('div', { class: 'bc-row bc-row--between', 'data-host': n.id }, box, h('span', { class: 'bc-muted', text: hint }));
+    });
+    const body = [h('div', { class: 'bc-stack--tight' }, rows),
+      h('p', { class: 'bc-muted bc-p0', text: 'Ein Knoten kann mithosten, wenn du ihn mit dem Dienst „Apps (web)“ gesiegelt hast (bei „Knoten“ → „Neu siegeln“). Er holt sich die Dateien selbst; danach bleibt die Website erreichbar, auch wenn ein PC aus ist.' })];
+    formDialog('Hosts von „' + (a.name || short(a.id)) + '“', 'Diese Knoten liefern die Website aus – für den Bridge-Browser jedes Mitglieds und, bei Vorlagen, mit allen Einträgen.', body, 'Speichern', async () => {
+      const hosts = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
+      const result = await api('POST', '/api/nodes/' + ownerId + '/app-hosts', { app: a.id, hosts });
+      toast('ok', result.changed ? 'Hosts gespeichert' : 'Nichts geändert',
+        result.changed ? 'Version ' + result.version + ' – neue Hosts holen die Dateien in den nächsten Sekunden.' : null);
+      refresh();
+      return true;
+    }, { wide: true });
   }
 
   // Owner backup (docs/12 §10): when it was last saved, on how many hosts; "Jetzt sichern".
