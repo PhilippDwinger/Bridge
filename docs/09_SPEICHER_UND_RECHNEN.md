@@ -37,6 +37,35 @@ verschiedene Knoten).
   Grenze §9). Reichen die Knoten nicht, bricht das Speichern ab (fail closed), statt Stücke zu häufen.
 - **Verlängern**: Der Besitzer heftet seine Stücke vor Ablauf erneut an (`renew`, wieder bis 30 Tage).
 
+## 4a. Speicher freigeben (Anbieter-Seite, 14.11.2026)
+Paddy: „Der Client soll einstellen können, wie viel Speicher er freigeben will. Aber es soll auch ein Minimum geben,
+damit kein Speicher nur so wenig annimmt, dass keine Daten voll gespeichert werden können.“
+- **Wo die Daten liegen**: im Ordner des Knotens, `<Daten-Ordner>/blobs/` – bei BridgeControll
+  `%APPDATA%\BridgeControll2\nodes\<knoten>\blobs\` (Windows) bzw. `~/.local/share/bridgecontroll2/nodes/…`. Jede Datei
+  ist ein Blob mit seiner Inhalts-ID als Namen; welche Blobs wem gehören, steht in der Datenbank `node.db` daneben. Ein
+  Speicher-Knoten bekommt nur **Stücke** (§2) von **verschlüsselten** Dateien: Er kann sie nicht lesen und aus einem
+  Stück allein nichts zusammensetzen. Dazu kommen die Dateien der Websites, die der Knoten hostet (07 §4), und
+  Proben-Blobs der Wächter (§6).
+- **Wie viel**: die Obergrenze für alle Blobs des Knotens (`BlobLimits::max_node_bytes`, Kommandozeile
+  `--storage-gib <n>`, Standard 20 GiB wie bisher). **Mindestens 2 GiB** (= 32 Stücke der größten Art, 64 MiB, §2) –
+  kleinere Werte lehnt der Knoten beim Start ab, BridgeControll schon im Formular; höchstens 65.536 GiB und nie mehr,
+  als auf dem Laufwerk frei ist (zuzüglich dem, was der Knoten schon belegt).
+- **Nie die Platte voll**: Unabhängig von der Grenze nimmt der Knoten einen **neuen** Blob nur an, wenn danach auf dem
+  Laufwerk noch **1 GiB** frei bleibt (sonst `429 QUOTA_EXCEEDED`, wie „Knoten voll“). Ein Blob wird bei `begin` ganz
+  reserviert (07 §1) – ein Stück liegt also ganz oder gar nicht auf einem Knoten.
+- **Platz ansagen**: `GET /v4/storage/space` (ohne Anmeldung, Lese-Grenze je Adresse) →
+  `{"total","used","free","min_free_disk","max_shard"}` in Bytes; `free` = kleiner von (Grenze − belegt) und
+  (frei auf dem Laufwerk − 1 GiB). So wählt ein Client nur Knoten, auf die sein Stück passt.
+- **Client (SDK `storage::store`/`repair`)**: fragt vor dem Hochladen jeden Kandidaten nach seinem Platz (je 5 s,
+  höchstens 64 Kandidaten); wer nicht antwortet oder zu wenig frei hat, fällt weg. Reichen die übrigen nicht für
+  `k + m` verschiedene Knoten auf verschiedenen Rechnern, bricht das Speichern **vor dem ersten Stück** ab (fail
+  closed, Meldung nennt die Zahlen). Lehnt ein Knoten ein Stück trotzdem ab (inzwischen voll), nimmt der Client den
+  nächsten passenden Kandidaten – die Datei wird ganz gespeichert oder gar nicht.
+- **BridgeControll**: je Knoten **„Speicher fürs Netz“** (Menü „⋯“ und Kasten „Was kann mein Netz?“): belegt / Grenze,
+  frei auf dem Laufwerk, der Ordner; die Grenze in GB einstellen (2 GB bis frei); der Knoten startet dafür neu. Ist
+  der Knoten noch kein Speicher-Knoten: beim Owner-Knoten dieses PCs „Als Speicher-Knoten siegeln“ (neues Siegel mit
+  seinen Diensten + `storage`, Stufe bleibt), sonst der Hinweis, den Knoten-Ausweis an den Owner zu schicken.
+
 ## 5. Proben des Besitzers (Audit)
 Je Stück: die Hash-Liste vom Knoten (geprüft gegen die Blob-ID), dann **ein zufälliger Teil** (`/v4/blob/get`), geprüft
 gegen seinen Hash. Ergebnis je Stück: `ok`, `missing` (nicht erreichbar oder nicht da) oder `false` (falsche Daten).
@@ -66,6 +95,7 @@ lange lesbar, wie `k` Stücke da sind.
 | Endpunkt | Eingabe | Antwort |
 |---|---|---|
 | `POST /v4/storage/probe` | signierte Anfrage eines Wächters, op `storage-probe`, Body `{"data":"<b64, ≤40 KB>"}` | `{"blob":"<id>"}` |
+| `GET /v4/storage/space` | – | `{"total","used","free","min_free_disk","max_shard"}` (Bytes, §4a) |
 Alles andere sind die Blob-Endpunkte von 07 §7.
 
 ## 9. Grenzen und offene Punkte (Speicher)

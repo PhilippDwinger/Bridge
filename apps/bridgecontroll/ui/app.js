@@ -11,6 +11,8 @@
   const toasts = document.getElementById('toasts');
   let timer = null;
   let lastRoute = '';
+  // Counts the screens shown: an answer that arrives after the screen changed is dropped (it would cover the new one).
+  let routeGen = 0;
   let lastKey = '';
   let overviewData = null;
   // The page's CSP lists the node readers it may frame as they were when it loaded (docs/08 §12): after this page
@@ -334,6 +336,7 @@
     const changed = hash !== lastRoute;
     lastRoute = hash;
     lastKey = '';
+    routeGen += 1;
     stopTimer();
     if (hash === '#/neu') return wizardStart(changed);
     if (hash === '#/einstellungen') return settingsScreen();
@@ -439,8 +442,12 @@
         list);
       app.replaceChildren(main);
     };
+    const gen = routeGen;
     const load = async () => {
-      try { render(await api('GET', '/api/overview')); } catch (error) { if (!lastKey) toast('err', 'Status nicht abrufbar', error.message); }
+      try {
+        const data = await api('GET', '/api/overview');
+        if (gen === routeGen) render(data);
+      } catch (error) { if (gen === routeGen && !lastKey) toast('err', 'Status nicht abrufbar', error.message); }
     };
     load().then(() => { if (openJoin) joinDialog(); });
     timer = setInterval(load, 2000);
@@ -642,6 +649,7 @@
       h('p', { text: (node.net ? node.net.name : node.net_name || 'Netz') + ' · ' + (node.role === 'owner' ? 'Owner-Knoten' : 'Knoten') }),
       h('div', { class: 'bc-stack--tight' },
         h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Einstellungen', onclick: () => { close(); settingsDialog(node); } }),
+        h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Speicher fürs Netz', onclick: (event) => storageDialog(node, event.currentTarget, close) }),
         h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Protokoll', onclick: () => { close(); logDialog(node); } }),
         h('button', { class: 'b-btn b-btn--danger', type: 'button', text: 'Löschen', onclick: () => { close(); deleteDialog(node); } })),
       h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--ghost', type: 'button', text: 'Schließen', onclick: () => close() }))));
@@ -710,6 +718,80 @@
       refresh();
       return true;
     });
+  }
+
+  // ---------- Speicher fürs Netz (docs/09 §4a) ----------
+
+  function gbText(bytes) {
+    const gb = bytes / 1073741824;
+    return (gb >= 10 ? Math.round(gb).toString() : gb.toFixed(1).replace('.', ',')) + ' GB';
+  }
+
+  async function storageDialog(node, button, closeMenu) {
+    const info = await act(button, () => api('GET', '/api/nodes/' + node.id + '/storage'));
+    if (!info) return;
+    if (closeMenu) closeMenu();
+    const tooFull = info.max_gib < info.min_gib;
+    const amount = h('input', { class: 'b-input b-input--mono', type: 'number', inputmode: 'numeric', min: String(info.min_gib),
+      max: String(Math.max(info.min_gib, info.max_gib)), step: '1', value: String(info.limit_gib), disabled: tooFull });
+    let usage;
+    if (typeof info.used === 'number') {
+      const fill = h('span', { class: 'b-bar__fill' });
+      fill.style.width = Math.min(100, Math.round((info.used / (info.limit_gib * 1073741824)) * 100)) + '%';
+      usage = h('div', { class: 'bc-stack--tight', id: 'storage-usage' },
+        h('div', { class: 'b-barhead' }, h('span', { text: 'Belegt' }), h('b', { text: gbText(info.used) + ' von ' + info.limit_gib + ' GB' })),
+        h('div', { class: 'b-bar', role: 'img', 'aria-label': gbText(info.used) + ' von ' + info.limit_gib + ' GB belegt' }, fill));
+    } else {
+      usage = h('p', { class: 'bc-muted bc-p0', text: 'Der Knoten läuft gerade nicht – wie viel belegt ist, steht hier, sobald er läuft.' });
+    }
+    const services = (node.me && node.me.services) || [];
+    const statusBox = h('div', { class: 'bc-stack--tight' });
+    const showStatus = (isStorage) => {
+      if (isStorage) {
+        statusBox.replaceChildren(h('p', { class: 'bc-p0' }, pill('ok', 'Speicher-Knoten'), ' Das Netz legt hier Stücke von Dateien ab.'));
+      } else if (node.role === 'owner') {
+        const seal = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Als Speicher-Knoten siegeln' });
+        seal.addEventListener('click', async () => {
+          const done = await act(seal, () => api('POST', '/api/nodes/' + node.id + '/storage-seal', {}), 'Der Knoten ist Speicher-Knoten');
+          if (done) { showStatus(true); refresh(); }
+        });
+        statusBox.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: 'Noch kein Speicher-Knoten: Erst mit dem Dienst „Speicher“ im Siegel legt das Netz hier Stücke ab. Als Owner kannst du ihn gleich siegeln (Stufe und Dienste bleiben, ein Eintrag im Transparenz-Log).' }),
+          h('div', { class: 'bc-row' }, seal));
+      } else {
+        statusBox.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: 'Noch kein Speicher-Knoten. Das entscheidet der Owner des Netzes: Schick ihm den Knoten-Ausweis dieses Knotens – er siegelt ihn mit „Speicher“.' }));
+      }
+    };
+    showStatus(services.includes('storage'));
+    const hint = tooFull
+      ? 'Auf dem Laufwerk ist zu wenig frei (' + gbText(info.disk_free || 0) + '): Ein Knoten gibt mindestens ' + info.min_gib + ' GB, und 1 GB bleibt immer für den PC.'
+      : 'Mindestens ' + info.min_gib + ' GB – sonst passen keine ganzen Stücke von Dateien. Höchstens ' + info.max_gib + ' GB' +
+        (typeof info.disk_free === 'number' ? ' (frei auf dem Laufwerk: ' + gbText(info.disk_free) + '; 1 GB bleibt immer für den PC).' : '.') +
+        (info.limit_gib > info.max_gib ? ' Eingestellt ist mehr, als frei ist: Der Knoten nimmt nur Stücke an, solange 1 GB frei bleibt.' : '');
+    const body = [
+      h('p', { class: 'bc-muted bc-p0', text: 'So viel Platz gibt „' + node.name + '“ dem Netz: für verschlüsselte Stücke von Dateien anderer Mitglieder und für die Websites, die er hostet. Lesen kann der Knoten davon nichts – jedes Stück ist nur ein Teil einer verschlüsselten Datei.' }),
+      usage,
+      field('storage-gib', 'Platz fürs Netz (GB)', amount, hint),
+      h('div', { class: 'bc-stack--tight' }, h('span', { class: 'b-flabel', text: 'Hier liegen die Daten' }), copyField(info.folder, 'Ordner der Daten')),
+      statusBox,
+    ];
+    formDialog('Speicher fürs Netz', null, body, 'Speichern', async () => {
+      setFieldError('storage-gib', null);
+      const gib = Number(amount.value);
+      if (!Number.isInteger(gib)) {
+        setFieldError('storage-gib', 'Bitte eine ganze Zahl (GB).');
+        return false;
+      }
+      if (gib === info.limit_gib) return true;
+      try {
+        const result = await api('POST', '/api/nodes/' + node.id + '/storage', { gib });
+        toast('ok', 'Gespeichert', result.restarted ? 'Der Knoten startet mit ' + gib + ' GB neu.' : null);
+        refresh();
+        return true;
+      } catch (error) {
+        setFieldError('storage-gib', error.message);
+        return false;
+      }
+    }, { wide: true });
   }
 
   function logDialog(node, path) {
@@ -1081,6 +1163,7 @@
 
   function dashboard(id) {
     let search = '';
+    const gen = routeGen;
     const load = async () => {
       try {
         const data = await api('GET', '/api/nodes/' + id + '/dashboard' + (search ? '?q=' + encodeURIComponent(search) : ''));
@@ -1088,6 +1171,7 @@
           await loadReports(id, false);
           data.reports = reportState.data;
         }
+        if (gen !== routeGen) return;
         const key = JSON.stringify(data, (k, v) => (k === 'age_ms' || k === 'retry_in_ms' ? undefined : v));
         if (key !== lastKey) {
           lastKey = key;
@@ -1103,7 +1187,7 @@
         const ageEl = document.getElementById('head-age');
         if (ageEl && data.net && data.net.head) ageEl.textContent = 'letzter Kopf vor ' + age(data.net.head.age_ms);
       } catch (error) {
-        if (!lastKey) {
+        if (gen === routeGen && !lastKey) {
           app.replaceChildren(h('main', { class: 'bc-dash' }, h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), 'Alle Netze'),
             h('div', { class: 'b-empty' }, h('h3', { text: 'Nicht gefunden' }), h('p', { text: error.message }))));
           lastKey = 'error';
@@ -1463,7 +1547,9 @@
       const [kind, text] = looks[a.status] || looks.red;
       return h('div', { class: 'bc-stack--tight', 'data-ability': a.key },
         h('div', { class: 'bc-row bc-row--between' }, h('b', { text: a.name }), pill(kind, text)),
-        h('p', { class: 'bc-muted bc-p0', text: a.have + ' von ' + a.green + ' · braucht ' + a.needs }));
+        h('p', { class: 'bc-muted bc-p0', text: a.have + ' von ' + a.green + ' · braucht ' + a.needs }),
+        a.key === 'storage' && data.node ? h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button',
+          text: 'Speicher fürs Netz', onclick: (event) => storageDialog(data.node, event.currentTarget) })) : null);
     });
     const login = data.login || {};
     let action = null;

@@ -200,6 +200,7 @@ impl Node {
                 };
                 let list = HashList::new(size, list)?;
                 list.check(&id)?;
+                self.disk_room(size).await?;
                 let (key, holder, owner) = (key.clone(), holder.clone(), owner.clone());
                 self.blocking(move |store| {
                     let blob = NewBlob { id: &key, size, hashes: list.hashes() };

@@ -29,6 +29,12 @@ const MAX_CONFIG_BYTES: usize = 1024 * 1024;
 pub const MAX_NAME_CHARS: usize = 64;
 /// Lowest port a node may use (no privileged ports).
 pub const MIN_PORT: u16 = 1024;
+/// Least storage a node gives the network, in GiB (docs/09 §4a; the node refuses less).
+pub const MIN_STORAGE_GIB: u32 = (bridge_node::MIN_STORAGE_BYTES >> 30) as u32;
+/// Most storage a node may give, in GiB.
+pub const MAX_STORAGE_GIB: u32 = (bridge_node::MAX_STORAGE_BYTES >> 30) as u32;
+/// The node's own default when nothing is set, in GiB.
+pub const DEFAULT_STORAGE_GIB: u32 = 20;
 
 /// What the node is to its network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +103,9 @@ pub struct NodeEntry {
     pub public_key: Option<String>,
     /// Websites and apps of the public node are public (`false`: the Not-Aus).
     pub public_web: bool,
+    /// How much the node holds for the network in GiB (`--storage-gib`, docs/09 §4a; `None`: the node's default,
+    /// 20 GiB). At least [`MIN_STORAGE_GIB`].
+    pub storage_gib: Option<u32>,
     /// Created (ms since 1970).
     pub created: i64,
 }
@@ -130,6 +139,7 @@ impl NodeEntry {
             "peer_addresses": self.peer_addresses.as_str(),
             "reader": self.reader.as_str(),
             "reader_port": self.reader_port,
+            "storage_gib": self.storage_gib,
             "public_key": self.public_key,
             "public_web": self.public_web,
             "created": self.created,
@@ -163,12 +173,18 @@ impl NodeEntry {
             None => true,
             Some(value) => value.as_bool().ok_or("Knoten: public_web")?,
         };
+        // `storage_gib` came with "Speicher fürs Netz" (docs/09 §4a): a file without it means the node's default.
+        let storage_gib = match object.get("storage_gib") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(value.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("Knoten: storage_gib")?),
+        };
         let mut object = object.clone();
         object.remove("peer_addresses");
         object.remove("reader");
         object.remove("reader_port");
         object.remove("public_key");
         object.remove("public_web");
+        object.remove("storage_gib");
         let object = &object;
         exact(
             object,
@@ -214,6 +230,7 @@ impl NodeEntry {
             reader_port,
             public_key,
             public_web,
+            storage_gib,
             created: object.get("created").and_then(Value::as_i64).ok_or("Knoten: created")?,
         };
         entry.check()?;
@@ -246,6 +263,9 @@ impl NodeEntry {
         }
         if self.probe.as_deref().is_some_and(|probe| probe != "web" && probe != "-") {
             return Err("probe: web oder -".into());
+        }
+        if self.storage_gib.is_some_and(|gib| !(MIN_STORAGE_GIB..=MAX_STORAGE_GIB).contains(&gib)) {
+            return Err(format!("Speicher: {MIN_STORAGE_GIB}-{MAX_STORAGE_GIB} GB"));
         }
         if self.reader == ReaderAccess::Public {
             return Err("Leser public gibt es nur über „Öffentlich machen“".into());
@@ -769,6 +789,7 @@ mod tests {
             peer_addresses: PeerAddresses::Tailnet,
             reader: ReaderAccess::Local,
             reader_port: None,
+            storage_gib: None,
             public_key: None,
             public_web: true,
             created: 1,
@@ -885,6 +906,33 @@ mod tests {
         assert_eq!(AppConfig::parse(old.as_bytes())?.nodes[0].peer_addresses, PeerAddresses::Tailnet, "old file");
         let bad = text.replacen("\"peer_addresses\": \"tailnet\"", "\"peer_addresses\": \"lan\"", 1);
         assert!(AppConfig::parse(bad.as_bytes()).is_err());
+        Ok(())
+    }
+
+    /// "Speicher fürs Netz" (docs/09 §4a): the amount of a node is kept; files from before it existed load without one
+    /// (the node's default); below the minimum, above the program's bound or no whole number: a bad entry.
+    #[test]
+    fn storage_per_node() -> Result<(), String> {
+        let mut small = entry("0a1b2c3d", 7401);
+        small.storage_gib = Some(MIN_STORAGE_GIB);
+        let mut big = entry("0a1b2c3e", 7402);
+        big.storage_gib = Some(MAX_STORAGE_GIB);
+        let config = AppConfig { nodes: vec![small, big, entry("0a1b2c3f", 7403)], ..AppConfig::default() };
+        assert_eq!(AppConfig::parse(&config.to_bytes())?, config);
+        let text = String::from_utf8_lossy(
+            &AppConfig { nodes: vec![entry("0a1b2c3d", 7401)], ..AppConfig::default() }.to_bytes(),
+        )
+        .to_string();
+        let old = text.replacen(",\n      \"storage_gib\": null", "", 1);
+        assert_ne!(old, text);
+        assert_eq!(AppConfig::parse(old.as_bytes())?.nodes[0].storage_gib, None, "old file");
+        for bad in ["1", "0", "65537", "4294967296", "-2", "2.5", "\"20\"", "true"] {
+            let changed = text.replacen("\"storage_gib\": null", &format!("\"storage_gib\": {bad}"), 1);
+            assert!(AppConfig::parse(changed.as_bytes()).is_err(), "{bad}");
+        }
+        let mut wrong = entry("0a1b2c3d", 7401);
+        wrong.storage_gib = Some(1);
+        assert!(wrong.check().is_err());
         Ok(())
     }
 

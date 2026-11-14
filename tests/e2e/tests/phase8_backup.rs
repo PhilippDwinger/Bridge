@@ -39,6 +39,14 @@ async fn the_owner_comes_back_with_the_24_words() -> TestResult {
     })
     .await?;
 
+    // The restore reads the log at the member's address: wait until its copy has the `backup` entry (it comes with the
+    // log sync, apart from hosting the app - on a slow machine a moment later; CI #23 on Windows).
+    eventually("the member's log has the backup entry", || async {
+        let (_, state) = AdminClient::load_state_from(&member.url, &net.net).await?;
+        state.backup_app(bridge_tests::now_ms()).map(|_| ()).ok_or_else(|| "no backup entry yet".to_owned())
+    })
+    .await?;
+
     // While the owner node still answers, nothing is restored; other words find no network there.
     let target = tempfile::tempdir().map_err(|e| e.to_string())?;
     let refused = backup::restore(&net.master, &member.url, target.path()).await;

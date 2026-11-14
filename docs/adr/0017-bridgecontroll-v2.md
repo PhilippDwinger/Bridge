@@ -214,6 +214,18 @@
      Seite kommt gleich mit `data-theme` aus dem Programm (kein Aufblitzen); die ID stammt nur aus der festen Liste.
      API: `GET /api/overview` → `appearance: {theme, themes: [{id, name, preview}]}`, `POST /api/settings`
      `{"theme": "<id>"}` (Unbekanntes → 400). Die Anmelde-Seite bleibt „Standard“.
+- **Nachtrag 7 (Speicher fürs Netz, 14.11.2026)** – Paddy: „ein Interface, das Knoten Speicher geben können … der
+  Client soll einstellen können, wie viel Speicher er freigeben will. Aber es soll auch ein Minimum geben.“ Regeln und
+  Zahlen in docs/09 §4a; hier nur die Oberfläche:
+  1. **Knoten-Menü „⋯“ → „Speicher fürs Netz“** (jeder Knoten) und derselbe Knopf in „Was kann mein Netz?“ bei
+     „Speicher“: Balken „Belegt x von y GB“, Zahl in GB (mindestens 2, höchstens frei auf dem Laufwerk minus 1 GB),
+     der Ordner der Daten zum Kopieren, und ob der Knoten Speicher-Knoten ist. Speichern startet einen laufenden Knoten
+     mit `--storage-gib` neu.
+  2. **„Als Speicher-Knoten siegeln“** nur beim Owner-Knoten (Dienste + `storage`, Stufe bleibt); Knoten von
+     Mitgliedern: Hinweis auf den Knoten-Ausweis (der Owner hakt „Speicher“ an).
+  3. Gespeichert pro Knoten in `bridgecontroll.json` (`storage_gib`; fehlt = 20 GB wie der Knoten selbst). API:
+     `GET /api/nodes/<id>/storage`, `POST /api/nodes/<id>/storage {"gib": n}` (unter 2, über frei, keine ganze Zahl →
+     400), `POST /api/nodes/<id>/storage-seal`.
 - **Folgen**:
   - Phase 3 hat ihr „per Klick“: Assistent, Beitritt per Link, Siegeln/Entziehen, Sperren, Einladungen mit QR-Code.
   - Getestet: Steuer-API mit echten Knoten-Prozessen (erstellen → beitreten → siegeln → Stufe sichtbar → Mitglied

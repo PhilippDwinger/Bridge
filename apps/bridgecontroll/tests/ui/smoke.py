@@ -631,6 +631,8 @@ def main():
             shot("31-bridge3-einstellungen", dialog=True)
             page.click(".b-form button[type=submit]")
             page.wait_for_selector("text=Bridge 3 bereit", timeout=30000)
+            # The dashboard shows the folder first - before that, the button still opens the settings (an old view).
+            page.wait_for_selector("section[aria-label='Bridge-3-Server'] .bc-mono", timeout=30000)
             page.click("button:has-text('Bridge-3-Server hinzufügen')")
             page.wait_for_selector("#b3-name")
             page.fill("#b3-name", "Mein Spiel")
@@ -687,6 +689,28 @@ def main():
             page.wait_for_selector(".b-form :text('Die 24 Wörter')")
             shot("41-netz-wiederherstellen", dialog=True)
             page.click(".b-form button:has-text('Abbrechen')")
+
+            # Speicher fürs Netz (docs/09 §4a): how much the owner node gives, at least 2 GB, where the data lies.
+            page.goto(base + "/" + owner_hash)
+            page.wait_for_selector("#abilities button:has-text('Speicher fürs Netz')", timeout=30000)
+            page.locator("#abilities [data-ability='storage']").scroll_into_view_if_needed()
+            page.click("#abilities button:has-text('Speicher fürs Netz')")
+            page.wait_for_selector(".b-form :text('Hier liegen die Daten')")
+            page.wait_for_selector(".b-form .b-pill:has-text('Speicher-Knoten')")
+            assert page.locator(".b-form .b-copy").inner_text().find("blobs") >= 0, "the folder of the data"
+            shot("64-speicher", dialog=True)
+            seen = len(console)
+            page.fill("#storage-gib", "1")
+            page.click(".b-form button:has-text('Speichern')")
+            page.wait_for_selector("#storage-gib-hint.b-hint--err:has-text('mindestens 2')")
+            shot("65-speicher-zu-wenig", dialog=True)
+            # The refused "1 GB" is a 400 on purpose; nothing else may show up in the console.
+            console[seen:] = [line for line in console[seen:] if "status of 400" not in line]
+            page.fill("#storage-gib", "3")
+            page.click(".b-form button:has-text('Speichern')")
+            page.wait_for_selector("text=Der Knoten startet mit 3 GB neu.")
+            page.wait_for_selector(".b-form", state="detached")
+            page.wait_for_selector("h2:has-text('Knoten')", timeout=30000)
 
             # Einstellungen → Aussehen (ADR 0017 Nachtrag 6): the presets change only the colors.
             page.goto(base + "/#/einstellungen")

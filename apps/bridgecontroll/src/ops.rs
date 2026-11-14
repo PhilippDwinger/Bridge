@@ -71,6 +71,9 @@ pub fn node_args(entry: &NodeEntry, dir: &Path) -> Vec<String> {
     if let Some(probe) = &entry.probe {
         args.extend(["--probe".to_owned(), probe.clone()]);
     }
+    if let Some(gib) = entry.storage_gib {
+        args.extend(["--storage-gib".to_owned(), gib.to_string()]);
+    }
     args.extend(["--peer-addresses".to_owned(), entry.peer_addresses.as_str().to_owned()]);
     args.extend(["--reader".to_owned(), entry.effective_reader().as_str().to_owned()]);
     if let (Some(_), Some(port), true) =
@@ -369,6 +372,7 @@ pub async fn create_net(app: &App, wizard: &Wizard, reach: &Reach, uses: u32) ->
             peer_addresses: bridge_transport::PeerAddresses::Tailnet,
             reader: bridge_node::ReaderAccess::Local,
             reader_port: None,
+            storage_gib: None,
             public_key: None,
             public_web: true,
             created: now_ms(),
@@ -575,6 +579,7 @@ pub async fn join(app: &App, request: JoinRequest) -> Result<Value, String> {
             peer_addresses: bridge_transport::PeerAddresses::Tailnet,
             reader: bridge_node::ReaderAccess::Local,
             reader_port: None,
+            storage_gib: None,
             public_key: None,
             public_web: true,
             created: now_ms(),
@@ -1387,6 +1392,7 @@ mod tests {
             peer_addresses: bridge_transport::PeerAddresses::Tailnet,
             reader: bridge_node::ReaderAccess::Local,
             reader_port: None,
+            storage_gib: None,
             public_key: None,
             public_web: true,
             created: 0,

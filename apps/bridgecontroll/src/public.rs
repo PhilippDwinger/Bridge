@@ -605,6 +605,7 @@ mod tests {
             peer_addresses: bridge_transport::PeerAddresses::Tailnet,
             reader: bridge_node::ReaderAccess::Local,
             reader_port: Some(7601),
+            storage_gib: None,
             public_key: Some("testnetz".into()),
             public_web: false,
             created: 1,

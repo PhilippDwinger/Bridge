@@ -45,6 +45,7 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
             ["browser"] => Answer::json(200, &browser::nodes(app).await),
             ["nodes", id, "dashboard"] => result(ops::dashboard(app, id, call.query).await),
             ["nodes", id, "log"] => log(app, id, call.query),
+            ["nodes", id, "storage"] if config::check_id(id).is_ok() => result(crate::storage::view(app, id).await),
             ["bridge3", id, "log"] if config::check_bridge3_id(id).is_ok() => {
                 log_of(app, &crate::bridge3::proc_id(id), call.query)
             }
@@ -195,6 +196,8 @@ async fn node_action(app: &App, id: &str, action: &str, body: &Map<String, Value
         "site-check" => result(crate::sites::check(app, id, body).await),
         "site-publish" => result(crate::sites::publish(app, id, body).await),
         "site-delete" => result(crate::sites::delete(app, id, body).await),
+        "storage" => result(crate::storage::set(app, id, body).await),
+        "storage-seal" => result(crate::storage::seal(app, id).await),
         "template-publish" => result(crate::templates::publish(app, id, body).await),
         "template-load" => result(crate::templates::load(app, id, body).await),
         "site-entries" => result(crate::templates::entries(app, id, body).await),

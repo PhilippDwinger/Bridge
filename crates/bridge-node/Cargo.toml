@@ -25,6 +25,8 @@ serde_json.workspace = true
 rand_core.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
+# Free space of the disk (docs/09 §4a: a node never fills its disk) - statvfs / GetDiskFreeSpaceExW, no own unsafe.
+fs4.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

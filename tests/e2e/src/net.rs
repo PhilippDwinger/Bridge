@@ -252,6 +252,23 @@ impl TestNet {
         Ok(node)
     }
 
+    /// Like [`TestNet::add_node_at`], with the node's settings changed by `change` first (e.g. a small storage).
+    pub async fn add_node_with(
+        &self,
+        ip: &str,
+        change: impl FnOnce(&mut bridge_node::NodeConfig),
+    ) -> Result<TestNode, String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let listener = TcpListener::bind(format!("{ip}:0")).await.map_err(|e| e.to_string())?;
+        let url = format!("http://{}", listener.local_addr().map_err(|e| e.to_string())?);
+        let mut config = test_config(dir.path(), Some(self.membership(&[])), &url);
+        change(&mut config);
+        let node = bridge_node::start(config, listener).await?;
+        let node = TestNode { dir, node, url };
+        self.synced(&node).await?;
+        Ok(node)
+    }
+
     /// Waits until `node` holds as many entries as the owner.
     pub async fn synced(&self, node: &TestNode) -> Result<(), String> {
         wait_for("node synced with the owner", || {

@@ -38,6 +38,7 @@ mod remember;
 mod reports;
 mod sessions;
 mod storage;
+pub use storage::{DISK_RESERVE_BYTES, MAX_STORAGE_BYTES, MIN_STORAGE_BYTES};
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -632,6 +633,10 @@ impl Node {
             (_, path) if path.starts_with("/v4/fed/") => self.route_fed(&request, now).await,
             (Method::Post, path) if path.starts_with("/v4/compute/") => self.route_compute(&request, now).await,
             (Method::Post, path) if path.starts_with("/v4/plugin/") => self.plugin_call(&request, now).await,
+            (Method::Get, "/v4/storage/space") => {
+                self.inner.guard.admit_read(request.peer, now)?;
+                self.storage_space().await
+            }
             (Method::Post, "/v4/storage/probe") => {
                 self.inner.guard.admit_read(request.peer, now)?;
                 self.storage_probe(&request.body, now).await

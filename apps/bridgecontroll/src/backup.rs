@@ -150,6 +150,7 @@ pub async fn restore(app: &App, body: &Map<String, Value>) -> Result<Value, Stri
             peer_addresses: bridge_transport::PeerAddresses::Tailnet,
             reader: bridge_node::ReaderAccess::Local,
             reader_port: None,
+            storage_gib: None,
             public_key: None,
             public_web: true,
             created: now_ms(),

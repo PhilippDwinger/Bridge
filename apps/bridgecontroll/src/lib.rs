@@ -32,6 +32,7 @@ pub mod qr;
 pub mod sites;
 pub mod startmenu;
 pub mod status;
+pub mod storage;
 pub mod supervisor;
 pub mod templates;
 pub mod update;

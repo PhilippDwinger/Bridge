@@ -4,7 +4,7 @@
 //! bridge-node --data <folder> [--listen 127.0.0.1:7400] [--name <text>] [--url <public url>]...
 //!             [--trust-proxy <ip>]... [--pow-bits <n>] [--join-net <link>] [--lan <port>|<ip:port>]
 //!             [--standalone-blobs <MiB>] [--probe web,storage,compute|-] [--reader off|local|lan|tailnet|public]
-//!             [--reader-listen 127.0.0.1:<port>]
+//!             [--reader-listen 127.0.0.1:<port>] [--storage-gib <n>]
 //! bridge-node net create --data <folder> --name <text> --url <public url> --contact <text> [--short <name>]
 //!                        [--template open|invite|closed] [--adult allowed|forbidden]
 //! bridge-node net invite --data <folder> [--uses 1] [--days 30] [--node <url>]
@@ -74,7 +74,8 @@ pub const USAGE: &str = "Aufruf:
   bridge-node --data <ordner> [--listen 127.0.0.1:7400] [--name <text>] [--url <öffentliche adresse>]...
               [--trust-proxy <ip>]... [--pow-bits <0-28>] [--join-net <link> | --join-net-file <datei>]
               [--lan <port>] [--standalone-blobs <MiB>] [--probe web,storage,compute|-] [--peer-addresses public|tailnet|any]
-              [--reader off|local|lan|tailnet|public] [--reader-listen 127.0.0.1:<port>]
+              [--reader off|local|lan|tailnet|public] [--reader-listen 127.0.0.1:<port>] [--storage-gib <2-65536>]
+              (--storage-gib: so viel Platz (GiB) gibt der Knoten dem Netz für Dateien, mindestens 2; Standard 20)
               (--lan 7443: auch im LAN per TLS auf 0.0.0.0:7443, per mDNS angekündigt; oder --lan <ip:port>)
               (--standalone-blobs: Hochladen von Dateien auf einem Knoten ohne Netz erlauben, höchstens so viele MiB)
               (--probe web,storage,compute: Wächter des Netzes prüfen den Knoten und geben ihm Stufe 1 mit diesen Diensten;
@@ -209,6 +210,7 @@ fn run_args(flags: &Flags) -> Result<Run, String> {
         "--join-net",
         "--lan",
         "--standalone-blobs",
+        "--storage-gib",
         "--probe",
         "--join-net-file",
         "--peer-addresses",
@@ -250,6 +252,15 @@ fn run_args(flags: &Flags) -> Result<Run, String> {
     };
     if let Some(lan) = flags.one("--lan") {
         config.lan = Some(LanConfig::new(lan_address(lan)?));
+    }
+    if flags.one("--storage-gib").is_some() {
+        // How much this node holds for the network (docs/09 §4a): at least 2 GiB, so whole shards fit.
+        let gib: u64 = flags.number("--storage-gib", 0)?;
+        let (min, max) = (bridge_node::MIN_STORAGE_BYTES >> 30, bridge_node::MAX_STORAGE_BYTES >> 30);
+        if !(min..=max).contains(&gib) {
+            return Err(format!("--storage-gib: {min}-{max} (GiB) - weniger reicht nicht für ganze Stücke"));
+        }
+        config.limits.blobs.max_node_bytes = gib << 30;
     }
     if flags.one("--standalone-blobs").is_some() {
         let mib: u64 = flags.number("--standalone-blobs", 0)?;
@@ -1337,6 +1348,28 @@ mod tests {
         for bad in ["0", "-1", "x", "99999999999999999", "20481"] {
             assert!(run_args(&args(&["--data", "d", "--standalone-blobs", bad])?).is_err(), "{bad}");
         }
+        Ok(())
+    }
+
+    /// docs/09 §4a: how much the node gives the network - at least 2 GiB, so whole shards fit.
+    #[test]
+    fn storage_flag() -> Result<(), String> {
+        let default = run_args(&args(&["--data", "d"])?)?.config.limits.blobs.max_node_bytes;
+        assert_eq!(default, 20 << 30, "20 GiB as before");
+        let set = run_args(&args(&["--data", "d", "--storage-gib", "50"])?)?;
+        assert_eq!(set.config.limits.blobs.max_node_bytes, 50 << 30);
+        assert_eq!(
+            run_args(&args(&["--data", "d", "--storage-gib", "2"])?)?.config.limits.blobs.max_node_bytes,
+            2 << 30
+        );
+        for bad in ["0", "1", "-5", "x", "65537", "99999999999999999999"] {
+            let error = run_args(&args(&["--data", "d", "--storage-gib", bad])?).err().unwrap_or_default();
+            assert!(error.contains("--storage-gib"), "{bad}: {error}");
+        }
+        // The standalone switch stays below the node total.
+        let both = run_args(&args(&["--data", "d", "--storage-gib", "2", "--standalone-blobs", "1024"])?)?;
+        assert_eq!(both.config.limits.standalone_blobs, Some(1 << 30));
+        assert!(run_args(&args(&["--data", "d", "--storage-gib", "2", "--standalone-blobs", "4096"])?).is_err());
         Ok(())
     }
 

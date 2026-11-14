@@ -5,8 +5,13 @@
 //! The [`StorageMap`] stays with the owner (it holds the file key). [`audit`] checks one random part of every shard
 //! against the hash list the blob ID secures; [`repair`] computes lost or false shards again and puts them on new
 //! nodes; [`renew`] pins the shards again before their pins end.
+//!
+//! Before uploading, every candidate is asked how much room it has (`GET /v4/storage/space`, docs/09 §4a): only nodes
+//! a shard fits on are used, too few of them stop the store before the first shard, and a node that refuses its shard
+//! after all (full meanwhile) is replaced by the next fitting one - a file is stored whole or not at all.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use bridge_core::blob::{self, BlobId, PART_BYTES};
 use bridge_core::encoding::{b64, b64_var};
@@ -14,6 +19,7 @@ use bridge_core::erasure::Erasure;
 use bridge_core::file::{FileKey, decrypt_file, encrypt_file};
 use bridge_core::json::parse_strict;
 use bridge_core::{Id, Identity};
+use bridge_transport::HttpClient;
 use rand_core::{OsRng, RngCore};
 use serde_json::{Value, json};
 
@@ -231,6 +237,101 @@ pub fn pick_holders(
     Ok(picked)
 }
 
+/// How long a candidate may take to say how much room it has.
+const SPACE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Most candidates asked for their room.
+pub const MAX_ASKED: usize = 64;
+
+/// The bytes a holder still takes (`GET /v4/storage/space` → `free`); `None` if it does not answer sensibly.
+pub async fn free_space(holder: &Holder) -> Option<u64> {
+    for url in holder.urls.iter().take(MAX_URLS) {
+        let Ok(http) = HttpClient::new(url, SPACE_TIMEOUT) else { continue };
+        let Ok(answer) = http.get("/v4/storage/space").await else { continue };
+        if answer.status != 200 {
+            continue;
+        }
+        let Ok(value) = parse_strict(&answer.body, 4096) else { continue };
+        if let Some(free) = value.get("free").and_then(Value::as_u64) {
+            return Some(free);
+        }
+    }
+    None
+}
+
+/// The candidates (the first [`MAX_ASKED`]) with room for a shard of `shard` bytes, in their order; all asked at once.
+pub async fn with_room(candidates: &[Holder], shard: u64) -> Vec<Holder> {
+    let mut asked = tokio::task::JoinSet::new();
+    for (index, holder) in candidates.iter().take(MAX_ASKED).enumerate() {
+        let holder = holder.clone();
+        asked.spawn(async move { (index, free_space(&holder).await) });
+    }
+    let mut fits = vec![false; candidates.len().min(MAX_ASKED)];
+    while let Some(done) = asked.join_next().await {
+        if let Ok((index, Some(free))) = done {
+            fits[index] = free >= shard;
+        }
+    }
+    candidates.iter().zip(fits).filter(|(_, fits)| *fits).map(|(holder, _)| holder.clone()).collect()
+}
+
+/// Puts `pieces` (shard index, bytes) on holders from `roomy` in order: each on a node and host not used yet (nor in
+/// `avoid`/`avoid_hosts`); a holder that refuses is skipped for good and the next one tried.
+async fn place(
+    identity: &Identity,
+    pieces: &[(usize, &[u8])],
+    roomy: &[Holder],
+    avoid: &[Id],
+    avoid_hosts: &BTreeSet<String>,
+) -> SdkResult<Vec<Shard>> {
+    let mut nodes: BTreeSet<Id> = avoid.iter().cloned().collect();
+    let mut hosts = avoid_hosts.clone();
+    let mut refused: BTreeSet<Id> = BTreeSet::new();
+    let mut placed = Vec::with_capacity(pieces.len());
+    for (index, data) in pieces {
+        let mut done = None;
+        for holder in roomy {
+            let Some(host) = holder.host() else { continue };
+            if nodes.contains(&holder.node) || hosts.contains(&host) || refused.contains(&holder.node) {
+                continue;
+            }
+            match put_shard(identity, holder, data).await {
+                Ok(blob) => {
+                    nodes.insert(holder.node.clone());
+                    hosts.insert(host);
+                    done = Some(Shard { index: *index, blob, holder: holder.clone() });
+                    break;
+                }
+                Err(_) => {
+                    refused.insert(holder.node.clone());
+                }
+            }
+        }
+        placed.push(done.ok_or_else(|| {
+            untrusted(format!("kein weiterer Speicher-Knoten mit Platz für Stück {} (docs/09 §4a)", index + 1))
+        })?);
+    }
+    Ok(placed)
+}
+
+/// `n` holders with room must exist before anything is uploaded (else nothing happens).
+fn enough_room(
+    roomy: &[Holder],
+    n: usize,
+    asked: usize,
+    shard: u64,
+    avoid: &[Id],
+    hosts: &BTreeSet<String>,
+) -> SdkResult<()> {
+    pick_holders(roomy, n, avoid, hosts).map(|_| ()).map_err(|_| {
+        untrusted(format!(
+            "zu wenige Speicher-Knoten mit Platz auf verschiedenen Rechnern: {n} nötig, {} von {asked} haben Platz \
+             für ein Stück von {} KiB (docs/09 §4a)",
+            roomy.len(),
+            shard.div_ceil(1024)
+        ))
+    })
+}
+
 fn copy_identity(identity: &Identity) -> Identity {
     let (sign, receive) = identity.secret_bytes();
     Identity::from_secret_bytes(&sign, &receive)
@@ -265,14 +366,16 @@ pub async fn store(
     m: usize,
 ) -> SdkResult<StorageMap> {
     let code = Erasure::new(k, m)?;
-    let holders = pick_holders(candidates, code.total_shards(), &[], &BTreeSet::new())?;
+    let n = code.total_shards();
+    // Enough nodes on different machines at all (before encrypting anything).
+    pick_holders(candidates, n, &[], &BTreeSet::new())?;
     let (key, cipher) = encrypt_file(data, &mut OsRng)?;
     let pieces = code.encode(&cipher)?;
-    let mut shards = Vec::with_capacity(pieces.len());
-    for (index, (piece, holder)) in pieces.iter().zip(holders).enumerate() {
-        let blob = put_shard(identity, &holder, piece).await?;
-        shards.push(Shard { index, blob, holder });
-    }
+    let shard = pieces.first().map_or(1, |piece| piece.len() as u64);
+    let roomy = with_room(candidates, shard).await;
+    enough_room(&roomy, n, candidates.len().min(MAX_ASKED), shard, &[], &BTreeSet::new())?;
+    let indexed: Vec<(usize, &[u8])> = pieces.iter().enumerate().map(|(i, piece)| (i, piece.as_slice())).collect();
+    let shards = place(identity, &indexed, &roomy, &[], &BTreeSet::new()).await?;
     let now = now_ms();
     Ok(StorageMap {
         net: net.clone(),
@@ -386,15 +489,20 @@ pub async fn repair(identity: &Identity, map: &StorageMap, candidates: &[Holder]
     let keep: Vec<&Shard> = map.shards.iter().filter(|shard| !bad.contains(&shard.index)).collect();
     let avoid: Vec<Id> = map.shards.iter().map(|shard| shard.holder.node.clone()).collect();
     let hosts: BTreeSet<String> = keep.iter().filter_map(|shard| shard.holder.host()).collect();
-    let fresh = pick_holders(candidates, bad.len(), &avoid, &hosts)?;
+    pick_holders(candidates, bad.len(), &avoid, &hosts)?;
+    let roomy = with_room(candidates, map.shard).await;
+    enough_room(&roomy, bad.len(), candidates.len().min(MAX_ASKED), map.shard, &avoid, &hosts)?;
+    let mut pieces = Vec::with_capacity(bad.len());
+    for index in &bad {
+        pieces.push((*index, shards[*index].as_deref().ok_or_else(|| untrusted("shard"))?));
+    }
     let mut next = map.clone();
-    for (index, holder) in bad.iter().zip(fresh) {
-        let data = shards[*index].as_deref().ok_or_else(|| untrusted("shard"))?;
-        let blob = put_shard(identity, &holder, data).await?;
-        if blob != map.shards[*index].blob {
+    for shard in place(identity, &pieces, &roomy, &avoid, &hosts).await? {
+        if shard.blob != map.shards[shard.index].blob {
             return Err(untrusted("the shard computed again has another ID - the map does not fit the data"));
         }
-        next.shards[*index] = Shard { index: *index, blob, holder };
+        let index = shard.index;
+        next.shards[index] = shard;
     }
     next.renewed = now_ms();
     Ok((next, Repaired { moved: bad }))

@@ -64,7 +64,8 @@ const MAX_ROUTES_FILE: u64 = 1024 * 1024;
 /// Bad arguments, an unreadable route file at the start, a port in use.
 pub async fn run(arguments: &[String], shutdown: impl std::future::Future<Output = ()>) -> Result<(), String> {
     let (listen, file) = args(arguments)?;
-    let (routes, mut seen) = read_routes(&file)?;
+    let mut seen = read_file(&file)?;
+    let routes = Routes::parse(&seen)?;
     let listener = tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("{listen}: {e}"))?;
     tracing::info!(%listen, routes = routes.all().len(), "Tor läuft");
     let shared = SharedRoutes::new(routes);
@@ -72,19 +73,18 @@ pub async fn run(arguments: &[String], shutdown: impl std::future::Future<Output
     let watcher = tokio::spawn(async move {
         loop {
             tokio::time::sleep(RELOAD_EVERY).await;
-            let now = fingerprint(&file);
-            if now.is_none() || now == seen {
+            let Ok(now) = read_file(&file) else { continue };
+            if now == seen {
                 continue;
             }
-            seen = now;
-            match read_routes(&file) {
-                Ok((routes, read)) => {
-                    seen = read;
+            match Routes::parse(&now) {
+                Ok(routes) => {
                     tracing::info!(routes = routes.all().len(), "Tor: Routen neu geladen");
                     watched.set(routes);
                 }
                 Err(error) => tracing::warn!(%error, "Tor: Routen-Datei nicht lesbar - die alten Routen bleiben"),
             }
+            seen = now;
         }
     });
     serve_shared(listener, shared, Limits::default(), shutdown).await;
@@ -92,19 +92,17 @@ pub async fn run(arguments: &[String], shutdown: impl std::future::Future<Output
     Ok(())
 }
 
-/// Size and modification time of the route file (what tells a change).
-fn fingerprint(file: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
-    let meta = std::fs::metadata(file).ok()?;
-    Some((meta.len(), meta.modified().ok()?))
-}
-
-fn read_routes(file: &std::path::Path) -> Result<(Routes, Option<(u64, std::time::SystemTime)>), String> {
-    let seen = fingerprint(file);
-    if seen.is_some_and(|(len, _)| len > MAX_ROUTES_FILE) {
+/// The route file's bytes (at most [`MAX_ROUTES_FILE`]). A change is told by the content: size and modification time
+/// are not enough - a file renamed into place within the same clock tick as the last one keeps both (seen in CI).
+fn read_file(file: &std::path::Path) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let opened = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut bytes = Vec::new();
+    opened.take(MAX_ROUTES_FILE + 1).read_to_end(&mut bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+    if bytes.len() as u64 > MAX_ROUTES_FILE {
         return Err(format!("{}: zu groß", file.display()));
     }
-    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok((Routes::parse(&bytes)?, seen))
+    Ok(bytes)
 }
 
 #[cfg(test)]

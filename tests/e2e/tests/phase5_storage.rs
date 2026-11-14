@@ -229,3 +229,92 @@ async fn probe_blobs_only_from_watchers() -> TestResult {
     assert!(!node.dir.path().join(bridge_node::BLOB_DIR).exists(), "nothing stored");
     Ok(())
 }
+
+/// A stand-in node that says it has lots of room but refuses everything else (full meanwhile, or lying).
+struct RoomButNoUpload;
+
+impl bridge_transport::Handler for RoomButNoUpload {
+    async fn handle(&self, request: bridge_transport::Request) -> bridge_transport::Response {
+        if request.path == "/v4/storage/space" {
+            let body = serde_json::json!({"total": 1u64 << 40, "used": 0, "free": 1u64 << 40}).to_string();
+            return bridge_transport::Response::ok(body.into_bytes()).with_header("content-type", "application/json");
+        }
+        bridge_transport::Response::error(503, "UNAVAILABLE", "full", None)
+    }
+}
+
+async fn space(node: &TestNode) -> Result<serde_json::Value, String> {
+    let answer = bridge_tests::raw(&node.node)?.get("/v4/storage/space").await.map_err(e)?;
+    serde_json::from_slice(&answer.body).map_err(e)
+}
+
+/// docs/09 §4a: nodes say how much room they have; a store uses only nodes its shards fit on, takes the next one
+/// when a node refuses after all, and with too few fitting nodes stops before the first shard - whole or nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn only_nodes_with_room_get_shards() -> TestResult {
+    let net = TestNet::create(bridge_net::JoinMode::Invite).await?;
+    let owner = member(&net).await?;
+    let roomy = storage_nodes(&net, 40, 3).await?;
+    // 100 KiB for the network (below the minimum of the program - only a test node can be this small).
+    let tiny = net.add_node_with("127.0.0.43", |config| config.limits.blobs.max_node_bytes = 100 * 1024).await?;
+    net.seal_as(&tiny, "gateway,storage").await?;
+    for node in roomy.iter().chain([&tiny]) {
+        net.synced(node).await?;
+    }
+    let tiny_space = space(&tiny).await?;
+    assert_eq!(
+        (tiny_space["total"].clone(), tiny_space["used"].clone()),
+        (serde_json::json!(100 * 1024), serde_json::json!(0))
+    );
+    assert_eq!(tiny_space["min_free_disk"], serde_json::json!(bridge_node::DISK_RESERVE_BYTES));
+    assert_eq!(tiny_space["max_shard"], serde_json::json!(bridge_core::erasure::MAX_SHARD_BYTES));
+    let tiny_holder = Holder { node: tiny.id(), urls: vec![tiny.url.clone()] };
+    assert!(storage::free_space(&tiny_holder).await.is_some_and(|free| free <= 100 * 1024));
+
+    // 600 KB in 2 + 1 shards of ~300 KB: the tiny node comes first but is skipped.
+    let input = data(600_000);
+    let mut candidates = vec![tiny_holder.clone()];
+    candidates.extend(holders(&roomy));
+    let map = storage::store(&owner, &net.net, &input, &candidates, 2, 1).await.map_err(e)?;
+    let used: Vec<Id> = map.shards.iter().map(|shard| shard.holder.node.clone()).collect();
+    assert!(!used.contains(&tiny.id()), "no shard on the tiny node");
+    assert_eq!(storage::fetch(&map).await.map_err(e)?, input);
+    assert_eq!(space(&tiny).await?["used"], 0);
+
+    // Too few nodes with room: refused before the first shard - nothing is uploaded anywhere.
+    let before: Vec<u64> = {
+        let mut list = Vec::new();
+        for node in &roomy {
+            list.push(space(node).await?["used"].as_u64().unwrap_or_default());
+        }
+        list
+    };
+    let few = vec![
+        tiny_holder.clone(),
+        Holder { node: roomy[0].id(), urls: vec![roomy[0].url.clone()] },
+        Holder { node: roomy[1].id(), urls: vec![roomy[1].url.clone()] },
+    ];
+    let error = storage::store(&owner, &net.net, &data(700_000), &few, 2, 1).await.err().map(|e| e.to_string());
+    assert!(error.as_deref().is_some_and(|text| text.contains("mit Platz")), "{error:?}");
+    for (node, used) in roomy.iter().zip(before) {
+        assert_eq!(space(node).await?["used"].as_u64(), Some(used), "nothing uploaded");
+    }
+
+    // A node that says it has room but refuses the shard: the next fitting one takes it.
+    let listener = tokio::net::TcpListener::bind("127.0.0.44:0").await.map_err(e)?;
+    let liar_url = format!("http://{}", listener.local_addr().map_err(e)?);
+    let server = bridge_transport::serve(
+        listener,
+        bridge_transport::ServerConfig::default(),
+        std::sync::Arc::new(RoomButNoUpload),
+    )
+    .map_err(e)?;
+    let liar = Holder { node: Identity::generate(&mut OsRng).id().clone(), urls: vec![liar_url] };
+    let mut candidates = vec![liar.clone()];
+    candidates.extend(holders(&roomy));
+    let map = storage::store(&owner, &net.net, &data(50_000), &candidates, 2, 1).await.map_err(e)?;
+    assert!(map.shards.iter().all(|shard| shard.holder.node != liar.node), "the liar holds nothing");
+    assert_eq!(map.shards.len(), 3);
+    server.shutdown().await;
+    Ok(())
+}
