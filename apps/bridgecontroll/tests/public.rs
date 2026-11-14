@@ -28,6 +28,15 @@ async fn try_page(url: &str) -> Result<(u16, String), String> {
     Ok(get_page(url).await.unwrap_or((0, String::new())))
 }
 
+/// The Bridge-Browser's "Mit Bridge Login öffnen" link of the test website (docs/08 §12), once the resolve answers.
+async fn login_link(app: &TestApp) -> Result<Value, String> {
+    wait_for(30, "the browser resolves testseite.testnetz", || async {
+        let (status, answer) = app.post("/api/browser/resolve", &json!({"address": "testseite.testnetz"})).await?;
+        Ok((status == 200 && answer["url"].is_string()).then(|| answer["public"].clone()))
+    })
+    .await
+}
+
 fn calls(fake: &FakeTailscale) -> Vec<Vec<String>> {
     fake.calls.lock().map(|calls| calls.clone()).unwrap_or_default()
 }
@@ -122,6 +131,7 @@ async fn make_a_network_public_switch_websites_off_and_back() -> TestResult {
         |dash: &Value| dash["abilities"].as_array().and_then(|list| list.iter().find(|a| a["key"] == "login").cloned());
     assert_eq!(login(&dash).map(|a| a["status"].clone()), Some(json!("red")), "{}", dash["abilities"]);
     assert_eq!(dash["login"], json!({"here": false, "public": true, "accounts": null}));
+    assert_eq!(login_link(&app).await?, Value::Null, "public, but no node holds accounts yet: no login link");
     let (_, info) = get_page(&format!("{base}/v4/login/info")).await?;
     assert!(info.contains("\"enabled\":false"), "{info}");
     app.ok(&format!("/api/nodes/{owner}/login-on"), &json!({})).await?;
@@ -147,6 +157,10 @@ async fn make_a_network_public_switch_websites_off_and_back() -> TestResult {
     assert!(status == 200 && script.contains("navigator.credentials"), "{status}");
     let again = app.ok(&format!("/api/nodes/{owner}/login-on"), &json!({})).await?;
     assert_eq!(again["already"], json!(true));
+    // The Bridge-Browser links the public frame, where the passkeys work (docs/08 §12).
+    let link = "https://pc.tail1234.ts.net/bridge4/testnetz/web/testseite/";
+    wait_for(30, "the browser's login link", || async { Ok((login_link(&app).await? == json!(link)).then_some(())) })
+        .await?;
     // The website's public link (with Bridge Login) in the dashboard.
     let (_, dash) = app.get(&format!("/api/nodes/{owner}/dashboard")).await?;
     assert_eq!(dash["apps"][0]["public"], json!("https://pc.tail1234.ts.net/bridge4/testnetz/web/testseite/"));
@@ -177,6 +191,7 @@ async fn make_a_network_public_switch_websites_off_and_back() -> TestResult {
     })
     .await?;
     assert!(off.contains("nicht öffentlich"), "{off}");
+    assert_eq!(login_link(&app).await?, Value::Null, "websites off: no login link");
     assert_eq!(get_page(&format!("{base}/app/{app_id}/")).await?.0, 503);
     wait_for(20, "protocol through the gate", || async {
         Ok((try_page(&format!("{base}/v4/info")).await?.0 == 200).then_some(()))

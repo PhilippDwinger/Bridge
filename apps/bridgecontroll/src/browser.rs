@@ -176,6 +176,8 @@ struct Local {
     contact: Option<String>,
     adult: AdultPolicy,
     blocker: Option<&'static str>,
+    /// Where Bridge Login works for the network's websites ([`login_entrance`]).
+    entrance: Option<String>,
 }
 
 impl Local {
@@ -191,15 +193,61 @@ impl Local {
     }
 }
 
+/// Longest public address taken from a card for "Mit Bridge Login öffnen" (with `/web/<name>/` added).
+const MAX_PUBLIC_URL: usize = 300;
+
+/// Whether a card address may become the button's link: `https://`, a host, no white space, controls or quotes.
+fn public_base(url: &str) -> bool {
+    url.len() <= MAX_PUBLIC_URL - 48
+        && url.strip_prefix("https://").is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`'))
+}
+
+/// Where Bridge Login works for the websites of a network (docs/08 §12): the `https` address of a node that holds
+/// accounts (storage seal from level 2) and shows websites (level 3) - a node of this PC first, and that only while its
+/// websites are on (`own`: card ID → websites on). `None`: the network has no such node.
+fn login_entrance(own: &BTreeMap<Id, bool>, state: &NetState, now: i64) -> Option<String> {
+    let mut found: Option<String> = None;
+    for (id, card) in state.login_nodes(now) {
+        if state.level(&id, now).is_none_or(|level| level < 3) {
+            continue;
+        }
+        let mine = own.get(&id).copied();
+        if mine == Some(false) {
+            continue; // a node of this PC with its websites off (Not-Aus)
+        }
+        let Some(url) = card.as_ref().and_then(|card| card.urls().iter().find(|url| public_base(url)).cloned()) else {
+            continue;
+        };
+        let base = url.trim_end_matches('/').to_owned();
+        if mine == Some(true) {
+            return Some(base);
+        }
+        found.get_or_insert(base);
+    }
+    found
+}
+
 /// All nodes of this PC that hold a network.
 async fn locals(app: &App) -> Vec<Local> {
     let nodes: Vec<NodeEntry> = app.config.lock().await.nodes.clone();
+    let now = now_ms();
+    // The nodes of this PC by their card ID, with whether their websites are on.
+    let mut own: BTreeMap<Id, bool> = BTreeMap::new();
+    for entry in &nodes {
+        let cache = app.poller.cache(&entry.id);
+        let cache = cache.read().await;
+        if let Some(info) = &cache.info {
+            own.insert(info.card.id().clone(), entry.public_url.is_some() && entry.public_web);
+        }
+    }
     let mut out = Vec::with_capacity(nodes.len());
     for entry in nodes {
         let cache = app.poller.cache(&entry.id);
         let cache = cache.read().await;
         let Some(view) = &cache.net else { continue };
         let manifest = view.state.manifest();
+        let entrance = login_entrance(&own, &view.state, now);
         out.push(Local {
             net: view.net.clone(),
             net_name: manifest.name.clone(),
@@ -207,6 +255,7 @@ async fn locals(app: &App) -> Vec<Local> {
             contact: manifest.contact.clone(),
             adult: manifest.adult_policy(),
             blocker: reader_blocker(app, &entry, &cache),
+            entrance,
             entry,
         });
     }
@@ -579,6 +628,13 @@ fn resolved_value(view: &NameView, local: &Local, safe: bool) -> Value {
     if url.is_none() && blocked.is_none() {
         blocked = local.blocker;
     }
+    // The public frame with Bridge Login - only for apps visitors see at all (`NetState::public_owner`).
+    let visible = view.kind == NameKind::App
+        && blocked.is_none()
+        && view.category != Category::Adult
+        && local.adult == AdultPolicy::Forbidden
+        && view.owner_level >= 2;
+    let public = local.entrance.as_ref().filter(|_| visible).map(|base| format!("{base}/web/{}/", view.name));
     let status = if blocked.is_some() {
         "blocked"
     } else if view.warnings.is_empty() && view.owner_level >= 2 {
@@ -614,6 +670,7 @@ fn resolved_value(view: &NameView, local: &Local, safe: bool) -> Value {
             "name": app.name, "description": app.description, "version": app.version, "hosts": app.hosts,
         })),
         "url": url,
+        "public": public,
         "gate": gate,
         "blocked": blocked,
     })
@@ -933,6 +990,30 @@ mod tests {
         let view = NameView::from_node(&value, &net())?;
         assert_eq!(view.warnings, vec!["adult", "unknown", "no_contact"]);
         Ok(())
+    }
+
+    /// Attack: a card address only becomes the login link as plain `https://` with a host - nothing that could break
+    /// out of an attribute, run script or point at this PC's files.
+    #[test]
+    fn only_plain_https_addresses_become_login_links() {
+        assert!(public_base("https://pc.tail1234.ts.net/bridge4/testnetz"));
+        assert!(public_base("https://pc.tail1234.ts.net:8443/k1"));
+        for bad in [
+            "http://pc.tail1234.ts.net/bridge4/testnetz",
+            "javascript:alert(1)",
+            "https://",
+            "https:///etc/passwd",
+            "file:///C:/Windows",
+            "https://pc.ts.net/a b",
+            "https://pc.ts.net/\"onmouseover=\"x",
+            "https://pc.ts.net/<script>",
+            "https://pc.ts.net/x\ny",
+            "https://pc.ts.net/x`y",
+            "HTTPS://pc.ts.net",
+        ] {
+            assert!(!public_base(bad), "{bad:?}");
+        }
+        assert!(!public_base(&format!("https://pc.ts.net/{}", "a".repeat(MAX_PUBLIC_URL))));
     }
 
     #[test]

@@ -401,6 +401,23 @@ Die Oberfläche für §2–§8 (ADR 0017 Nachtrag 2). Alles läuft über die Kno
   `<iframe sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer">` (nie `allow-same-origin`;
   die Sandbox steht vor der Adresse) mit `http://127.0.0.1:<leser-port>/app/<id>/` – dem Leser des eigenen Knotens,
   der jede Datei prüft und mit Sandbox-CSP ausliefert. Dazu „In neuem Tab öffnen“ (`noopener noreferrer`).
+- **Bridge Login im Bridge-Browser** (14.11.2026, Paddy: „kein Button klappt und man kann sich nicht bei Bridge
+  anmelden“): Ein Passkey gehört zur öffentlichen Adresse des Login-Knotens (Relying Party = deren Host, docs/11 §9.2) –
+  unter `127.0.0.1` gibt es keinen Login und kann es keinen geben. Der Browser ist darum für die App ein Rahmen **ohne**
+  Login, der sie weiterschickt:
+  - Auf `{"bridge":"login"}` aus dem iframe (nur genau dessen `event.source`, alles andere wird nicht beachtet)
+    antwortet er sofort `{"bridge":"login","user":null}` – die App wartet nicht und zeigt „nicht angemeldet“.
+  - Auf `{"bridge":"login","ask":true}` (Knopf „Mit Bridge anmelden“ der App) zeigt er einen Dialog: Anmelden geht über
+    die öffentliche Adresse – Knopf **„Mit Bridge Login öffnen“** (neuer Tab, `noopener noreferrer`). Gibt es keine,
+    sagt der Dialog das.
+  - Derselbe Knopf steht neben „In neuem Tab öffnen“, wenn es die Adresse gibt.
+  - Die Adresse (`public` in der Antwort von `/api/browser/resolve`) ist `<https-Adresse>/web/<name>/` eines Knotens
+    des Netzes, der **Konten hält** (Speicher-Siegel ab Stufe 2) **und Websites zeigt** (Stufe 3, docs/11 §13), mit
+    einer `https://`-Adresse auf seiner Karte im Log; ein Knoten dieses PCs zuerst, und der nur, wenn seine Websites an
+    sind (kein Not-Aus). Nur wenn Besucher die App überhaupt sehen (Netz ohne 18+, Inhaber ab Stufe 2) und nichts sie
+    blockiert. Nur `https://` ohne Leer- und Steuerzeichen, höchstens 300 Zeichen; der App wird nichts davon gesagt.
+  - Die Server-Aufrufe der App (`api/…`) gehen weiter an den Leser: Hostet der eigene Knoten die App, laufen sie dort
+    (ohne Login: nur, was ohne Anmeldung geht); sonst antwortet der Leser `404` (App-API über den Leser: noch offen, docs/05 Phase 8 Schritt 6).
 - **Schranken**: 18+ öffnet nur in Netzen mit `adult: "allowed"`, mit ausgeschaltetem sicherem Modus und nach dem
   Häkchen „Ich bin volljährig“ (Bridge prüft kein Alter, §2). Im sicheren Modus braucht ein Inhaber unter Stufe 2 ein
   „Trotzdem öffnen“. Namen für Knoten oder Mitglieder öffnen nichts.

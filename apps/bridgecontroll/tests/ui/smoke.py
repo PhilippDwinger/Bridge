@@ -384,6 +384,17 @@ def main():
             page.reload()  # on purpose: a fresh frame for the steps below
             page.wait_for_selector("iframe.bc-frame", timeout=30000)
             page.frame_locator("iframe.bc-frame").locator("h1:has-text('Hallo aus dem Laden')").wait_for(timeout=30000)
+            # Bridge Login in the browser (docs/08 §12): the app hears "nobody" at once; asking says why not here.
+            frame = page.wait_for_selector("iframe.bc-frame").content_frame()
+            heard = frame.evaluate("""() => new Promise((resolve) => {
+                addEventListener('message', (event) => resolve(event.data), { once: true });
+                parent.postMessage({ bridge: 'login' }, '*');
+            })""")
+            assert heard == {"bridge": "login", "user": None}, heard
+            assert page.query_selector("a:has-text('Mit Bridge Login öffnen')") is None, "not public: no login link"
+            frame.evaluate("() => parent.postMessage({ bridge: 'login', ask: true }, '*')")
+            page.wait_for_selector("[data-login-elsewhere]:has-text('dieses Netz hat (noch) keine')")
+            page.click("[data-login-elsewhere] button:has-text('Schließen')")
 
             # Report it (the text holds a script tag - it must stay text in the owner's dashboard).
             page.click("button:has-text('Melden')")
@@ -599,6 +610,20 @@ def main():
             public.wait_for_selector(".bl-box")
             shot_page("35-huelle-anmelden")
             public.click(".bl-box button:has-text('Schließen')")
+            # The Bridge-Browser leads to the public frame for the login (docs/08 §12).
+            page.goto(base + f"/#/browser/{owner_id}/meine-testseite.testnetz")
+            page.reload()  # the owner node got its reader port when it went public: a page with the new CSP
+            link = page.wait_for_selector("a:has-text('Mit Bridge Login öffnen')", timeout=30000)
+            href = link.get_attribute("href")
+            assert href == "https://pc.tail1234.ts.net/bridge4/testnetz/web/meine-testseite/", href
+            frame = page.wait_for_selector("iframe.bc-frame").content_frame()
+            frame.wait_for_load_state()
+            frame.evaluate("() => parent.postMessage({ bridge: 'login', ask: true }, '*')")
+            page.wait_for_selector("[data-login-elsewhere] a:has-text('Mit Bridge Login öffnen')")
+            shot("66-browser-login-oeffentlich", dialog=True)
+            page.click("[data-login-elsewhere] button:has-text('Abbrechen')")
+            page.goto(base + "/" + owner_hash)
+            page.wait_for_selector("button:has-text('Websites aus')", timeout=30000)
             page.click("button:has-text('Websites aus')")
             page.wait_for_selector("text=Websites aus (Not-Aus)", timeout=30000)
             shot("30-dashboard-not-aus")

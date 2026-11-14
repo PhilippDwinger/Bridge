@@ -2302,6 +2302,46 @@
       warnings.length ? h('ul', { class: 'bc-warnings' }, warnings) : null);
   }
 
+  // ---------- Bridge Login im Bridge-Browser (docs/08 §12) ----------
+
+  // A passkey belongs to the public address of the network's login node - under 127.0.0.1 there is no login. The
+  // browser is the app's frame without one: the app hears "nobody" at once, its "Mit Bridge anmelden" leads to the
+  // public address. Only messages of exactly the shown frame count.
+  let loginFrame = null;
+  window.addEventListener('message', (event) => {
+    const current = loginFrame;
+    if (!current || !current.frame.isConnected || event.source !== current.frame.contentWindow) return;
+    const data = event.data;
+    if (!data || typeof data !== 'object' || data.bridge !== 'login') return;
+    if (data.ask === true) loginElsewhere(current.found);
+    else current.frame.contentWindow.postMessage({ bridge: 'login', user: null }, '*');
+  });
+
+  /** The public frame of a resolved app, if it is one we may link to (https only). */
+  function publicFrame(found) {
+    return typeof found.public === 'string' && /^https:\/\/[^\s"'<>\\`]+$/.test(found.public) ? found.public : null;
+  }
+
+  function loginLink(found, primary) {
+    return h('a', { class: 'b-btn b-btn--sm ' + (primary ? 'b-btn--primary' : 'b-btn--ghost'), href: publicFrame(found), target: '_blank', rel: 'noopener noreferrer' },
+      icon('external'), 'Mit Bridge Login öffnen');
+  }
+
+  function loginElsewhere(found) {
+    if (document.querySelector('[data-login-elsewhere]')) return;
+    const link = publicFrame(found);
+    const text = link
+      ? 'Bridge Login gehört zur öffentlichen Adresse dieses Netzes – dort liegt dein Passkey. Hier im Bridge-Browser kommt die Seite von deinem eigenen Knoten (127.0.0.1), da geht keine Anmeldung. Öffne sie über die öffentliche Adresse, dann klappt „Mit Bridge anmelden“.'
+      : 'Anmelden geht nur über die öffentliche Adresse eines Netzes mit Bridge Login – dieses Netz hat (noch) keine. Der Owner schaltet sie mit „Öffentlich machen“ und „Login hier einschalten“ ein.';
+    const dialog = h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlg-title', 'data-login-elsewhere': '' },
+      h('h3', { id: 'dlg-title', text: 'Mit Bridge anmelden' }), h('p', { text }),
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: link ? 'Abbrechen' : 'Schließen', onclick: () => close() }),
+        link ? loginLink(found, true) : null));
+    const close = openDialog(dialog);
+    const anchor = dialog.querySelector('a');
+    if (anchor) anchor.addEventListener('click', () => close());
+  }
+
   function renderPage(page, found) {
     const report = h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', onclick: () => reportDialog(found) }, icon('flag'), 'Melden');
     const tools = [h('span', { class: 'bc-mono bc-browser__address', text: found.address })];
@@ -2313,13 +2353,17 @@
       frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-popups');
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.setAttribute('title', 'App „' + found.name + '“');
+      loginFrame = { frame, found };
       frame.src = found.url;
       frameBox.replaceChildren(frame);
       newTab.hidden = false;
+      if (login) login.hidden = false;
     };
     const newTab = h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: found.url || '#', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'In neuem Tab öffnen');
     newTab.hidden = true;
-    tools.push(newTab, report);
+    const login = !found.blocked && publicFrame(found) ? loginLink(found, false) : null;
+    if (login) login.hidden = true;
+    tools.push(newTab, login, report);
     if (found.blocked) {
       frameBox.replaceChildren(h('div', { class: 'b-empty bc-frame-note' }, h('h3', { text: 'Nicht geöffnet' }), h('p', { text: found.blocked })));
     } else if (found.gate === 'adult') {
