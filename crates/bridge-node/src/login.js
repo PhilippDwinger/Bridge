@@ -432,6 +432,11 @@
       go.href = target;
       go.rel = "noopener";
       inner.appendChild(go);
+    } else if (info && info.login_node === "elsewhere") {
+      inner.appendChild(el("p", "bl-err", "Der Anmelde-Knoten dieses Netzes hat keine öffentliche Adresse."));
+      inner.appendChild(
+        el("p", "bl-muted", "Der Betreiber muss in BridgeControll einen Anmelde-Knoten mit öffentlicher Adresse festlegen."),
+      );
     } else {
       inner.appendChild(el("p", "bl-err", "Anmelden ist in diesem Netz noch nicht eingerichtet."));
       inner.appendChild(

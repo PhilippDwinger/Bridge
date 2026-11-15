@@ -646,6 +646,16 @@ pub async fn seal(app: &App, id: &str, request: SealRequest) -> Result<Value, St
         if request.level != 3 {
             return Err("„Anmeldung (Bridge Login)“ gibt es nur mit Stufe 3 (vertraut).".into());
         }
+        if !card
+            .urls()
+            .iter()
+            .any(|url| url.starts_with("https://") && bridge_core::webauthn::relying_party(url).is_some())
+        {
+            return Err("Der Anmelde-Knoten braucht eine öffentliche https-Adresse – dort legen die Nutzer ihre Passkeys an. \
+                        Dieser Knoten hat keine: erst „Öffentlich machen“ (dieser PC) bzw. „Erreichbar machen“ (anderer \
+                        PC), oder nimm den Owner-Knoten."
+                .into());
+        }
         let cache = app.poller.cache(id);
         let cache = cache.read().await;
         let other = cache.net.as_ref().and_then(|view| view.state.login_node(now_ms())).map(|(node, _)| node);

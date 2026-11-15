@@ -1042,6 +1042,11 @@ impl NetState {
             if self.login_node(at).is_some_and(|(node, _)| node != seal.subject) {
                 return Err(NetError::forbidden("seal: the network has a login node already (docs/11 §18)"));
             }
+            // Logins happen at its public address (the passkeys' relying party): without one it could take none.
+            let card = seal.card.as_ref().or_else(|| self.card_of(&seal.subject));
+            if !card.is_some_and(|card| card.urls().iter().any(|url| login_address(url))) {
+                return Err(NetError::forbidden("seal: the login node needs a public https address on its card"));
+            }
         }
         let key = Key::Seal(seal.subject.clone(), seal.level);
         let gateway = seal.level >= 2 && seal.services.has(Service::Gateway);
@@ -3441,6 +3446,12 @@ impl Cards for Ahead {
 }
 
 /// Exactly one signer (all kinds except manifest and seal).
+/// Whether `url` can be a login node's address: a public `https` address its host can be the passkeys' relying party
+/// for (docs/11 §9.2, §18) - or `http://localhost` for tests, like the node's own check.
+fn login_address(url: &str) -> bool {
+    bridge_core::webauthn::relying_party(url).is_some()
+}
+
 fn one_signer(signers: &[Id]) -> NetResult<&Id> {
     match signers {
         [one] => Ok(one),
@@ -3578,6 +3589,15 @@ mod tests {
         // Attack: login below level 3 is no login node.
         let low = seal_by_master(&master, &a, 2, &[Service::Storage, Service::Login], at(1))?;
         assert!(matches!(state.apply(&low), Applied::Skipped(_)));
+        // Attack: a login node without a public https address could take no login (Paddy, 15.11.: a LAN-only node).
+        let lan = Seal {
+            subject: a.id().clone(),
+            level: 3,
+            services: Services::of(&[Service::Login]),
+            card: Some(a.key_card_with(Role::Node, None, &["http://192.168.178.20:7401".into()], None, at(1))?),
+        };
+        let lan = lan.sign(master.id(), at(1), at(1) + 30 * DAY_MS, &master)?.canonical_bytes().to_vec();
+        assert!(matches!(state.apply(&lan), Applied::Skipped(_)));
         assert_eq!(login_of(&state, at(2)), None);
         // A storage node alone: a copy, but no login (red).
         let copy = seal_by_master(&master, &c, 2, &[Service::Storage], at(2))?;

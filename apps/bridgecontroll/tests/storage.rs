@@ -59,6 +59,7 @@ async fn a_node_gives_the_network_what_is_set() -> TestResult {
     assert_eq!(view["disk_reserve"], json!(GIB));
     let folder = view["folder"].as_str().ok_or("no folder")?;
     assert!(folder.contains(&owner) && folder.ends_with("blobs"), "{folder}");
+    assert!(std::path::Path::new(folder).is_dir(), "the folder is there before the first piece (Paddy, 15.11.)");
     let node = space(&app, &owner).await?;
     assert_eq!(node["total"], json!(20 * GIB), "{node}");
     assert_eq!(node["min_free_disk"], json!(GIB));

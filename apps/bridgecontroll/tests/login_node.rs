@@ -69,6 +69,16 @@ async fn one_login_node_set_refused_twice_and_switched() -> TestResult {
     .ok_or("no node id")?
     .to_owned();
 
+    // Attack/mistake (Paddy, 15.11.): the seal dialog gives `login` to a node without a public address - refused in
+    // German (the network would skip it anyway).
+    let (status, answer) = app
+        .post(
+            &format!("/api/nodes/{owner}/seal"),
+            &json!({"local": second, "confirm": second_id, "level": 3, "services": ["gateway", "login"]}),
+        )
+        .await?;
+    assert!(status == 400 && answer.to_string().contains("öffentliche https-Adresse"), "{status} {answer}");
+
     // Without a public address the owner node can not be the login node (the passkeys live at that address).
     let (status, answer) = app.post(&path, &json!({"node": owner_id})).await?;
     assert!(status == 400 && answer.to_string().contains("öffentliche https-Adresse"), "{status} {answer}");

@@ -286,6 +286,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Opens the data folder and starts serving on `listener` (and, with [`NodeConfig::lan`], on the LAN listener).
 pub async fn start(config: NodeConfig, listener: TcpListener) -> Result<RunningNode, String> {
     std::fs::create_dir_all(&config.data_dir).map_err(|e| format!("data folder: {e}"))?;
+    // The blob folder right away (docs/09 §4a): "Speicher fürs Netz" shows it before the first piece arrives.
+    std::fs::create_dir_all(config.data_dir.join(BLOB_DIR)).map_err(|e| format!("blob folder: {e}"))?;
     let identity = keyfile::load_or_create(&config.data_dir)?;
     let tls = match &config.lan {
         Some(_) => Some(keyfile::load_or_create_tls(&config.data_dir)?),

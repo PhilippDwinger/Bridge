@@ -454,6 +454,10 @@ Adresse.
 - **Dienst `login`** („Anmeldung“) im Siegel – neben `gateway`, `storage` usw. (Wire-Name `login`, neunter Dienst).
 - **Nur auf Stufe 3** (vertraut): Der Anmelde-Knoten stellt für jeden Nutzer die App-Zeichen aus, denen die Apps
   glauben – wer ihn kontrolliert, könnte sich gegenüber Apps als jeder Nutzer ausgeben.
+- **Nur mit öffentlicher Adresse** (15.11.2026, Paddy siegelte einen Knoten ohne): Die Karte des Knotens (im Siegel oder
+  seine neueste im Log) muss eine Adresse nennen, deren Host Relying Party sein kann (`https://…`; für Tests
+  `http://localhost`). Sonst wird das Siegel übersprungen – ein Anmelde-Knoten ohne Adresse könnte niemanden anmelden,
+  die Ampel wäre aber grün. BridgeControll sagt es vorher auf Deutsch; im Siegel-Dialog ist das Häkchen dann aus.
 - **Genau einer**: Das Netz nimmt ein Siegel mit `login` nur an, wenn kein **anderer** Knoten gerade ein gültiges
   Siegel mit `login` hat (nicht abgelaufen, nicht entzogen, Knoten nicht gebannt). Das prüft jeder Knoten beim
   Abspielen des Logs (`NetState`), also auch der Log-Führer beim Annehmen – ein zweites wird übersprungen, auch wenn

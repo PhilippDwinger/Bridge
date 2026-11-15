@@ -1260,7 +1260,7 @@
       const c = data.candidates[0];
       banners.push(h('div', { class: 'b-banner b-banner--info', role: 'status' }, icon('info'),
         h('span', { class: 'b-banner__text' }, h('b', { text: '„' + (c.name || short(c.id)) + '“ ' + (c.offer_gateway ? 'möchte Empfänger werden.' : 'wartet auf ein Siegel.') }), ' Prüf die Knoten-ID, bevor du siegelst.'),
-        h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Siegeln', onclick: () => sealDialog(id, { local: c.local, id: c.id, name: c.name, offer: c.offer_gateway }) })));
+        h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Siegeln', onclick: () => sealDialog(id, { local: c.local, id: c.id, name: c.name, offer: c.offer_gateway, urls: (data.nodes.find((n) => n.id === c.id) || {}).urls }) })));
     }
     const rank = (n) => (n.self ? 9 : (n.standing.level === null ? -1 : n.standing.level));
     const sorted = data.nodes.slice().sort((a, b) => rank(b) - rank(a) || (a.name || a.id).localeCompare(b.name || b.id));
@@ -1370,11 +1370,11 @@
     meta.push(chip('ID ' + short(n.id)));
     const actions = [];
     if (!n.self && (level === null || level < 2) && n.local) {
-      actions.push(h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Siegeln', onclick: () => sealDialog(ownerId, { local: n.local, id: n.id, name: n.name }) }));
+      actions.push(h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Siegeln', onclick: () => sealDialog(ownerId, { local: n.local, id: n.id, name: n.name, urls: n.urls }) }));
     }
     if (n.card_stale && n.local) {
       actions.push(h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Neu siegeln',
-        onclick: () => sealDialog(ownerId, { local: n.local, id: n.id, name: n.name, level, services: n.standing.services }) }));
+        onclick: () => sealDialog(ownerId, { local: n.local, id: n.id, name: n.name, level, services: n.standing.services, urls: n.urls }) }));
     }
     const infra = n.standing.roles.includes('Log-Führer') || n.standing.roles.includes('Zeuge');
     if (!n.self && !infra && level !== null && level >= 1) {
@@ -1737,9 +1737,12 @@
     const serviceList = [['gateway', 'Empfänger'], ['web', 'Apps (web)'], ['storage', 'Speicher (Dateien, Kopie der Konten)'], ['login', 'Anmeldung (Bridge Login)'], ['compute', 'Rechnen'], ['watch', 'Wächter'], ['witness', 'Zeuge'], ['log', 'Log-Führer']];
     // The one login node (docs/11 §18): while another node is it, the box is off.
     const loginElsewhere = dashLogin.node && !(target && target.id === dashLogin.node);
+    // ... and it needs a public https address (the passkeys live there) - known for nodes of the dashboard.
+    const noAddress = target && Array.isArray(target.urls) && !target.urls.some((url) => /^https:\/\//.test(url));
     const boxes = serviceList.map(([value, label]) => {
-      const taken = value === 'login' && loginElsewhere;
-      const box = checkBox(taken ? label + ' – ist schon „' + dashLogin.name + '“' : label, { value, checked: !taken && given.includes(value), disabled: taken });
+      const taken = value === 'login' && (loginElsewhere || noAddress);
+      const why = loginElsewhere ? ' – ist schon „' + dashLogin.name + '“' : ' – braucht eine öffentliche Adresse („Öffentlich machen“)';
+      const box = checkBox(taken ? label + why : label, { value, checked: !taken && given.includes(value), disabled: taken });
       if (value === 'login') {
         box.querySelector('input').addEventListener('change', (event) => {
           if (!event.target.checked) return;

@@ -40,7 +40,8 @@ verschiedene Knoten).
 ## 4a. Speicher freigeben (Anbieter-Seite, 14.11.2026)
 Paddy: „Der Client soll einstellen können, wie viel Speicher er freigeben will. Aber es soll auch ein Minimum geben,
 damit kein Speicher nur so wenig annimmt, dass keine Daten voll gespeichert werden können.“
-- **Wo die Daten liegen**: im Ordner des Knotens, `<Daten-Ordner>/blobs/` – bei BridgeControll
+- **Wo die Daten liegen** (der Knoten legt den Ordner beim Start an; leer, bis das erste Stück kommt): im Ordner des
+  Knotens, `<Daten-Ordner>/blobs/` – bei BridgeControll
   `%APPDATA%\BridgeControll2\nodes\<knoten>\blobs\` (Windows) bzw. `~/.local/share/bridgecontroll2/nodes/…`. Jede Datei
   ist ein Blob mit seiner Inhalts-ID als Namen; welche Blobs wem gehören, steht in der Datenbank `node.db` daneben. Ein
   Speicher-Knoten bekommt nur **Stücke** (§2) von **verschlüsselten** Dateien: Er kann sie nicht lesen und aus einem

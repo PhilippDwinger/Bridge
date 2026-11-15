@@ -174,7 +174,8 @@ async fn a_lying_storage_node_loses_its_level() -> TestResult {
     })
     .await?;
     assert_eq!(sealed.issuers, [net.owner.id()], "sealed by the watcher");
-    assert!(node.dir.path().join(bridge_node::BLOB_DIR).exists(), "the probe blob is stored there");
+    let stored = std::fs::read_dir(node.dir.path().join(bridge_node::BLOB_DIR)).map_err(e)?.count();
+    assert!(stored > 0, "the probe blob is stored there");
 
     // The node lies: everything it stores is gone (as if it had thrown the data away).
     std::fs::remove_dir_all(node.dir.path().join(bridge_node::BLOB_DIR)).map_err(e)?;
@@ -226,7 +227,9 @@ async fn probe_blobs_only_from_watchers() -> TestResult {
     assert_eq!(answer.status, 400, "wrong op");
     let answer = http.post("/v4/storage/probe", None, vec![b'{'; 70_000]).await.map_err(e)?;
     assert!(answer.status == 413 || answer.status == 400, "{}", answer.status);
-    assert!(!node.dir.path().join(bridge_node::BLOB_DIR).exists(), "nothing stored");
+    // The node makes its (empty) blob folder at its start (docs/09 §4a): nothing in it.
+    let stored = std::fs::read_dir(node.dir.path().join(bridge_node::BLOB_DIR)).map_err(e)?.count();
+    assert_eq!(stored, 0, "nothing stored");
     Ok(())
 }
 

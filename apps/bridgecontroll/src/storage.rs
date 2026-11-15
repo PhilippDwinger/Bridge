@@ -53,7 +53,17 @@ pub async fn view(app: &App, id: &str) -> Result<Value, String> {
     let space = node_space(&entry.local_url()).await;
     let used = space.as_ref().and_then(|space| space.get("used")).and_then(Value::as_u64);
     let probe = folder.clone();
-    let free = tokio::task::spawn_blocking(move || disk_free(&probe)).await.ok().flatten();
+    // The folder exists before the first piece (the node makes it at its start; a node that did not start since makes
+    // it here) - so "Kopieren" leads somewhere in the Explorer.
+    let free = tokio::task::spawn_blocking(move || {
+        if !probe.exists() && probe.parent().is_some_and(Path::exists) {
+            let _ = std::fs::create_dir_all(&probe);
+        }
+        disk_free(&probe)
+    })
+    .await
+    .ok()
+    .flatten();
     Ok(json!({
         "limit_gib": entry.storage_gib.unwrap_or(DEFAULT_STORAGE_GIB),
         "default_gib": DEFAULT_STORAGE_GIB,
