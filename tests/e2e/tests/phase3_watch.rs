@@ -144,7 +144,11 @@ async fn node_passing_probes_gets_web_hosts_apps_and_descends_offline() -> TestR
     assert!(sealed.card.as_ref().is_some_and(|card| card.urls() == [node.url.clone()]), "its own card");
     let status = net.owner.node.watch_status().await.ok_or("no watch status")?;
     let watched = status.nodes.iter().find(|watched| watched.node == node_id).ok_or("node not registered")?;
-    assert!(watched.probes >= 3 && watched.passed == watched.probes && watched.since.is_some(), "{watched:?}");
+    // Observed for `node_observe_s` (3 s) with every probe passed - how many probes fit in depends on the machine
+    // (Windows CI #27 had two), so the rule is checked, not a count.
+    assert!(watched.probes >= 1 && watched.passed == watched.probes, "{watched:?}");
+    let since = watched.since.ok_or("no observation start")?;
+    assert!(sealed.iat.saturating_sub(since) >= 3_000, "sealed only after 3 s of passed probes: {watched:?}");
 
     // Now it can host apps: the owner publishes at the owner node, listing both; the node fetches the version itself.
     net.synced(&node).await?;
