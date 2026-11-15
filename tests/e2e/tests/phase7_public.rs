@@ -122,7 +122,10 @@ async fn a_public_node_shows_start_page_frame_and_apps_of_trusted_owners() -> Te
     assert_eq!(status, 200, "{frame} / {}", text(&body));
     assert!(frame.contains(&format!("src=\"../../app/{}/\"", app.id())), "{frame}");
     assert!(frame.contains("sandbox=\"allow-scripts allow-forms allow-popups\""), "{frame}");
-    assert!(!frame.contains("allow-same-origin") && !frame.contains("<script"), "{frame}");
+    assert!(!frame.contains("allow-same-origin"), "{frame}");
+    // Only Bridge's own script - also without a login node: it shows the warning then (docs/11 §18.2).
+    assert_eq!(frame.matches("<script").count(), 1, "{frame}");
+    assert!(frame.contains("<script src=\"../../login.js\"></script>"), "{frame}");
     assert!(header(&headers, "content-security-policy").contains("frame-ancestors 'none'"));
     // Unknown names, deeper paths, other methods: nothing.
     for path in ["/web/nix/", "/web/shop/x", "/web/SHOP/", "/web/sh%6fp/", "/web/"] {

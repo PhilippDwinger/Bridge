@@ -125,15 +125,19 @@ async fn make_a_network_public_switch_websites_off_and_back() -> TestResult {
         Ok(me.filter(|me| me["card_stale"] == false).map(|_| ()))
     })
     .await?;
-    // Was kann mein Netz? Login is red until the owner node holds accounts; "Login hier einschalten" adds `storage`.
+    // Was kann mein Netz? Login is red until there is a login node; "Login hier einschalten" makes the public owner
+    // node the one login node (docs/11 §18).
     let (_, dash) = app.get(&format!("/api/nodes/{owner}/dashboard")).await?;
     let login =
         |dash: &Value| dash["abilities"].as_array().and_then(|list| list.iter().find(|a| a["key"] == "login").cloned());
     assert_eq!(login(&dash).map(|a| a["status"].clone()), Some(json!("red")), "{}", dash["abilities"]);
-    assert_eq!(dash["login"], json!({"here": false, "public": true, "accounts": null}));
+    assert_eq!(
+        dash["login"],
+        json!({"here": false, "public": true, "accounts": null, "node": null, "holders": 0, "takeover": false})
+    );
     assert_eq!(login_link(&app).await?, Value::Null, "public, but no node holds accounts yet: no login link");
     let (_, info) = get_page(&format!("{base}/v4/login/info")).await?;
-    assert!(info.contains("\"enabled\":false"), "{info}");
+    assert!(info.contains("\"enabled\":false") && info.contains("\"login_node\":\"none\""), "{info}");
     app.ok(&format!("/api/nodes/{owner}/login-on"), &json!({})).await?;
     wait_for(30, "login on", || async {
         let (_, dash) = app.get(&format!("/api/nodes/{owner}/dashboard")).await?;
@@ -169,7 +173,8 @@ async fn make_a_network_public_switch_websites_off_and_back() -> TestResult {
     let me =
         dash["nodes"].as_array().and_then(|nodes| nodes.iter().find(|n| n["self"] == true).cloned()).ok_or("me")?;
     assert_eq!(me["standing"]["level"], json!(3), "{me}");
-    for service in ["web", "storage", "gateway"] {
+    assert_eq!(dash["login"]["node"], me["id"], "the owner node is the login node");
+    for service in ["web", "login", "gateway"] {
         assert!(me["standing"]["services"].as_array().is_some_and(|s| s.contains(&json!(service))), "{service}: {me}");
     }
 

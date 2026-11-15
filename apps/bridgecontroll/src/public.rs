@@ -19,6 +19,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bridge_core::{Id, KeyCard};
 use bridge_gate::{Bridge3Route, Route, Routes};
 use bridge_net::{AdultPolicy, Service, Services};
 use serde_json::{Value, json};
@@ -438,8 +439,8 @@ async fn reseal(app: &App, entry: &NodeEntry) -> Result<(), String> {
     Ok(())
 }
 
-/// "Login hier einschalten" (docs/11 §9.2): the public owner node also gets the service `storage` - level and its
-/// other services stay - and then holds the network's Bridge Login accounts at its public address.
+/// "Login hier einschalten" (docs/11 §18.4): the public owner node becomes the network's one login node - also the
+/// one click for networks from before §18 whose owner node holds the accounts already ("Weiter wie bisher").
 pub async fn login_on(app: &App, id: &str) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     if entry.role != NodeRole::Owner {
@@ -452,20 +453,84 @@ pub async fn login_on(app: &App, id: &str) -> Result<Value, String> {
     let admin = admin_client(app, &entry)?;
     let local = entry.local_url();
     let card = patient(|| admin.fetch_node_card(&local)).await?;
-    let node = card.id().clone();
+    make_login_node(app, &entry, card.id().clone()).await
+}
+
+/// `POST /api/nodes/<owner>/login-node` `{"node"}` (docs/11 §18.4): sets the network's login node - or switches it
+/// (the old one keeps a copy).
+pub async fn set_login_node(app: &App, id: &str, body: &serde_json::Map<String, Value>) -> Result<Value, String> {
+    let entry = entry_of(app, id).await?;
+    if entry.role != NodeRole::Owner {
+        return Err("Den Anmelde-Knoten legt der Owner fest.".into());
+    }
+    let node = body
+        .get("node")
+        .and_then(Value::as_str)
+        .and_then(|text| Id::parse(text).ok())
+        .ok_or("node: keine Knoten-ID")?;
+    ops::wait_ready(&entry).await?;
+    make_login_node(app, &entry, node).await
+}
+
+/// Whether a card names a public `https` address a login node can work at (its host is the relying party).
+fn login_address(card: &KeyCard) -> Option<String> {
+    card.urls()
+        .iter()
+        .find(|url| url.starts_with("https://") && bridge_core::webauthn::relying_party(url).is_some())
+        .cloned()
+}
+
+/// Makes `node` the login node: a card with a public `https` address, level 3 with its services + `login`. A login
+/// node before it is sealed again first without `login` and with `storage` (it keeps a copy of the accounts).
+async fn make_login_node(app: &App, entry: &NodeEntry, node: Id) -> Result<Value, String> {
+    let admin = admin_client(app, entry)?;
     let (_, state) = patient(|| admin.load_state()).await?;
     let now = now_ms();
-    let level =
-        state.level(&node, now).filter(|level| *level >= 2).ok_or("Der Knoten braucht ein Siegel ab Stufe 2.")?;
-    let current = state.services(&node, now);
-    if current.has(Service::Storage) {
-        return Ok(json!({"ok": true, "already": true}));
+    // The newest card: from the node itself if it is one of this PC (its address may be newer), else from the log.
+    let mut card = state.card_of(&node).cloned();
+    for local in app.config.lock().await.nodes.clone() {
+        let cache = app.poller.cache(&local.id);
+        let fresh = cache.read().await.info.as_ref().map(|info| info.card.clone());
+        if fresh.as_ref().is_some_and(|fresh| fresh.id() == &node) {
+            let url = local.local_url();
+            card = Some(patient(|| admin.fetch_node_card(&url)).await?);
+            break;
+        }
     }
-    let mut services: Vec<Service> = current.iter().collect();
-    services.push(Service::Storage);
+    let card = card.ok_or("Diesen Knoten kennt das Netz nicht (keine Karte im Log).")?;
+    if state.is_banned(&node, now) {
+        return Err("Dieser Knoten ist gesperrt.".into());
+    }
+    if &node != admin.node_id() && state.level(&node, now).is_none() {
+        return Err("Dieser Knoten hat noch kein Siegel – erst siegeln.".into());
+    }
+    let address = login_address(&card).ok_or(
+        "Der Knoten hat keine öffentliche https-Adresse – erst „Öffentlich machen“ (dieser PC) bzw. „Erreichbar \
+         machen“ (anderer PC); dort liegen die Passkeys der Nutzer.",
+    )?;
+    let old = state.login_node(now).map(|(id, _)| id);
+    if old.as_ref() == Some(&node) {
+        return Ok(json!({"ok": true, "already": true, "node": node.as_str(), "address": address}));
+    }
+    if let Some(old) = &old {
+        // The old login node keeps a copy: its services without `login`, with `storage` (level stays 3).
+        let old_card = state.card_of(old).cloned().ok_or("Der bisherige Anmelde-Knoten hat keine Karte im Log.")?;
+        let services: Vec<Service> = state
+            .services(old, now)
+            .iter()
+            .filter(|service| *service != Service::Login)
+            .chain(std::iter::once(Service::Storage))
+            .collect();
+        let services = Services::of(&services);
+        patient(|| admin.seal_card(old_card.clone(), old, 3, services)).await?;
+    }
+    let mut services: Vec<Service> = state.services(&node, now).iter().collect();
+    if !services.contains(&Service::Login) {
+        services.push(Service::Login);
+    }
     let services = Services::of(&services);
-    patient(|| admin.seal_card(card.clone(), &node, level, services)).await?;
-    Ok(json!({"ok": true}))
+    patient(|| admin.seal_card(card.clone(), &node, 3, services)).await?;
+    Ok(json!({"ok": true, "already": false, "node": node.as_str(), "address": address, "switched": old.is_some()}))
 }
 
 /// After each status round: a public network that allows 18+ now gets its websites switched off (docs/11 §5).

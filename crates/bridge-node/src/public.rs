@@ -5,9 +5,10 @@
 //!   the safe search's rules (no 18+, owner level ≥ 2, block lists), links `web/<name>/`.
 //! - `GET /web/<name>/`: the frame - a bar with network, name and report contact above the app in a sandboxed
 //!   `iframe` (`../../app/<app-id>/`); `/web/<name>` → `308` to `<name>/`.
-//! - Both are static HTML without scripts (CSP `default-src 'none'`), `no-store`, never framed by others; every text
+//! - Both are static HTML (the start page without scripts, CSP `default-src 'none'`), `no-store`, never framed by others; every text
 //!   from the network is HTML-escaped, the contact becomes a link only as a plain e-mail address or `https://` URL.
-//! - With Bridge Login on at this node (docs/11 §9.4) the frame has one script: Bridge's own `/login.js` (CSP
+//! - The frame has one script: Bridge's own `/login.js` - logging in here, the way to the login node or the warning
+//!   that the network has none yet (docs/11 §9.4, §18; CSP
 //!   `script-src 'self'`, `connect-src 'self'`, no inline code) and is isolated from other windows of the origin
 //!   (`Cross-Origin-Opener-Policy: same-origin`).
 //! - Visitors from the Internet (requests through the trusted proxy) see apps only of owners with level ≥ 2 in a
@@ -61,7 +62,8 @@ word-break:break-all;background:#f0f2f7;padding:.4rem;border-radius:6px;margin:.
 .bl-close{color:#2448c8;margin-top:.5rem}.bl-big{font:700 1.6rem ui-monospace,monospace;letter-spacing:.08em;\
 text-align:center;margin:.6rem 0}.bl-qr{display:block;width:180px;height:180px;margin:.4rem auto}.bl-dev{display:flex;\
 gap:.6rem;align-items:center;padding:.45rem 0;border-bottom:1px solid #e3e6ee}.bl-dev span:first-child{flex:1}\
-.bl-danger{color:#b3261e}.bl-check{display:flex;gap:.45rem;align-items:center;margin:.3rem 0 .4rem;font-size:.9rem}.bl-choice .bl-btn{margin-top:.2rem}";
+.bl-danger{color:#b3261e}.bl-check{display:flex;gap:.45rem;align-items:center;margin:.3rem 0 .4rem;font-size:.9rem}.bl-choice .bl-btn{margin-top:.2rem}\
+a.bl-btn{box-sizing:border-box;text-align:center;text-decoration:none}";
 
 impl Node {
     /// Whether the app of `owner` may go to this request (docs/11 §4): always for callers on this PC and in the
@@ -234,15 +236,12 @@ impl Node {
             return not_found_page();
         }
         let (name, net) = (escape(&name), escape(&net));
-        let login = self.login_blocker(now).is_none();
-        let (slot, script) = if login {
-            (
-                format!("<span id=\"bridge-login\" class=\"bl\" data-app=\"{app}\"></span> · "),
-                "<script src=\"../../login.js\"></script>",
-            )
-        } else {
-            (String::new(), "")
-        };
+        // The login bar always (docs/11 §18): logging in here, the way to the login node, or the warning that the
+        // network has none yet - the script asks `info` which.
+        let (slot, script) = (
+            format!("<span id=\"bridge-login\" class=\"bl\" data-app=\"{app}\"></span> · "),
+            "<script src=\"../../login.js\"></script>",
+        );
         let content = format!(
             "<div class=\"frame\"><div class=\"bar\"><strong>{net}</strong><span>{name}</span><span class=\"end\">\
              {slot}<a href=\"../../app/{app}/\" target=\"_top\" rel=\"noreferrer\">Nur die Seite</a> · Problem melden: {}\
@@ -250,11 +249,7 @@ impl Node {
              title=\"{name}\"></iframe></div>{script}",
             contact_html(contact.as_deref())
         );
-        let response = page(200, &format!("{name} – {net}"), &content);
-        if !login {
-            return response;
-        }
-        let mut response = response;
+        let mut response = page(200, &format!("{name} – {net}"), &content);
         response.headers.retain(|(header, _)| header != "content-security-policy");
         response
             .with_header("content-security-policy", LOGIN_CSP)

@@ -640,6 +640,23 @@ pub async fn seal(app: &App, id: &str, request: SealRequest) -> Result<Value, St
         ));
     }
     let node_id = card.id().clone();
+    if request.services.has(Service::Login) {
+        // The one login node (docs/11 §18): level 3, and not while another node is it - said in German here instead
+        // of a log entry the network skips.
+        if request.level != 3 {
+            return Err("„Anmeldung (Bridge Login)“ gibt es nur mit Stufe 3 (vertraut).".into());
+        }
+        let cache = app.poller.cache(id);
+        let cache = cache.read().await;
+        let other = cache.net.as_ref().and_then(|view| view.state.login_node(now_ms())).map(|(node, _)| node);
+        if let Some(other) = other.filter(|other| other != &node_id) {
+            let name = cache.net.as_ref().and_then(|view| view.state.card_of(&other)).map(card_name);
+            return Err(format!(
+                "Anmelde-Knoten ist schon „{}“ – es gibt nur einen. Wechseln geht bei „Was kann mein Netz?“ → Bridge Login.",
+                name.filter(|name| !name.is_empty()).unwrap_or_else(|| other.as_str().chars().take(12).collect())
+            ));
+        }
+    }
     let (statement, submitted) = admin.seal_card(card, &node_id, request.level, request.services).await?;
     Ok(json!({"ok": true, "node": node_id.as_str(), "index": submitted.index, "statement": statement.hash()}))
 }
@@ -930,6 +947,9 @@ fn standing(state: &NetState, id: &Id, now: i64) -> Value {
     }
     if services.has(Service::Storage) {
         roles.push("Speicher");
+    }
+    if services.has(Service::Login) && state.login_node(now).is_some_and(|(node, _)| &node == id) {
+        roles.push("Anmeldung");
     }
     if services.has(Service::Compute) {
         roles.push("Rechnen");
@@ -1277,14 +1297,23 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
         })
         .collect();
     answer["abilities"] = json!(abilities);
-    let here = state.login_nodes(now).iter().any(|(node, _)| node == &owner_id);
-    let accounts = if here {
+    // Bridge Login (docs/11 §18): the one login node, the copies, and whether this owner node held the accounts
+    // before §18 (one click "Weiter wie bisher").
+    let login_node = state.login_node(now).map(|(node, _)| node);
+    let holders = state.account_holders(now);
+    let holds = holders.iter().any(|(node, _)| node == &owner_id);
+    let here = login_node.as_ref() == Some(&owner_id);
+    let accounts = if holds {
         let (login_dir, net) = (dir.clone(), view.net.clone());
         tokio::task::spawn_blocking(move || admin::login_accounts(&login_dir, &net)).await.ok().and_then(Result::ok)
     } else {
         None
     };
-    answer["login"] = json!({"here": here, "public": entry.public_key.is_some(), "accounts": accounts});
+    let takeover = login_node.is_none() && holds && entry.public_key.is_some();
+    answer["login"] = json!({
+        "here": here, "public": entry.public_key.is_some(), "accounts": accounts,
+        "node": login_node.as_ref().map(Id::as_str), "holders": holders.len(), "takeover": takeover,
+    });
     answer["names"] = names;
     answer["app_keys"] = json!(app_keys);
     answer["operator"] = json!(operator.as_ref().map(|id| json!({

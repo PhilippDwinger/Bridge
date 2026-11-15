@@ -48,7 +48,7 @@ pub const MAX_ENTRIES_PER_DAY_LIMIT: u64 = 100_000;
 /// Maximum uses of one invite code.
 pub const MAX_INVITE_USES: u32 = 1000;
 /// Maximum number of services in one seal.
-pub const MAX_SERVICES: usize = 8;
+pub const MAX_SERVICES: usize = 9;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Kinds
@@ -330,11 +330,13 @@ pub enum Service {
     Compute,
     /// Web sites.
     Web,
+    /// The network's one login node (docs/11 §18): only at level 3, only one node at a time.
+    Login,
 }
 
 impl Service {
     /// All services in wire order.
-    pub const ALL: [Service; 8] = [
+    pub const ALL: [Service; 9] = [
         Service::Gateway,
         Service::Log,
         Service::Witness,
@@ -343,6 +345,7 @@ impl Service {
         Service::Storage,
         Service::Compute,
         Service::Web,
+        Service::Login,
     ];
 
     /// Wire name.
@@ -357,6 +360,7 @@ impl Service {
             Self::Storage => "storage",
             Self::Compute => "compute",
             Self::Web => "web",
+            Self::Login => "login",
         }
     }
 
@@ -366,14 +370,14 @@ impl Service {
         Self::ALL.into_iter().find(|service| service.as_str() == text)
     }
 
-    fn bit(self) -> u8 {
-        1 << (self as u8)
+    fn bit(self) -> u16 {
+        1 << (self as u16)
     }
 }
 
 /// A set of services.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
-pub struct Services(u8);
+pub struct Services(u16);
 
 impl Services {
     /// No services.
@@ -412,7 +416,7 @@ impl Services {
         let list = value
             .and_then(Value::as_array)
             .filter(|list| list.len() <= MAX_SERVICES)
-            .ok_or_else(|| NetError::format("services: 0..=8 services"))?;
+            .ok_or_else(|| NetError::format("services: 0..=9 services"))?;
         let mut services = Self::NONE;
         for item in list {
             let service =

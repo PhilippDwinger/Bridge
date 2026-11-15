@@ -1,15 +1,16 @@
-//! Bridge Login at a node (docs/11 §9, ADR 0027).
+//! Bridge Login at a node (docs/11 §9, §18, ADR 0027).
 //!
-//! - **Only storage nodes with level ≥ 2 hold accounts** (`NetState::login_nodes`) and only with a public `https`
-//!   address (its host is the WebAuthn relying party, its origin the only one accepted). Others answer `info` with
-//!   the reason and refuse the rest (`FORBIDDEN`).
+//! - **One login node per network** (`NetState::login_node`: service `login`, level 3): only it takes logins, and only
+//!   with a public `https` address (its host is the WebAuthn relying party, its origin the only one accepted). Others
+//!   answer `info` with the reason and the login node's address (`login_url`) and refuse the rest (`FORBIDDEN`).
+//! - **Copies**: the login node and the storage nodes with level ≥ 2 hold the accounts (`NetState::account_holders`).
 //! - **Challenges**: 32 random bytes, 2 minutes, each once, at most [`MAX_CHALLENGES`] open (in RAM).
 //! - **Register / recover / assert**: client data (type, challenge, origin), authenticator data (RP ID hash, user
 //!   present), signature (assert) and signature counter (only upwards, if the authenticator counts). New accounts: at
 //!   most [`MAX_REGISTRATIONS_PER_HOUR`] per address and hour.
 //! - **Tokens**: a session (12 h) and app tokens (1 h) signed by this node; an app token for the server code of an
-//!   app is checked against the issuer's storage seal (`X-Bridge-Login`, [`Node::app_login`]).
-//! - **Exchange**: every round a storage node fetches the entries other storage nodes got since last time
+//!   app counts only if the login node signed it (`X-Bridge-Login`, [`Node::app_login`]).
+//! - **Exchange**: every round a holder fetches the entries the other holders got since last time
 //!   (`/v4/node/accounts`, signed node request) and checks each one itself.
 
 use std::collections::HashMap;
@@ -34,6 +35,8 @@ use serde_json::{Map, Value, json};
 use crate::network::Endpoint;
 use crate::{Node, NodeError, NodeResult, body_object, lock};
 
+/// Longest login node address handed to visitors of another entrance.
+const MAX_LOGIN_URL: usize = 256;
 /// How long a challenge holds.
 const CHALLENGE_MS: i64 = 2 * 60 * 1000;
 /// Most open challenges.
@@ -87,12 +90,23 @@ impl Node {
         self.inner.card.urls().iter().find_map(|url| relying_party(url))
     }
 
-    /// Why this node can not take logins now - or `None`.
+    /// Why this node can not take logins now - or `None` (docs/11 §18).
     pub(crate) fn login_blocker(&self, now: i64) -> Option<&'static str> {
         let me = self.inner.identity.id();
-        let holds = self.with_core(|core| core.state.login_nodes(now).iter().any(|(id, _)| id == me)).ok()?;
-        if !holds {
-            return Some("Dieser Knoten hält keine Konten (Speicher-Siegel ab Stufe 2 fehlt) – Login ist hier aus.");
+        let Ok(login) = self.with_core(|core| core.state.login_node(now).map(|(id, _)| id)) else {
+            return Some("Dieser Knoten ist in keinem Netz.");
+        };
+        match login {
+            None => {
+                return Some(
+                    "In diesem Netz ist noch kein Anmelde-Knoten festgelegt – Anmelden geht noch nicht. Der Betreiber \
+                     legt ihn in BridgeControll fest („Was kann mein Netz?“ → Bridge Login).",
+                );
+            }
+            Some(id) if &id != me => {
+                return Some("Anmelden geht nur am Anmelde-Knoten dieses Netzes – dieser Knoten hält nur eine Kopie.");
+            }
+            Some(_) => {}
         }
         if self.relying_party().is_none() {
             return Some("Login braucht eine öffentliche https-Adresse des Knotens.");
@@ -125,11 +139,43 @@ impl Node {
         }
     }
 
+    /// The address of the login node for visitors of another entrance (docs/11 §18.3): its first public address that
+    /// can be a relying party, without spaces, controls or quotes - `None` if this node is it or there is none.
+    fn login_elsewhere(&self, now: i64) -> (&'static str, Option<String>) {
+        let me = self.inner.identity.id();
+        let login = self.with_core(|core| core.state.login_node(now)).ok().flatten();
+        match login {
+            None => ("none", None),
+            Some((id, _)) if &id == me => ("here", None),
+            Some((_, card)) => {
+                let url = card.and_then(|card| {
+                    card.urls()
+                        .iter()
+                        .find(|url| {
+                            relying_party(url).is_some()
+                                && url.len() <= MAX_LOGIN_URL
+                                && !url.chars().any(|c| {
+                                    c.is_whitespace()
+                                        || c.is_control()
+                                        || matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`')
+                                })
+                        })
+                        .map(|url| url.trim_end_matches('/').to_owned())
+                });
+                ("elsewhere", url)
+            }
+        }
+    }
+
     fn login_info(&self, now: i64) -> Value {
-        let nodes = self.with_core(|core| core.state.login_nodes(now).len()).unwrap_or(0);
+        let holders = self.with_core(|core| core.state.account_holders(now).len()).unwrap_or(0);
         let blocker = self.login_blocker(now);
         let (rp_id, origin) = self.relying_party().unzip();
-        json!({"enabled": blocker.is_none(), "reason": blocker, "rp_id": rp_id, "origin": origin, "login_nodes": nodes})
+        let (login_node, login_url) = self.login_elsewhere(now);
+        json!({
+            "enabled": blocker.is_none(), "reason": blocker, "rp_id": rp_id, "origin": origin, "holders": holders,
+            "login_node": login_node, "login_url": login_url,
+        })
     }
 
     fn login_challenge(&self, now: i64) -> NodeResult<Vec<u8>> {
@@ -278,12 +324,12 @@ impl Node {
         Ok(token_text(&statement))
     }
 
-    /// The issuer of a token must be a storage node with level ≥ 2 now, and the token signed by it.
+    /// The issuer of a token must be the network's login node now (docs/11 §18), and the token signed by it.
     pub(crate) fn verify_issuer(&self, statement: &Statement, issuer: &Id, now: i64) -> NodeResult<()> {
-        let card: Option<KeyCard> = self.with_core(|core| {
-            core.state.login_nodes(now).into_iter().find(|(id, _)| id == issuer).and_then(|(_, card)| card)
-        })?;
-        let card = card.ok_or_else(|| NodeError::new(401, "NO_SESSION", "token of a node that holds no accounts"))?;
+        let card: Option<KeyCard> = self
+            .with_core(|core| core.state.login_node(now).filter(|(id, _)| id == issuer).and_then(|(_, card)| card))?;
+        let card =
+            card.ok_or_else(|| NodeError::new(401, "NO_SESSION", "token of a node that is not the login node"))?;
         statement.verify(&[&card], 1).map_err(|_| NodeError::new(401, "NO_SESSION", "token not signed by its node"))?;
         Ok(())
     }
@@ -370,9 +416,9 @@ impl Node {
             return Err(NodeError::bad_format("op: expected accounts"));
         }
         let card: Option<KeyCard> = self.with_core(|core| {
-            core.state.login_nodes(now).into_iter().find(|(id, _)| id == request.iss()).and_then(|(_, card)| card)
+            core.state.account_holders(now).into_iter().find(|(id, _)| id == request.iss()).and_then(|(_, card)| card)
         })?;
-        request.verify(&card.ok_or_else(|| NodeError::forbidden("only storage nodes exchange accounts"))?)?;
+        request.verify(&card.ok_or_else(|| NodeError::forbidden("only account holders exchange accounts"))?)?;
         let since = request.body().get("since").and_then(Value::as_i64).filter(|n| *n >= 0).unwrap_or(0);
         let net = self.inner.net.to_string();
         let rows = self.blocking(move |store| store.login_entries_since(&net, since, ENTRIES_PER_ANSWER)).await?;
@@ -382,13 +428,14 @@ impl Node {
         Ok(json!({"entries": entries, "next": next}).to_string().into_bytes())
     }
 
-    /// One exchange round: a storage node fetches new entries from the other storage nodes and checks each one.
+    /// One exchange round: a holder (login node or storage node, docs/11 §18) fetches new entries from the other
+    /// holders and checks each one.
     pub(crate) async fn accounts_round(&self) {
         let now = self.now();
         let me = self.inner.identity.id().clone();
         let peers = self
             .with_core(|core| {
-                let nodes = core.state.login_nodes(now);
+                let nodes = core.state.account_holders(now);
                 if !nodes.iter().any(|(id, _)| id == &me) {
                     return Vec::new();
                 }

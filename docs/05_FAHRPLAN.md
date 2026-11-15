@@ -306,6 +306,9 @@ freigegeben).
    **Gebaut 14.11.2026**: Status-Seite (docs/11 §15), Zahl der Konten im Dashboard, angemeldet bleiben (HttpOnly-Cookie,
    docs/11 §16), `bridgeLogin` im JavaScript-SDK (docs/11 §17). Offen: Login im Bridge-Browser/„Ansehen“,
    Speicher-Oberfläche, App-API über den Leser, Bridge-3-Server als Name, Windows-Benachrichtigungen.
+   **15.11.2026**: Speicher fürs Netz (docs/09 §4a), Login-Weg im Bridge-Browser (docs/08 §12), Mithosten (docs/07
+   §8a), **ein Anmelde-Knoten je Netz** (docs/11 §18 – Dienst `login`, Stufe 3, genau einer; Kopien auf den
+   Speicher-Knoten). Offen: App-API über den Leser, Umzug des Anmelde-Knotens mit beiden Knoten.
 
 ## Phase 9 – Vorlagen und Design-Plugins (Paddy 13.11.2026)
 - **Viele Vorlagen** (Paddy: „ganz wichtig, dass es da viele gibt“): Bridge soll auf vielen Geräten laufen, auch bei

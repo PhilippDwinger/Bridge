@@ -198,10 +198,14 @@ gebannt):
 | Websites und Apps | 2 Web-Hosts (`web`) | 1 | 0 |
 | Speicher | 10 Speicher-Knoten (`storage`, 6+4) | 1 (weniger Ausfallschutz) | 0 |
 | Rechnen | 2 Rechen-Knoten (`compute`) | 1 | 0 |
-| **Bridge Login (Konten)** | 2 Speicher-Knoten | 1 | 0 – Login ist dann aus |
+| **Bridge Login (Konten)** | Anmelde-Knoten + 1 Kopie (§18) | der Anmelde-Knoten allein | kein Anmelde-Knoten – Login ist dann aus |
 | Wächter | 1 Wächter (`watch`) | 1 | 0 |
 
 ### 9.2 Bridge Login – Grundidee
+> **Seit 15.11.2026 (§18):** Angemeldet wird nur noch am **einen Anmelde-Knoten** des Netzes (Dienst `login`, Stufe
+> 3). Die Speicher-Knoten (Stufe ≥ 2) halten nur noch geprüfte **Kopien** der Konten. Was unten über „Speicher-Knoten
+> als Eingang“ steht, gilt so nur noch für den Anmelde-Knoten.
+
 - **Konten** für Besucher der Websites/Apps eines Netzes. Sie liegen auf den **Speicher-Knoten** des Netzes (Dienst
   `storage`, Stufe ≥ 2 – „ein Knoten zum Speichern, der eine Verifizierung hat“, `NetState::login_nodes`). Ohne einen
   solchen Knoten ist Login aus („das Netz ist dafür nicht stark genug“).
@@ -435,3 +439,81 @@ Hülle per `postMessage`, nimmt nur Nachrichten von `window.parent` und nur gepr
 Name ≤ 40 Zeichen, Zeichen Base64url ≤ 4 KiB, `exp` Zahl; ein ungültiger Nutzer wird ignoriert, nicht als „abgemeldet“
 gewertet), `ready` (erste Antwort, nach 3 s `null`), `ask()` (Anmelde-Fenster), `fetch`/`api` mit `X-Bridge-Login`.
 Tests: `sdk/javascript/test/login.test.js`.
+
+## 18. Ein Anmelde-Knoten je Netz (15.11.2026, ADR 0027 Nachtrag 2)
+Paddy: „Jedes Netz hat einen Knoten, der die Anmelde-Daten speichern muss. Das muss einer sein, und alle
+Anmelde-Versuche gehen zu diesem Knoten. Gibt es ihn noch nicht, geht es noch nicht. Gibt es ihn, kann man beim Siegel
+den Dienst nicht mehr auswählen – so gibt es keinen zweiten. Will sich jemand anmelden, solange es ihn nicht gibt, kommt
+eine Warnung. Den Anmelde-Knoten soll man später wechseln und die Daten mitnehmen können. Leicht zu bedienen.“
+
+Grund in der Technik: Ein Passkey gilt nur für den Host, an dem er angelegt wurde (§9.2, Relying Party). Mehrere
+Eingänge hätten mehrere Passkeys je Nutzer gebraucht. Mit genau einem Anmelde-Knoten hat jedes Konto genau eine
+Adresse.
+
+### 18.1 Die Rolle
+- **Dienst `login`** („Anmeldung“) im Siegel – neben `gateway`, `storage` usw. (Wire-Name `login`, neunter Dienst).
+- **Nur auf Stufe 3** (vertraut): Der Anmelde-Knoten stellt für jeden Nutzer die App-Zeichen aus, denen die Apps
+  glauben – wer ihn kontrolliert, könnte sich gegenüber Apps als jeder Nutzer ausgeben.
+- **Genau einer**: Das Netz nimmt ein Siegel mit `login` nur an, wenn kein **anderer** Knoten gerade ein gültiges
+  Siegel mit `login` hat (nicht abgelaufen, nicht entzogen, Knoten nicht gebannt). Das prüft jeder Knoten beim
+  Abspielen des Logs (`NetState`), also auch der Log-Führer beim Annehmen – ein zweites wird übersprungen, auch wenn
+  jemand die Oberfläche umgeht. Derselbe Knoten darf neu gesiegelt werden. Gäbe es durch ein altes Log doch zwei, gilt
+  der mit dem älteren Siegel (`NetState::login_node`, eindeutig).
+- **Wer Konten hält** (`NetState::account_holders`): der Anmelde-Knoten und alle Speicher-Knoten ab Stufe 2. Sie
+  gleichen die Konten-Einträge wie bisher untereinander ab (§9.3) und prüfen jeden selbst – die Speicher-Knoten haben
+  so eine **Sicherungskopie**. Anmelden, Konto anlegen, wiederherstellen, Geräte koppeln, angemeldet bleiben und
+  App-Zeichen ausgeben gibt es **nur am Anmelde-Knoten**; jeder andere sagt bei `GET /v4/login/info`, warum nicht, und
+  lehnt den Rest ab (`403`).
+- **App-Zeichen und Sitzungen** zählen nur, wenn der Anmelde-Knoten sie unterschrieben hat (Hosts prüfen das beim
+  Server-Code einer App). Nach einem Wechsel melden sich alle einmal neu an (Zeichen gelten ohnehin höchstens 1 h).
+
+### 18.2 Ohne Anmelde-Knoten
+- Login ist aus. `GET /v4/login/info` → `{"enabled": false, "reason": "In diesem Netz ist noch kein Anmelde-Knoten
+  festgelegt …", "login_url": null}`.
+- **Warnung** in der Hülle (`/web/<name>/`): In der Leiste steht „Anmelden: noch nicht eingerichtet“; klickt jemand
+  darauf oder fragt die App nach einer Anmeldung (`ask`), erklärt ein Fenster: Der Betreiber muss in BridgeControll
+  einen Anmelde-Knoten festlegen. Die App bekommt sofort „nicht angemeldet“.
+- Der Bridge-Browser (docs/08 §12) sagt dasselbe; „Was kann mein Netz?“ zeigt Bridge Login rot mit dem Knopf
+  **„Anmelde-Knoten festlegen“**.
+
+### 18.3 Ein anderer Eingang
+Zeigt ein Knoten Websites (Stufe 3, §13), ist aber nicht der Anmelde-Knoten, nennt `info` dessen Adresse
+(`login_url`: erste `https://`-Adresse auf seiner Karte im Log, nur ohne Leer- und Steuerzeichen und Anführungszeichen).
+Die Hülle zeigt dann **„Anmelden“** und schickt den Besucher mit einem Klick zur selben Website am Anmelde-Knoten
+(`<login_url>/web/<name>/`). Mehr leitet sie nicht weiter.
+
+### 18.4 BridgeControll (leicht zu bedienen)
+- **„Was kann mein Netz?“ → Bridge Login**: zeigt den Anmelde-Knoten (Name, Adresse) und wie viele Kopien es gibt.
+  Ohne ihn: **„Anmelde-Knoten festlegen“** → Auswahl der Knoten mit öffentlicher `https`-Adresse (der eigene
+  Owner-Knoten oben, mit „empfohlen, wenn dieser PC meistens läuft“). Fehlt jede Adresse: der Hinweis auf „Öffentlich
+  machen“ (eigener PC) bzw. „Erreichbar machen“ (anderer PC). Ein Klick siegelt den gewählten Knoten mit Stufe 3 und
+  seinen bisherigen Diensten + `login`.
+- **„Login hier einschalten“** (bisher: Owner wird Speicher-Knoten) macht jetzt den öffentlichen Owner-Knoten zum
+  Anmelde-Knoten – derselbe eine Klick.
+- **Übernehmen** (Netze von vor diesem Schritt): Hält der Owner-Knoten schon Konten (Speicher-Siegel + öffentliche
+  Adresse), aber niemand hat `login`, zeigt das Owner-Dashboard ein Banner „Bridge Login ist aus – dein Owner-Knoten hat
+  die Konten schon“ mit **„Weiter wie bisher“**: er wird Anmelde-Knoten, Adresse und Passkeys bleiben gleich.
+- **Siegel-Dialog**: Das Häkchen **„Anmeldung (Bridge Login)“** gibt es nur, solange kein anderer Knoten Anmelde-Knoten
+  ist; sonst ist es ausgegraut mit „Anmelde-Knoten ist schon ‚<name>‘“. Angehakt setzt der Dialog Stufe 3. Die
+  Steuer-API prüft dasselbe (Stufe 3, kein anderer) – mit deutscher Meldung statt eines übersprungenen Log-Eintrags.
+- **Wechseln** (bei „Bridge Login“: „Anmelde-Knoten wechseln“): neuen Knoten wählen, Bestätigung mit Warnung (siehe
+  §18.5). Dann zwei Siegel: der alte behält seine Dienste ohne `login` und mit `storage` (er bleibt Kopie), danach
+  bekommt der neue `login` (Stufe 3). Der neue holt sich alle Konten von den Kopien (§9.3).
+
+### 18.5 Wechsel und Passkeys (Restrisiko, bewusst)
+Die **Daten** ziehen mit (Abgleich, s. o.), die **Passkeys** nicht: Sie liegen auf den Geräten der Nutzer und gehören
+zur alten Adresse. Nach einem Wechsel zu einem Knoten mit anderer Adresse braucht jeder Nutzer an der neuen Adresse
+einen neuen Passkey – mit seinem Wiederherstellungs-Code (das macht die alten Passkeys ungültig, §9.3). Deshalb sagt
+BridgeControll beim Festlegen: Nimm ein Gerät, das immer läuft. **Später**: ein „Umzug“, bei dem eine Weile beide
+laufen und ein angemeldetes Gerät am neuen Knoten einen Passkey anlegt, bestätigt mit dem alten (wie §14).
+
+### 18.6 Abnahme
+- Netz: ein Siegel mit `login` unter Stufe 3 und ein zweiter Anmelde-Knoten werden übersprungen; derselbe Knoten neu
+  gesiegelt bleibt; entzogen/abgelaufen/gebannt → keiner; zwei aus einem alten Log → der ältere; Kopien = Anmelde-Knoten
+  + Speicher ab Stufe 2; Ampel rot/gelb/grün.
+- Knoten: nur der Anmelde-Knoten meldet an; ein Speicher-Knoten bekommt jedes Konto als Kopie, lehnt Anmelden ab und
+  nennt `login_url`; App-Zeichen eines anderen Knotens zählen nicht; ohne Anmelde-Knoten ist alles aus; nach einem
+  Wechsel meldet der neue mit den kopierten Konten an.
+- Hülle: Warnung ohne Anmelde-Knoten, Weiterleitung von einem anderen Eingang.
+- BridgeControll: festlegen (Owner), Übernehmen-Banner, Siegel mit `login` für einen zweiten abgelehnt, Wechsel, UI-Test.
+

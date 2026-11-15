@@ -95,10 +95,13 @@ Bridge-3-Ordner einstellen (Branch `bridge-3`), dann „Bridge-3-Server hinzufü
 Adresse kommt in die Bridge-3-Extensions (Roblox, Minecraft, Python, JS).
 
 **Was kann mein Netz? und Bridge Login** (docs/11 §9): Das Owner-Dashboard zeigt als Ampel, welche Features das Netz
-mit seinen Knoten schafft (Nachrichten, Websites, Speicher, Rechnen, Login, Wächter). **„Login hier einschalten“** macht
-den öffentlichen Owner-Knoten zusätzlich zum Speicher-Knoten: Besucher legen dann in der Leiste jeder Website ein Konto
-mit **Passkey** an (ohne Passwort, ohne E-Mail, Wiederherstellungs-Code zum Aufschreiben). Mit einem zweiten
-Speicher-Knoten (anderer PC, beim Siegeln „Speicher“ ankreuzen) wird die Ampel grün und die Konten liegen doppelt.
+mit seinen Knoten schafft (Nachrichten, Websites, Speicher, Rechnen, Login, Wächter). **Ein Anmelde-Knoten je Netz**
+(docs/11 §18): Bei „Bridge Login“ → **„Anmelde-Knoten festlegen“** (z. B. der öffentliche Owner-Knoten, am besten ein
+Gerät, das immer läuft). Dort legen Besucher in der Leiste jeder Website ein Konto mit **Passkey** an (ohne Passwort,
+ohne E-Mail, Wiederherstellungs-Code zum Aufschreiben); andere Eingänge schicken sie hin, ohne Anmelde-Knoten sehen sie
+eine Warnung. Es gibt immer nur einen (das Netz lässt keinen zweiten zu); Speicher-Knoten (Stufe 2, anderer PC) halten
+eine Kopie der Konten – dann ist die Ampel grün. „Anmelde-Knoten wechseln“ nimmt die Konten mit, die Passkeys nicht
+(neuer Passkey mit dem Wiederherstellungs-Code). Alle PCs eines Netzes brauchen dafür die neue Version.
 **Speicher fürs Netz** (docs/09 §4a): Knoten-Menü „⋯“ → „Speicher fürs Netz“ stellt ein, wie viel Platz ein Knoten
 dem Netz gibt (mindestens 2 GB, höchstens das freie Laufwerk minus 1 GB; Standard 20 GB) und zeigt, wo die Daten liegen
 (`%APPDATA%\BridgeControll2\nodes\<knoten>\blobs\`, nur verschlüsselte Stücke). Volle Knoten lehnen ab, das Netz

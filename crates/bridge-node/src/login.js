@@ -413,6 +413,38 @@
     document.body.appendChild(dialog);
   }
 
+  // Not here (docs/11 §18): the same website at the network's login node - only a plain https address of the node's
+  // card, never anything else - or null.
+  function loginTarget() {
+    var base = info && typeof info.login_url === "string" ? info.login_url : "";
+    var name = location.pathname.match(/\/web\/([a-z0-9-]{1,40})\/?$/);
+    if (!name || !/^https:\/\/[^\s"'<>\\`]+$/.test(base)) return null;
+    return base.replace(/\/+$/, "") + "/web/" + name[1] + "/";
+  }
+
+  // Login is not here: the way to the login node, or the warning that the network has none yet (docs/11 §18.2).
+  function elsewhereDialog() {
+    var target = loginTarget();
+    var inner = box("Bridge Login");
+    if (target) {
+      inner.appendChild(el("p", "", "Anmelden geht am Anmelde-Knoten dieses Netzes. Dort öffnet sich dieselbe Seite."));
+      var go = el("a", "bl-btn", "Zum Anmelden wechseln");
+      go.href = target;
+      go.rel = "noopener";
+      inner.appendChild(go);
+    } else {
+      inner.appendChild(el("p", "bl-err", "Anmelden ist in diesem Netz noch nicht eingerichtet."));
+      inner.appendChild(
+        el(
+          "p",
+          "bl-muted",
+          "Der Betreiber des Netzes muss erst einen Anmelde-Knoten festlegen (in BridgeControll unter „Was kann mein Netz?“). Bis dahin geht die Seite ohne Anmeldung.",
+        ),
+      );
+    }
+    closer(inner);
+  }
+
   // A dialog box (replacing the open one); returns the box.
   function box(title) {
     if (dialog) dialog.remove();
@@ -665,6 +697,7 @@
     if (!data || typeof data !== "object" || data.bridge !== "login") return;
     if (!info || !info.enabled) {
       send({ bridge: "login", user: null });
+      if (info && data.ask === true && !dialog) elsewhereDialog();
       return;
     }
     if (data.ask === true && !session) {
@@ -690,6 +723,15 @@
   call("info")
     .then(function (answer) {
       info = answer;
+      if (!info.enabled && (info.login_node === "none" || info.login_node === "elsewhere")) {
+        // Not here: one button to the login node, or the warning (docs/11 §18).
+        root.textContent = "";
+        var other = el("button", "bl-link", info.login_node === "none" ? "Anmelden: noch nicht eingerichtet" : "Anmelden");
+        other.type = "button";
+        other.addEventListener("click", elsewhereDialog);
+        root.appendChild(other);
+        send({ bridge: "login", user: null });
+      }
       if (info.enabled) {
         bar();
         // Still remembered from last time? (An HttpOnly cookie - only the entrance can read it.)

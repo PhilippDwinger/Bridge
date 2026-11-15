@@ -877,6 +877,17 @@ pub fn login_accounts(data_dir: &Path, net: &Id) -> Result<u64, String> {
     Ok(u64::try_from(count).unwrap_or(0))
 }
 
+/// The account a passkey (credential ID) belongs to in the copy of the node in `data_dir` - `None` if the node does
+/// not hold it (docs/11 §18: login node and storage nodes hold every account). Read while the node runs.
+pub fn login_credential_account(data_dir: &Path, net: &Id, credential: &[u8]) -> Result<Option<String>, String> {
+    let store = open_existing(data_dir)?;
+    let state = store.login_account_by_credential(net.as_str(), credential).map_err(|e| format!("Datenbank: {e}"))?;
+    Ok(state.and_then(|state| {
+        let value: Value = serde_json::from_str(&state).ok()?;
+        value.get("account").and_then(Value::as_str).map(str::to_owned)
+    }))
+}
+
 /// The key cards the node in `data_dir` knows for `ids` (from logins and exchanged `home` entries), for names in
 /// BridgeControll's member list. Unknown IDs are left out; at most 1,024 IDs are looked up.
 pub fn known_cards(data_dir: &Path, ids: &[Id]) -> Result<Vec<KeyCard>, String> {

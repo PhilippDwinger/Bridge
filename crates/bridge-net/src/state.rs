@@ -1034,6 +1034,15 @@ impl NetState {
             }
         }
         self.check_subject(&seal.subject, statement.times().0, at, false)?;
+        if seal.services.has(Service::Login) {
+            // The one login node of the network (docs/11 §18): trusted, and never a second one.
+            if seal.level < 3 {
+                return Err(NetError::forbidden("seal: the service login only at level 3"));
+            }
+            if self.login_node(at).is_some_and(|(node, _)| node != seal.subject) {
+                return Err(NetError::forbidden("seal: the network has a login node already (docs/11 §18)"));
+            }
+        }
         let key = Key::Seal(seal.subject.clone(), seal.level);
         let gateway = seal.level >= 2 && seal.services.has(Service::Gateway);
         let data = Data::Seal { services: seal.services, card: seal.card.map(Box::new), by_watcher: watcher.is_some() };
@@ -1822,10 +1831,34 @@ impl NetState {
         found.into_iter().collect()
     }
 
-    /// The nodes that hold Bridge Login accounts (docs/11 §9): storage nodes with level ≥ 2.
+    /// The network's one login node at `at` (docs/11 §18): an active level-3 seal with the service `login`, the node
+    /// not excluded. The log admits only one; should an old log hold two, the older seal counts (then the node ID).
     #[must_use]
-    pub fn login_nodes(&self, at: i64) -> Vec<(Id, Option<KeyCard>)> {
-        self.service_nodes(Service::Storage, 2, at)
+    pub fn login_node(&self, at: i64) -> Option<(Id, Option<KeyCard>)> {
+        let mut best: Option<(&Id, &Grant)> = None;
+        for ((id, level), grant) in &self.grants.seals {
+            let Data::Seal { services, .. } = &grant.data else { continue };
+            if *level < 3 || !services.has(Service::Login) || !grant.active(at) || self.excluded(id, at) {
+                continue;
+            }
+            if best.is_none_or(|(known, older)| (grant.iat, id) < (older.iat, known)) {
+                best = Some((id, grant));
+            }
+        }
+        best.map(|(id, _)| (id.clone(), self.seal_card(id, Some(at)).cloned()))
+    }
+
+    /// The nodes that hold Bridge Login accounts (docs/11 §9.3, §18): the login node and every storage node with
+    /// level ≥ 2 (copies) - they exchange the entries; only the login node takes logins.
+    #[must_use]
+    pub fn account_holders(&self, at: i64) -> Vec<(Id, Option<KeyCard>)> {
+        let mut holders = self.service_nodes(Service::Storage, 2, at);
+        if let Some((login, card)) = self.login_node(at) {
+            if !holders.iter().any(|(id, _)| id == &login) {
+                holders.push((login, card));
+            }
+        }
+        holders
     }
 
     /// What this network can do at `at` (docs/11 §9.1, "Was kann mein Netz?").
@@ -1868,8 +1901,9 @@ impl NetState {
             Ability {
                 key: "login",
                 name: "Bridge Login (Konten)",
-                needs: "Speicher-Knoten (storage, Stufe 2)",
-                have: self.login_nodes(at).len(),
+                needs: "Anmelde-Knoten (Stufe 3) + eine Kopie (Speicher-Knoten)",
+                // No login node: nothing works (red), however many copies there are (docs/11 §18).
+                have: if self.login_node(at).is_some() { self.account_holders(at).len() } else { 0 },
                 yellow: 1,
                 green: 2,
             },
@@ -3501,6 +3535,108 @@ mod tests {
         let known = Id::of_sign_key(&[0; 32]);
         state.remember_ban_end(&known, T0 - DAY_MS);
         assert_eq!(state.ban_ends.get(&known), Some(&T0));
+        Ok(())
+    }
+
+    /// A seal by the master at `iat` (30 days), with the node's card.
+    fn seal_by_master(
+        master: &Identity,
+        node: &Identity,
+        level: u8,
+        services: &[Service],
+        iat: i64,
+    ) -> NetResult<Vec<u8>> {
+        let host = format!("https://{}.x", &node.id().as_str()[..8]);
+        let seal = Seal {
+            subject: node.id().clone(),
+            level,
+            services: Services::of(services),
+            card: Some(node.key_card_with(Role::Node, None, &[host], None, iat)?),
+        };
+        Ok(seal.sign(master.id(), iat, iat + 30 * DAY_MS, master)?.canonical_bytes().to_vec())
+    }
+
+    fn login_of(state: &NetState, at: i64) -> Option<Id> {
+        state.login_node(at).map(|(id, _)| id)
+    }
+
+    fn login_ability(state: &NetState, at: i64) -> &'static str {
+        state.abilities(at).into_iter().find(|a| a.key == "login").map_or("?", |a| a.status())
+    }
+
+    /// docs/11 §18: one login node - only at level 3, never a second one; the same node may be sealed again; without
+    /// it (removed, expired, banned) another one may come. Storage nodes from level 2 hold copies.
+    #[test]
+    fn one_login_node_per_network() -> NetResult<()> {
+        let (master, mut state) = genesis()?;
+        let a = Identity::from_secret_bytes(&[11; 32], &[12; 32]);
+        let b = Identity::from_secret_bytes(&[13; 32], &[14; 32]);
+        let c = Identity::from_secret_bytes(&[15; 32], &[16; 32]);
+        let at = |minutes: i64| T0 + minutes * 60_000;
+        assert_eq!(login_of(&state, at(1)), None);
+        assert_eq!(login_ability(&state, at(1)), "red");
+        // Attack: login below level 3 is no login node.
+        let low = seal_by_master(&master, &a, 2, &[Service::Storage, Service::Login], at(1))?;
+        assert!(matches!(state.apply(&low), Applied::Skipped(_)));
+        assert_eq!(login_of(&state, at(2)), None);
+        // A storage node alone: a copy, but no login (red).
+        let copy = seal_by_master(&master, &c, 2, &[Service::Storage], at(2))?;
+        assert_eq!(state.apply(&copy), Applied::Accepted);
+        assert_eq!(login_ability(&state, at(3)), "red", "copies without a login node: login is off");
+        // A at level 3 with login: the login node; with the copy green, alone yellow.
+        let first = seal_by_master(&master, &a, 3, &[Service::Gateway, Service::Login], at(3))?;
+        assert_eq!(state.apply(&first), Applied::Accepted);
+        assert_eq!(login_of(&state, at(4)), Some(a.id().clone()));
+        let mut holders: Vec<Id> = state.account_holders(at(4)).into_iter().map(|(id, _)| id).collect();
+        holders.sort();
+        let mut expected = vec![a.id().clone(), c.id().clone()];
+        expected.sort();
+        assert_eq!(holders, expected, "the login node and the storage node hold accounts");
+        assert_eq!(login_ability(&state, at(4)), "green");
+        assert!(state.login_node(at(4)).is_some_and(|(_, card)| card.is_some()), "with its card (the address)");
+        // Attack: a second login node is skipped - also for an admin who goes around the surface.
+        let second = seal_by_master(&master, &b, 3, &[Service::Login], at(5))?;
+        assert!(matches!(state.apply(&second), Applied::Skipped(_)));
+        assert_eq!(login_of(&state, at(6)), Some(a.id().clone()));
+        assert!(state.validate_candidate(&parse_entry(&second)?, at(6)).is_err(), "the log operator refuses it too");
+        // The same node sealed again stays the login node.
+        let again = seal_by_master(&master, &a, 3, &[Service::Gateway, Service::Web, Service::Login], at(7))?;
+        assert_eq!(state.apply(&again), Applied::Accepted);
+        assert_eq!(login_of(&state, at(8)), Some(a.id().clone()));
+        // Without login (sealed again without it): none - now B may be it.
+        let without = seal_by_master(&master, &a, 3, &[Service::Gateway, Service::Storage], at(9))?;
+        assert_eq!(state.apply(&without), Applied::Accepted);
+        assert_eq!(login_of(&state, at(10)), None);
+        let b_login = seal_by_master(&master, &b, 3, &[Service::Login], at(11))?;
+        assert_eq!(state.apply(&b_login), Applied::Accepted);
+        assert_eq!(login_of(&state, at(12)), Some(b.id().clone()));
+        // Expired: no login node any more.
+        assert_eq!(login_of(&state, at(11) + 30 * DAY_MS + 1), None);
+        // Banned: none either (and the ability is red again).
+        let ban = Ban { subject: b.id().clone(), reason: "Test".into() }.sign(
+            master.id(),
+            at(13),
+            at(13) + DAY_MS,
+            &master,
+        )?;
+        assert_eq!(state.apply(ban.canonical_bytes()), Applied::Accepted);
+        assert_eq!(login_of(&state, at(14)), None);
+        assert_eq!(login_ability(&state, at(14)), "red");
+        Ok(())
+    }
+
+    /// An old log with two login nodes (from before the rule): the older seal counts, deterministically.
+    #[test]
+    fn two_login_nodes_from_an_old_log_the_older_counts() -> NetResult<()> {
+        let (_, mut state) = genesis()?;
+        let a = Id::of_sign_key(&[21; 32]);
+        let b = Id::of_sign_key(&[22; 32]);
+        for (id, iat, hash) in [(&b, T0 + 2, [2u8; 32]), (&a, T0 + 1, [1u8; 32])] {
+            let data = Data::Seal { services: Services::of(&[Service::Login]), card: None, by_watcher: false };
+            let grant = Grant { hash, iat, exp: T0 + DAY_MS, issuers: Vec::new(), data };
+            state.grants.insert(Key::Seal(id.clone(), 3), grant);
+        }
+        assert_eq!(state.login_node(T0 + 60_000).map(|(id, _)| id), Some(a));
         Ok(())
     }
 

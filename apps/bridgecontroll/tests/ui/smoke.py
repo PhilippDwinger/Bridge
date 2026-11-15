@@ -393,7 +393,7 @@ def main():
             assert heard == {"bridge": "login", "user": None}, heard
             assert page.query_selector("a:has-text('Mit Bridge Login öffnen')") is None, "not public: no login link"
             frame.evaluate("() => parent.postMessage({ bridge: 'login', ask: true }, '*')")
-            page.wait_for_selector("[data-login-elsewhere]:has-text('dieses Netz hat (noch) keine')")
+            page.wait_for_selector("[data-login-elsewhere]:has-text('noch nicht eingerichtet')")
             page.click("[data-login-elsewhere] button:has-text('Schließen')")
 
             # Report it (the text holds a script tag - it must stay text in the owner's dashboard).
@@ -590,23 +590,32 @@ def main():
             page.wait_for_selector(".srv:has-text('Meine Testseite') a:has-text('Öffentlich')", timeout=30000)
             href = page.get_attribute(".srv:has-text('Meine Testseite') a:has-text('Öffentlich')", "href")
             assert href == "https://pc.tail1234.ts.net/bridge4/testnetz/web/meine-testseite/", href
-            # Was kann mein Netz? and Bridge Login (docs/11 §9): the owner node becomes a storage node, the frame gets
-            # Bridge's login script.
-            page.wait_for_selector("#abilities button:has-text('Login hier einschalten')")
+            # Bridge Login (docs/11 §18): without a login node the frame warns whoever wants to log in.
+            public.wait_for_selector("#bridge-login button:has-text('noch nicht eingerichtet')", timeout=30000)
+            public.click("#bridge-login button:has-text('noch nicht eingerichtet')")
+            public.wait_for_selector(".bl-box:has-text('Anmelden ist in diesem Netz noch nicht eingerichtet')")
+            shot_page("68-huelle-ohne-anmelde-knoten")
+            public.click(".bl-box button:has-text('Schließen')")
+            # Was kann mein Netz? → "Anmelde-Knoten festlegen": the owner node becomes the one login node.
+            page.wait_for_selector("#abilities button:has-text('Anmelde-Knoten festlegen')")
             page.locator("#abilities").scroll_into_view_if_needed()
-            page.click("#abilities button:has-text('Login hier einschalten')")
-            page.wait_for_selector("text=Bridge Login läuft", timeout=30000)
+            page.click("#abilities button:has-text('Anmelde-Knoten festlegen')")
+            page.wait_for_selector(".b-form [data-login-choice]")
+            page.locator(".b-form [data-login-choice]").first.click()
+            shot("69-anmelde-knoten-festlegen", dialog=True)
+            page.click(".b-form button[type=submit]")
+            page.wait_for_selector("text=Anmelde-Knoten: dieser Owner-Knoten", timeout=30000)
             page.locator("#abilities").scroll_into_view_if_needed()
             shot("34-dashboard-login", dialog=True)
             deadline = time.time() + 30
             while True:
                 public.reload()
-                if public.locator("#bridge-login button:has-text('Anmelden')").count():
+                if public.locator("#bridge-login button:text-is('Anmelden')").count():
                     break
                 if time.time() > deadline:
                     raise AssertionError("no login in the frame")
                 time.sleep(0.5)
-            public.click("#bridge-login button:has-text('Anmelden')")
+            public.click("#bridge-login button:text-is('Anmelden')")
             public.wait_for_selector(".bl-box")
             shot_page("35-huelle-anmelden")
             public.click(".bl-box button:has-text('Schließen')")
@@ -729,7 +738,9 @@ def main():
             page.locator("#abilities [data-ability='storage']").scroll_into_view_if_needed()
             page.click("#abilities button:has-text('Speicher fürs Netz')")
             page.wait_for_selector(".b-form :text('Hier liegen die Daten')")
-            page.wait_for_selector(".b-form .b-pill:has-text('Speicher-Knoten')")
+            # The login node is no storage node by itself (docs/11 §18): one click seals it as one (login stays).
+            page.click(".b-form button:has-text('Als Speicher-Knoten siegeln')")
+            page.wait_for_selector(".b-form .b-pill:has-text('Speicher-Knoten')", timeout=30000)
             assert page.locator(".b-form .b-copy").inner_text().find("blobs") >= 0, "the folder of the data"
             shot("64-speicher", dialog=True)
             seen = len(console)

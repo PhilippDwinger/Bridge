@@ -137,6 +137,37 @@ impl Entrance {
 /// address, sealed `gateway,storage` at level 2 - a login node. `public`: with the public reader (frame pages) and
 /// level 3 (a website entrance).
 pub async fn login_node(net: &TestNet, host: &str, public: bool) -> Result<(TestNode, Entrance), String> {
+    let (node, entrance) = node_with_address(net, host, public).await?;
+    // The one login node of the network (docs/11 §18): level 3 with `login` (a website entrance needs level 3 too).
+    let services = bridge_node::admin::parse_services("gateway,storage,login")?;
+    net.admin.seal(&node.url, &node.id(), 3, services).await?;
+    bridge_tests::net::wait_for("node is a gateway", || node.status().gateway).await?;
+    eventually("login is on", || async {
+        let info = entrance.info().await?;
+        if info["enabled"] == json!(true) { Ok(()) } else { Err(info.to_string()) }
+    })
+    .await?;
+    Ok((node, entrance))
+}
+
+/// A storage node at level 2 with a public address: it holds a copy of the accounts but takes no logins (§18).
+pub async fn copy_node(net: &TestNet, host: &str) -> Result<(TestNode, Entrance), String> {
+    let (node, entrance) = node_with_address(net, host, false).await?;
+    net.seal_as(&node, "gateway,storage").await?;
+    eventually("a holder of copies", || async {
+        let info = entrance.info().await?;
+        if info["holders"].as_u64().is_some_and(|n| n >= 1) && info["enabled"] == json!(false) {
+            Ok(())
+        } else {
+            Err(info.to_string())
+        }
+    })
+    .await?;
+    Ok((node, entrance))
+}
+
+/// A member node with the public address `https://<host>/bridge4/testnetz` on its card (not sealed yet).
+async fn node_with_address(net: &TestNet, host: &str, public: bool) -> Result<(TestNode, Entrance), String> {
     let dir = tempfile::tempdir().map_err(e)?;
     let listener = TcpListener::bind("127.0.0.1:0").await.map_err(e)?;
     let url = format!("http://{}", listener.local_addr().map_err(e)?);
@@ -149,20 +180,7 @@ pub async fn login_node(net: &TestNet, host: &str, public: bool) -> Result<(Test
     let node = bridge_node::start(config, listener).await?;
     let node = TestNode { dir, node, url: url.clone() };
     net.synced(&node).await?;
-    if public {
-        // A website entrance needs level 3 (docs/11 §13).
-        let services = bridge_node::admin::parse_services("gateway,storage")?;
-        net.admin.seal(&node.url, &node.id(), 3, services).await?;
-        bridge_tests::net::wait_for("node is a gateway", || node.status().gateway).await?;
-    } else {
-        net.seal_as(&node, "gateway,storage").await?;
-    }
     let entrance = Entrance { url, rp_id: host.to_owned(), origin: format!("https://{host}") };
-    eventually("login is on", || async {
-        let info = entrance.info().await?;
-        if info["enabled"] == json!(true) { Ok(()) } else { Err(info.to_string()) }
-    })
-    .await?;
     Ok((node, entrance))
 }
 

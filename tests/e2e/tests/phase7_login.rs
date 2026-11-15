@@ -1,6 +1,6 @@
-//! Phase 7, step 4 (docs/11 §9, ADR 0027): Bridge Login - accounts with passkeys at the storage nodes of a network.
-//! A test authenticator (ES256 via `es256_test_sign`) stands in for the browser: register, log in, recover, the
-//! account exchange between storage nodes, app tokens for the server code of an app and the frame's login script.
+//! Phase 7, step 4 (docs/11 §9, §18, ADR 0027): Bridge Login - accounts with passkeys at the one login node of a
+//! network, copies at its storage nodes. A test authenticator (ES256 via `es256_test_sign`) stands in for the browser:
+//! register, log in, recover, the copies, one login node only, the switch, app tokens and the frame's login script.
 
 use bridge_core::encoding::b64;
 use bridge_core::login::{account_id, app_user, recovery_hash};
@@ -16,7 +16,7 @@ use serde_json::json;
 
 mod login_common;
 
-use login_common::{Entrance, Passkey, code, e, login_node};
+use login_common::{Entrance, Passkey, code, copy_node, e, login_node};
 
 type TestResult = Result<(), String>;
 
@@ -25,20 +25,21 @@ const DAY_MS: i64 = 24 * 3600 * 1000;
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn accounts_register_log_in_recover_and_reach_every_storage_node() -> TestResult {
     let net = TestNet::create(JoinMode::Invite).await?;
-    // Without a storage node at level 2 login is off (and says why).
+    // Without a login node login is off (and says why, docs/11 §18.2).
     let owner = Entrance { url: net.owner.url.clone(), rp_id: "x".into(), origin: "https://x".into() };
     let info = owner.info().await?;
     assert_eq!(info["enabled"], json!(false), "{info}");
-    assert!(info["reason"].as_str().unwrap_or_default().contains("Speicher"), "{info}");
+    assert!(info["reason"].as_str().unwrap_or_default().contains("Anmelde-Knoten"), "{info}");
+    assert_eq!((info["login_node"].clone(), info["login_url"].clone()), (json!("none"), json!(null)), "{info}");
     assert_eq!(owner.post("challenge", &json!({})).await?.0, 403);
 
-    let (_a, a) = login_node(&net, "a.tail1234.ts.net", false).await?;
+    let (a_node, a) = login_node(&net, "a.tail1234.ts.net", false).await?;
     let info = a.info().await?;
     assert_eq!(
         (info["rp_id"].as_str(), info["origin"].as_str()),
         (Some("a.tail1234.ts.net"), Some("https://a.tail1234.ts.net"))
     );
-    assert_eq!(info["login_nodes"], json!(1));
+    assert_eq!((info["holders"].clone(), info["login_node"].clone()), (json!(1), json!("here")), "{info}");
 
     // Register: the account ID follows from key and recovery hash.
     let (first, first_code) = (Passkey::new(1), code(7));
@@ -111,10 +112,37 @@ async fn accounts_register_log_in_recover_and_reach_every_storage_node() -> Test
     let (status, _) = a.recover(&account, &first_code, &Passkey::new(13), &code(13)).await?;
     assert_eq!(status, 403, "the old code is used up");
 
-    // A second storage node gets every account by the exchange and can check the passkey itself.
-    let (_b, b) = login_node(&net, "b.tail1234.ts.net", false).await?;
-    assert_eq!(b.info().await?["login_nodes"], json!(2));
-    let logged_b = eventually("account reached the second storage node", || async {
+    // A storage node gets a copy of every account by the exchange - but takes no logins; it names the login node.
+    let (b_node, b) = copy_node(&net, "b.tail1234.ts.net").await?;
+    let info = b.info().await?;
+    assert_eq!(
+        (info["enabled"].clone(), info["login_node"].clone(), info["login_url"].clone(), info["holders"].clone()),
+        (json!(false), json!("elsewhere"), json!("https://a.tail1234.ts.net/bridge4/testnetz"), json!(2)),
+        "{info}"
+    );
+    eventually("account reached the copy", || async {
+        let held = bridge_node::admin::login_credential_account(b_node.dir.path(), &net.net, &second.id)?;
+        if held.as_deref() == Some(account.as_str()) { Ok(()) } else { Err(format!("{held:?}")) }
+    })
+    .await?;
+    assert_eq!(b.post("challenge", &json!({})).await?.0, 403, "a copy takes no logins");
+    assert_eq!(b.post("app", &json!({"session": session, "app": shop.id().as_str()})).await?.0, 403);
+
+    // Attack: a second login node is refused by the network (also when an admin goes around BridgeControll).
+    let login = bridge_node::admin::parse_services("gateway,storage,login")?;
+    assert!(net.admin.seal(&b_node.url, &b_node.id(), 3, login).await.is_err(), "only one login node");
+    assert_eq!(b.info().await?["login_node"], json!("elsewhere"));
+
+    // The switch (docs/11 §18.4): A keeps a copy without `login`, then B becomes the login node - with every account.
+    let copy = bridge_node::admin::parse_services("gateway,storage")?;
+    net.admin.seal(&a_node.url, &a_node.id(), 3, copy).await?;
+    eventually("no login node for a moment", || async {
+        let info = b.info().await?;
+        if info["login_node"] == json!("none") { Ok(()) } else { Err(info.to_string()) }
+    })
+    .await?;
+    net.admin.seal(&b_node.url, &b_node.id(), 3, login).await?;
+    let logged_b = eventually("B takes logins with the copied account", || async {
         match b.assert(&second, 0).await? {
             (200, answer) => Ok(answer),
             other => Err(format!("{other:?}")),
@@ -122,9 +150,11 @@ async fn accounts_register_log_in_recover_and_reach_every_storage_node() -> Test
     })
     .await?;
     assert_eq!(logged_b["name"], json!("Paddy"));
-    // A session of A counts at B (A is a storage node of the network).
-    let (status, _) = b.post("app", &json!({"session": session, "app": shop.id().as_str()})).await?;
-    assert_eq!(status, 200);
+    assert_eq!(a.post("challenge", &json!({})).await?.0, 403, "A holds a copy now and takes no logins");
+    let info = a.info().await?;
+    assert_eq!(info["login_url"], json!("https://b.tail1234.ts.net/bridge4/testnetz"), "{info}");
+    // A session of the old login node counts no more anywhere.
+    assert_eq!(b.post("app", &json!({"session": session, "app": shop.id().as_str()})).await?.0, 401);
     Ok(())
 }
 

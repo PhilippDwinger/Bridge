@@ -7,7 +7,7 @@ mod login_common;
 use bridge_core::encoding::b64;
 use bridge_net::JoinMode;
 use bridge_tests::net::{TestNet, eventually};
-use login_common::{Entrance, Passkey, code, login_node};
+use login_common::{Entrance, Passkey, code, copy_node, login_node};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), String>;
@@ -117,12 +117,14 @@ async fn a_second_device_is_paired_approved_and_removed() -> TestResult {
     assert_eq!((status, logged["account"].clone()), (200, made["account"].clone()));
     assert_eq!(a.assert(&first, 0).await?.0, 200, "the first device still works");
 
-    // The second storage node gets the `add` entry and checks the approval itself.
-    let (_b, b) = login_node(&net, "b.tail1234.ts.net", false).await?;
-    eventually("the second device reached the other storage node", || async {
-        match b.assert(&second, 0).await? {
-            (200, _) => Ok(()),
-            other => Err(format!("{other:?}")),
+    // The storage node with the copy gets the `add` entry and checks the approval itself (docs/11 §18).
+    let (b_node, _) = copy_node(&net, "b.tail1234.ts.net").await?;
+    eventually("the second device reached the copy", || async {
+        let held = bridge_node::admin::login_credential_account(b_node.dir.path(), &net.net, &second.id)?;
+        if held.as_ref() == made["account"].as_str().map(str::to_owned).as_ref() {
+            Ok(())
+        } else {
+            Err(format!("{held:?}"))
         }
     })
     .await?;

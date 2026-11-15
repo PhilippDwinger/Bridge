@@ -1229,6 +1229,8 @@
           h('span', { class: 'b-banner__text', text: data.node.run.state === 'off' ? 'Der Owner-Knoten ist aus. Starte ihn auf der Startseite.' : 'Der Owner-Knoten startet …' })));
     }
     const sealedNodes = data.nodes.filter((n) => n.standing.level !== null && n.standing.level >= 1);
+    const loginAt = data.login && data.login.node ? data.nodes.find((n) => n.id === data.login.node) : null;
+    dashLogin = { node: data.login ? data.login.node : null, name: loginAt ? (loginAt.name || short(loginAt.id)) : (data.login && data.login.node ? short(data.login.node) : '') };
     const openReports = data.reports && data.reports.status === 'open' && !data.reports.error ? data.reports.reports.length : null;
     const stats = [
       [sealedNodes.length, 'Knoten'],
@@ -1238,6 +1240,13 @@
         : [openReports, 'offene Meldungen', openReports ? 'warn' : null],
     ];
     const banners = [];
+    if (data.login && data.login.takeover) {
+      // Networks from before docs/11 §18: the owner node holds the accounts, but nobody is the login node yet.
+      banners.push(h('div', { class: 'b-banner b-banner--warn', role: 'alert' }, icon('warn'),
+        h('span', { class: 'b-banner__text' }, h('b', { text: 'Bridge Login ist aus.' }), ' Jedes Netz hat jetzt genau einen Anmelde-Knoten – dein Owner-Knoten hat die Konten schon.'),
+        h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Weiter wie bisher',
+          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/login-on', {}), 'Bridge Login läuft weiter').then(refresh) })));
+    }
     if (!net.contact) {
       banners.push(h('div', { class: 'b-banner b-banner--warn', role: 'alert' }, icon('warn'),
         h('span', { class: 'b-banner__text' }, h('b', { text: 'Meldeweg fehlt.' }), ' Als Betreiber musst du für Meldungen erreichbar sein (NUTZUNGSREGELN.md). Bis dahin zeigt jeder Bridge-Browser dein Netz als „ohne Meldeweg“.'),
@@ -1370,7 +1379,8 @@
     const infra = n.standing.roles.includes('Log-Führer') || n.standing.roles.includes('Zeuge');
     if (!n.self && !infra && level !== null && level >= 1) {
       actions.push(h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Siegel entziehen', onclick: () => confirmDialog(
-        'Siegel von ' + (n.name || short(n.id)) + ' entziehen?', 'Der Knoten verliert Stufe und Dienste im ganzen Netz (Eintrag im Transparenz-Log, wirkt in wenigen Sekunden).',
+        'Siegel von ' + (n.name || short(n.id)) + ' entziehen?', 'Der Knoten verliert Stufe und Dienste im ganzen Netz (Eintrag im Transparenz-Log, wirkt in wenigen Sekunden).'
+          + (dashLogin.node === n.id ? ' Er ist der Anmelde-Knoten: Danach ist Bridge Login aus, bis du einen neuen festlegst.' : ''),
         'Entziehen', () => api('POST', '/api/nodes/' + ownerId + '/unseal', { node: n.id }).then(() => { toast('ok', 'Siegel entzogen'); refresh(); })) }));
     }
     return h('div', { class: 'srv', 'data-id': n.id },
@@ -1554,19 +1564,74 @@
           text: 'Speicher fürs Netz', onclick: (event) => storageDialog(data.node, event.currentTarget) })) : null);
     });
     const login = data.login || {};
-    let action = null;
-    if (login.here) {
+    const loginNode = login.node ? (data.nodes.find((n) => n.id === login.node) || { id: login.node }) : null;
+    const copies = Math.max(0, (login.holders || 0) - (loginNode ? 1 : 0));
+    let action;
+    if (loginNode) {
+      const address = (loginNode.urls || []).find((url) => /^https:\/\//.test(url));
+      const where = (loginNode.self ? 'dieser Owner-Knoten' : '„' + (loginNode.name || short(loginNode.id)) + '“') + (address ? ' (' + address + ')' : '');
       const count = typeof login.accounts === 'number' ? ' ' + plural(login.accounts, 'Konto', 'Konten') + ' bisher.' : '';
-      action = h('p', { class: 'bc-muted bc-p0', text: 'Bridge Login läuft an der öffentlichen Adresse dieses Knotens: Besucher legen dort Konten mit Passkey an (ohne Passwort, ohne E-Mail).' + count });
-    } else if (login.public) {
-      action = h('div', { class: 'bc-stack--tight' },
-        h('p', { class: 'bc-muted bc-p0', text: 'Bridge Login: der Owner-Knoten wird zusätzlich Speicher-Knoten und hält die Konten der Besucher. Mit einem zweiten Speicher-Knoten (anderer PC) gehen sie nicht verloren.' }),
-        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Login hier einschalten',
-          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/login-on', {}), 'Bridge Login ist an').then(refresh) })));
+      const backup = copies ? ' ' + plural(copies, 'Kopie', 'Kopien') + ' der Konten auf Speicher-Knoten.'
+        : ' Noch keine Kopie – mit einem Speicher-Knoten (Stufe 2) auf einem anderen PC gehen die Konten nicht verloren.';
+      action = h('div', { class: 'bc-stack--tight', id: 'login-node' },
+        h('p', { class: 'bc-muted bc-p0', text: 'Anmelde-Knoten: ' + where + ' – alle Anmeldungen laufen dort, an seiner öffentlichen Adresse (Passkeys ohne Passwort und E-Mail).' + backup + count }),
+        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Anmelde-Knoten wechseln',
+          onclick: () => loginNodeDialog(data, id, loginNode) })));
+    } else if (login.takeover) {
+      action = h('div', { class: 'bc-stack--tight', id: 'login-node' },
+        h('p', { class: 'bc-muted bc-p0', text: 'Bridge Login ist aus: Jedes Netz hat jetzt genau einen Anmelde-Knoten. Dein Owner-Knoten hat die Konten schon – ein Klick, und alles läuft weiter wie bisher (Adresse und Passkeys bleiben).' }),
+        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Weiter wie bisher',
+          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/login-on', {}), 'Bridge Login läuft weiter').then(refresh) })));
     } else {
-      action = h('p', { class: 'bc-muted bc-p0', text: 'Bridge Login braucht eine öffentliche Adresse – erst „Öffentlich machen“.' });
+      action = h('div', { class: 'bc-stack--tight', id: 'login-node' },
+        h('p', { class: 'bc-muted bc-p0', text: 'Noch kein Anmelde-Knoten – Bridge Login ist aus. Wer sich auf einer Website anmelden will, sieht eine Warnung. Leg einen Knoten fest, der die Konten hält und alle Anmeldungen annimmt.' }),
+        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Anmelde-Knoten festlegen',
+          onclick: () => loginNodeDialog(data, id, null) })));
     }
     return h('div', { class: 'bc-stack--tight', id: 'abilities' }, h('h2', { class: 'bc-h2', text: 'Was kann mein Netz?' }), rows, action);
+  }
+
+  // The login node as the last owner dashboard showed it (for the seal dialog: only one, docs/11 §18).
+  let dashLogin = { node: null, name: '' };
+
+  // Anmelde-Knoten festlegen / wechseln (docs/11 §18.4): one node takes every login, at its public address.
+  function loginNodeDialog(data, ownerId, current) {
+    const plain = (url) => typeof url === 'string' && /^https:\/\/[^\s"'<>\\`]+$/.test(url);
+    // The owner node's public address also right after "Öffentlich machen", while it restarts with its new card.
+    const https = (n) => (n.urls || []).find(plain) || (n.self && data.login && data.login.public && plain(data.node.public_url) ? data.node.public_url : null);
+    const choices = data.nodes.filter((n) => (n.self || (n.standing && typeof n.standing.level === 'number' && n.standing.level >= 1)) && !(n.standing && n.standing.banned) && https(n))
+      .sort((a, b) => (b.self ? 1 : 0) - (a.self ? 1 : 0));
+    if (!choices.length) {
+      const dialog = h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlg-title' },
+        h('h3', { id: 'dlg-title', text: 'Anmelde-Knoten festlegen' }),
+        h('p', { text: 'Der Anmelde-Knoten braucht eine öffentliche Adresse – dort legen die Nutzer ihre Passkeys an. Mach erst diesen PC öffentlich („Öffentlich machen“) oder einen anderen PC „Erreichbar machen“.' }),
+        h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Schließen', onclick: () => close() })));
+      const close = openDialog(dialog);
+      return;
+    }
+    let chosen = null;
+    const radios = choices.map((n) => {
+      const now = current && current.id === n.id;
+      const hint = now ? 'jetzt Anmelde-Knoten' : (n.self ? 'dieser PC – gut, wenn er meistens läuft' : 'Stufe ' + n.standing.level + ' → wird Stufe 3');
+      const input = h('input', { type: 'radio', name: 'login-node', value: n.id, disabled: now, onchange: () => { chosen = n.id; } });
+      return h('label', { class: 'b-radio', 'data-login-choice': n.id }, input, h('span', { class: 'b-radio__dot' }),
+        h('span', { class: 'bc-stack--tight' }, h('b', { text: n.name || short(n.id) }), h('span', { class: 'bc-muted bc-mono', text: https(n) + ' · ' + hint })));
+    });
+    const understood = checkBox('Verstanden: Jeder Nutzer legt am neuen Anmelde-Knoten einen neuen Passkey an (mit seinem Wiederherstellungs-Code).', { value: 'ok' });
+    const body = [
+      h('p', { class: 'bc-muted bc-p0', text: 'Alle Anmeldungen laufen über diesen einen Knoten, an seiner Adresse hängen die Passkeys der Nutzer. Nimm ein Gerät, das immer läuft. Er wird mit Stufe 3 (vertraut) gesiegelt; Speicher-Knoten behalten eine Kopie der Konten.' }),
+      h('div', { class: 'bc-stack--tight', role: 'radiogroup', 'aria-label': 'Anmelde-Knoten' }, radios),
+      current ? h('div', { class: 'b-banner b-banner--warn', role: 'note' }, icon('warn'), h('span', { class: 'b-banner__text' },
+        h('b', { text: 'Beim Wechsel ziehen die Konten mit' }), ' (der bisherige Anmelde-Knoten behält eine Kopie) – die Passkeys nicht: Sie gehören zur alten Adresse.')) : null,
+      current ? understood : null];
+    formDialog(current ? 'Anmelde-Knoten wechseln' : 'Anmelde-Knoten festlegen', null, body, current ? 'Wechseln' : 'Festlegen', async () => {
+      if (!chosen) throw new Error('Bitte einen Knoten wählen.');
+      if (current && !understood.querySelector('input').checked) throw new Error('Bitte bestätigen, dass die Nutzer neue Passkeys brauchen.');
+      const result = await api('POST', '/api/nodes/' + ownerId + '/login-node', { node: chosen });
+      toast('ok', 'Anmelde-Knoten festgelegt', result.address);
+      refresh();
+      return true;
+    }, { wide: true });
   }
 
   // Mithosten (docs/07 §8a): which nodes of the network serve this website; the owner node always stays a host.
@@ -1669,8 +1734,21 @@
     const levels = h('div', { class: 'b-seg b-seg--sm', role: 'radiogroup', 'aria-label': 'Stufe' },
       [1, 2, 3].map((n) => h('label', {}, h('input', { type: 'radio', name: 'seal-level', value: String(n), checked: n === level, onchange: () => { level = n; } }), h('span', { text: 'Stufe ' + n }))));
     const given = target && target.services ? target.services : ['gateway'];
-    const serviceList = [['gateway', 'Empfänger'], ['web', 'Apps (web)'], ['storage', 'Speicher (auch Bridge Login)'], ['compute', 'Rechnen'], ['watch', 'Wächter'], ['witness', 'Zeuge'], ['log', 'Log-Führer']];
-    const boxes = serviceList.map(([value, label]) => checkBox(label, { value, checked: given.includes(value) }));
+    const serviceList = [['gateway', 'Empfänger'], ['web', 'Apps (web)'], ['storage', 'Speicher (Dateien, Kopie der Konten)'], ['login', 'Anmeldung (Bridge Login)'], ['compute', 'Rechnen'], ['watch', 'Wächter'], ['witness', 'Zeuge'], ['log', 'Log-Führer']];
+    // The one login node (docs/11 §18): while another node is it, the box is off.
+    const loginElsewhere = dashLogin.node && !(target && target.id === dashLogin.node);
+    const boxes = serviceList.map(([value, label]) => {
+      const taken = value === 'login' && loginElsewhere;
+      const box = checkBox(taken ? label + ' – ist schon „' + dashLogin.name + '“' : label, { value, checked: !taken && given.includes(value), disabled: taken });
+      if (value === 'login') {
+        box.querySelector('input').addEventListener('change', (event) => {
+          if (!event.target.checked) return;
+          level = 3; // only trusted nodes
+          levels.querySelectorAll('input').forEach((input) => { input.checked = input.value === '3'; });
+        });
+      }
+      return box;
+    });
     const body = [];
     if (local) {
       body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Knoten von diesem PC' }), h('span', { class: 'bc-text', text: target.name || 'Knoten' })));
@@ -1685,6 +1763,7 @@
       const services = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
       const request = { confirm: confirm.value.trim(), level, services };
       if (local) request.local = target.local; else request.ausweis = ausweis.value.trim();
+      if (services.includes('login') && level !== 3) throw new Error('„Anmeldung (Bridge Login)“ gibt es nur mit Stufe 3 (vertraut).');
       await api('POST', '/api/nodes/' + ownerId + '/seal', request);
       toast('ok', 'Gesiegelt', 'Stufe ' + level + (services.length ? ' · ' + services.join(', ') : ''));
       refresh();
@@ -2361,8 +2440,8 @@
     if (document.querySelector('[data-login-elsewhere]')) return;
     const link = publicFrame(found);
     const text = link
-      ? 'Bridge Login gehört zur öffentlichen Adresse dieses Netzes – dort liegt dein Passkey. Hier im Bridge-Browser kommt die Seite von deinem eigenen Knoten (127.0.0.1), da geht keine Anmeldung. Öffne sie über die öffentliche Adresse, dann klappt „Mit Bridge anmelden“.'
-      : 'Anmelden geht nur über die öffentliche Adresse eines Netzes mit Bridge Login – dieses Netz hat (noch) keine. Der Owner schaltet sie mit „Öffentlich machen“ und „Login hier einschalten“ ein.';
+      ? 'Angemeldet wird am Anmelde-Knoten dieses Netzes – an seiner Adresse liegt dein Passkey. Hier im Bridge-Browser kommt die Seite von deinem eigenen Knoten (127.0.0.1), da geht keine Anmeldung. Öffne sie am Anmelde-Knoten, dann klappt „Mit Bridge anmelden“.'
+      : 'Anmelden ist in diesem Netz noch nicht eingerichtet: Es gibt keinen Anmelde-Knoten (oder seine Websites sind gerade aus). Der Owner legt ihn in BridgeControll fest – „Was kann mein Netz?“ → Bridge Login.';
     const dialog = h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlg-title', 'data-login-elsewhere': '' },
       h('h3', { id: 'dlg-title', text: 'Mit Bridge anmelden' }), h('p', { text }),
       h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: link ? 'Abbrechen' : 'Schließen', onclick: () => close() }),

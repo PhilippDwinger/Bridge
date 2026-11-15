@@ -203,29 +203,16 @@ fn public_base(url: &str) -> bool {
         && !url.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`'))
 }
 
-/// Where Bridge Login works for the websites of a network (docs/08 §12): the `https` address of a node that holds
-/// accounts (storage seal from level 2) and shows websites (level 3) - a node of this PC first, and that only while its
-/// websites are on (`own`: card ID → websites on). `None`: the network has no such node.
+/// Where Bridge Login works for the websites of a network (docs/08 §12, docs/11 §18): the `https` address of the
+/// network's one login node (level 3, so it shows websites too) - if it is a node of this PC, only while its websites
+/// are on (`own`: card ID → websites on). `None`: the network has no login node.
 fn login_entrance(own: &BTreeMap<Id, bool>, state: &NetState, now: i64) -> Option<String> {
-    let mut found: Option<String> = None;
-    for (id, card) in state.login_nodes(now) {
-        if state.level(&id, now).is_none_or(|level| level < 3) {
-            continue;
-        }
-        let mine = own.get(&id).copied();
-        if mine == Some(false) {
-            continue; // a node of this PC with its websites off (Not-Aus)
-        }
-        let Some(url) = card.as_ref().and_then(|card| card.urls().iter().find(|url| public_base(url)).cloned()) else {
-            continue;
-        };
-        let base = url.trim_end_matches('/').to_owned();
-        if mine == Some(true) {
-            return Some(base);
-        }
-        found.get_or_insert(base);
+    let (id, card) = state.login_node(now)?;
+    if own.get(&id) == Some(&false) {
+        return None; // a node of this PC with its websites off (Not-Aus)
     }
-    found
+    let url = card?.urls().iter().find(|url| public_base(url)).cloned()?;
+    Some(url.trim_end_matches('/').to_owned())
 }
 
 /// All nodes of this PC that hold a network.

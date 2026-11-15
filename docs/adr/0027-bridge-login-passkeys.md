@@ -22,6 +22,11 @@
   (8 Zeichen, 5 min, einmal; auch als QR-Code) und einer Prüfzahl, die beide Geräte zeigen. Verworfen: den Passkey
   selbst teilen (geht nur innerhalb eines Anbieters wie Google/Apple), Hybrid-Anmeldung per Bluetooth (das sind die
   Fenster, die Paddy stören), ein zweiter Wiederherstellungs-Code je Gerät (wäre ein Passwort).
+- **Nachtrag 2, 15.11.2026 – ein Anmelde-Knoten je Netz** (docs/11 §18, Paddy): Angemeldet wird nur am **einen**
+  Knoten mit dem neuen Dienst `login` (Stufe 3; das Netz lässt keinen zweiten zu). Speicher-Knoten ab Stufe 2 halten nur
+  noch geprüfte Kopien der Konten. Grund: Ein Passkey gilt nur für einen Host – mit genau einem Eingang hat jedes Konto
+  genau eine Adresse. Ohne Anmelde-Knoten ist Login aus (mit Warnung); wechseln geht, die Daten ziehen mit, die
+  Passkeys nicht (Wiederherstellungs-Code, später ein Umzug mit beiden Knoten).
 - **Alternativen**: Passwörter mit Argon2 (stehlbar, Phishing); Login per E-Mail (fremder Dienst, kostet); OAuth bei
   großen Anbietern (fremd, Tracking); Konten im Transparenz-Log (öffentlich, bläht das Log auf).
 - **Folgen**: Kein Geheimnis auf dem Server; ein Speicher-Knoten kann kein Konto übernehmen (nur verweigern). Ein
