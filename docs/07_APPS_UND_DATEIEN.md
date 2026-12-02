@@ -260,8 +260,10 @@ durch die **Herkunft im Browser**, nicht durch den Pfad. So ist das gebaut – u
     andere Schemata (`javascript:`, `mailto:`, `data:` …) oder einen Sprung auf derselben Seite (`#oben`). Navigation
     aus Code (`location.href = …`) deckt es nicht ab – dafür `passLink(href, location.href, pass)`. Eine Seite ohne
     Geheimnis gilt als fremd (kein Login, Speicher nur im Arbeitsspeicher).
-  - Geprüft im Node-Nachbau (`sdk/javascript/test/store.test.js`, `carry.test.js`) und im echten Browser (Edge
-    headless: A bekommt Zeichen und Speicher, B im selben Rahmen nur `changed` – gegen den alten Stand bekam B das
+  - Geprüft im Node-Nachbau (`sdk/javascript/test/store.test.js`, `carry.test.js`) und im echten Browser
+    (`sdk/javascript/test/browser.test.js`, ohne Abhängigkeiten: startet das installierte Chrome/Edge headless; läuft
+    in der CI im Job „SDKs“ mit `node --test` und schlägt dort fehl, wenn kein Browser da ist – lokal ohne Browser
+    übersprungen; A bekommt Zeichen und Speicher, B im selben Rahmen nur `changed` – gegen den alten Stand bekam B das
     Zeichen von A; A Seite 1 → Link → Seite 2 → Formular → Seite 3 haben Login, ein Link zu B trägt nichts mit – ohne
     `carryPass()` verlieren Seite 2 und 3 den Login).
 - **Zeichen je Website**: Das App-Zeichen (docs/11 §9.4) enthält die App; der Host prüft sie bei jedem Aufruf

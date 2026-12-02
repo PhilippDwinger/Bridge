@@ -18,7 +18,9 @@ const ausweis = client.issueAgent(agentKarte, { to: [karte.id], note: 'Mein Bot'
 await client.send(karteInB, 'Hallo Netz B', '<netz B>');                               // verbundenes Netz (§6)
 ```
 
-Tests: `npm test` (= `node --test`; der Live-Test braucht `cargo build -p bridge-tests --bin sdk-fixture`).
+Tests: `npm test` (= `node --test`; der Live-Test braucht `cargo build -p bridge-tests --bin sdk-fixture`, der
+Browser-Test `test/browser.test.js` ein installiertes Chrome oder Edge – anderer Pfad über `BRIDGE_TEST_BROWSER`;
+ohne Browser wird er übersprungen, in der CI (`CI` gesetzt) schlägt er dann fehl).
 Doppelte werden im Speicher erkannt (100.000); dauerhaft speichern ist Sache der App.
 
 ## Bridge Login in einer App (docs/11 §17)
