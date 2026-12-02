@@ -147,6 +147,37 @@ async fn the_gate_routes_and_sets_its_own_headers() -> TestResult {
     Ok(())
 }
 
+/// Every page the gate makes itself (start page, redirect, Not-Aus, unknown network, bad path, wrong method) has the
+/// sandbox: nothing of it is the node's origin, and a node answer (e.g. an app's own `sandbox`) goes through unchanged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_gates_own_pages_are_sandboxed() -> TestResult {
+    let port = backend().await?;
+    let routes = Routes::new(vec![
+        Route { key: "testnetz".into(), port, web: true, bridge3: Vec::new() },
+        Route { key: "zu".into(), port, web: false, bridge3: Vec::new() },
+    ])?;
+    let url = gate(routes, Limits::default()).await?;
+    for (path, status) in [
+        ("/bridge4/", 200),
+        ("/bridge4/testnetz", 308),
+        ("/bridge4/zu/web/shop/", 503),
+        ("/bridge4/zu/app/abc/", 503),
+        ("/bridge4/nix/v4/info", 404),
+        ("/bridge4/testnetz/a%2fb", 400),
+    ] {
+        let (got, headers, _) = get(&format!("{url}{path}"), &[]).await?;
+        assert_eq!(got, status, "{path}");
+        let csp = headers.get("content-security-policy").and_then(|v| v.to_str().ok()).unwrap_or_default();
+        assert!(csp.split(';').any(|part| part.trim() == "sandbox"), "{path}: {csp}");
+        assert!(!csp.contains("allow-same-origin"), "{path}: {csp}");
+    }
+    let put = reqwest::Client::new().put(format!("{url}/bridge4/testnetz/web/shop/")).send().await.map_err(e)?;
+    assert_eq!(put.status().as_u16(), 405);
+    let csp = put.headers().get("content-security-policy").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    assert!(csp.split(';').any(|part| part.trim() == "sandbox"), "405: {csp}");
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn answers_stream_and_limits_hold() -> TestResult {
     let port = backend().await?;

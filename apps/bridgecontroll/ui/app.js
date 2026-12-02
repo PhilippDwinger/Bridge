@@ -2,7 +2,7 @@
 // kommt (Namen, Beschreibungen, Meldungen, IDs, Adressen), landet nur als Text im DOM (textContent). Die 24 Wörter gibt
 // es nur in der Antwort eines POST und nur, solange Schritt 2 des Assistenten offen ist; danach werden sie aus DOM und
 // Speicher entfernt. Der Bridge-Browser zeigt Apps nur in einem iframe mit sandbox="allow-scripts allow-forms
-// allow-popups" (nie allow-same-origin), geladen vom Leser des eigenen Knotens (docs/08 §8, §12).
+// allow-popups allow-downloads" (nie allow-same-origin), geladen vom Leser des eigenen Knotens (docs/08 §8, §12).
 'use strict';
 
 (() => {
@@ -2462,7 +2462,7 @@
       // The app runs sandboxed in an opaque origin of its own: scripts, forms and popups - nothing more.
       const frame = document.createElement('iframe');
       frame.className = 'bc-frame';
-      frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-popups');
+      frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-downloads');
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.setAttribute('title', 'App „' + found.name + '“');
       loginFrame = { frame, found };

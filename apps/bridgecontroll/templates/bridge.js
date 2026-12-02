@@ -2,7 +2,21 @@
 // (`textContent`), never as HTML - a setting cannot change the page's code. Entries go through the built-in
 // `records` of the hosts (docs/13 §4) with the Bridge Login app token.
 
-import { bridgeLogin } from './login.js';
+import { bridgeLogin, carryPass } from './login.js';
+import { pageStore } from './store.js';
+
+// Links and forms to other pages of THIS site take Bridge's pass along (`#bridge=…`, docs/07 §5a), so a second page
+// still has its login and storage; links to other sites or addresses never get it.
+carryPass();
+
+/**
+ * The page's own small storage (text values, per key) - the replacement for localStorage and cookies, which an app in
+ * Bridge's sandbox does not have (docs/07 §5a). Kept by Bridge's frame for this page only; in memory outside it.
+ * Never keep secrets in it.
+ */
+export function storage(options) {
+  return pageStore(options);
+}
 
 /** The template's checked settings from `config.json`. */
 export async function settings() {

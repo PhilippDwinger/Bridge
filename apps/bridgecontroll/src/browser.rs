@@ -19,7 +19,7 @@
 //!   first log operator of the network (review 9): the gateway can not read it. The owner node admits its member key
 //!   itself (admin key); a member node can report once its member key is a member (open networks: it joins on the
 //!   first report). Otherwise the answer names the operator's Meldeweg.
-//! - The page frames the app in `<iframe sandbox="allow-scripts allow-forms allow-popups">` (never `allow-same-origin`);
+//! - The page frames the app in `<iframe sandbox="allow-scripts allow-forms allow-popups allow-downloads">` (never `allow-same-origin`);
 //!   the CSP of the page allows exactly the origins of [`frame_origins`].
 
 use std::collections::BTreeMap;

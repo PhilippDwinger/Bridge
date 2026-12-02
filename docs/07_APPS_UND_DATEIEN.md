@@ -98,7 +98,7 @@ Aussage der Art `app` (04 §3), `net` = Netz-ID, **zwei Signaturen** (`sigs`: Ap
 ## 5. Ausliefern an Browser
 - `GET /app/<app-id>/<pfad>` liefert die Datei der aktuellen Version, `GET /app/<app-id>/` den `entry`.
 - **Jede App bekommt eine eigene, abgeschottete Herkunft**: `Content-Security-Policy: sandbox allow-scripts
-  allow-forms allow-popups` (ohne `allow-same-origin`). App-Code kommt so weder an andere Apps noch an den Knoten.
+  allow-forms allow-popups allow-downloads` (ohne `allow-same-origin`). App-Code kommt so weder an andere Apps noch an den Knoten.
   Dazu `X-Content-Type-Options: nosniff`, `Content-Type` nur aus dem Manifest, `Cache-Control` mit der Blob-ID als
   ETag.
 - Die Bridge-API (`/v4/…`) erlaubt Aufrufe aus Apps (CORS `*`, nur mit Bearer-Token, keine Cookies).
@@ -204,7 +204,7 @@ Aussage der Art `app` (04 §3), `net` = Netz-ID, **zwei Signaturen** (`sigs`: Ap
   Version, die nur abgelaufen ist, wird trotzdem geladen und im ersten Takt ganz normal beendet – der Rang bleibt,
   nichts wird stillschweigend genullt.
 - **Ausliefern**: genau diese Köpfe bei jeder Antwort unter `/app/` (auch Fehler und Ablehnungen):
-  `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups`, `X-Content-Type-Options: nosniff`,
+  `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-downloads`, `X-Content-Type-Options: nosniff`,
   `Access-Control-Allow-Origin: *` (die abgeschottete Herkunft ist `null` – ohne diesen Kopf gingen `fetch` und
   Modul-Skripte der App auf ihre eigenen Dateien nicht; die Dateien sind ohnehin öffentlich), `Referrer-Policy:
   no-referrer`; bei Dateien zusätzlich `Content-Type` aus der festen Zuordnung (`html` → `text/html; charset=utf-8`,
@@ -227,6 +227,57 @@ Aussage der Art `app` (04 §3), `net` = Netz-ID, **zwei Signaturen** (`sigs`: Ap
   `/app/` die Sandbox-Köpfe (`Handler::decorate`).
 - **Lese-Grenze**: `/v4/blob/info|hashes|get`, `/v4/app/manifest`, `/v4/app/update` und `GET /app/…` zählen
   zusätzlich in einem Eimer je Adresse (Standard 10/s, kurz bis 40; einstellbar), über der allgemeinen Grenze.
+
+### 5a. Websites voneinander trennen (Teil 36, 02.12.2026)
+Alle Websites eines Eingangs liegen unter derselben Adresse (`<gerät>.ts.net/bridge4/<netz>/…`). Getrennt sind sie
+durch die **Herkunft im Browser**, nicht durch den Pfad. So ist das gebaut – und so wird es geprüft:
+- **Seiteninhalt nie in der Herkunft des Eingangs**: Alles, was eine Website liefert, kommt über `/app/<id>/…` und trägt
+  bei jeder Antwort (Seite, Datei, `308`, `404`, `405`, Ablehnung, Antworten, die der Transport selbst macht) die
+  Sandbox aus §5 – auch bei einem direkten Link, über den Leser und hinter dem Tor. Das Tor setzt auf seinen eigenen
+  Seiten (Startseite, Weiterleitung, Not-Aus, Fehler) ebenfalls `sandbox`; Antworten des Knotens reicht es unverändert
+  durch. `allow-downloads` ist neu dabei (Downloads, die der Besucher selbst anstößt); `allow-same-origin`,
+  `allow-top-navigation`, `allow-modals` und `allow-popups-to-escape-sandbox` bleiben aus.
+- **`/web/<name>/` ist Bridges Hülle, keine Website**: Sie enthält nur Bridges eigenes Skript (`/login.js`) und den
+  `iframe` mit denselben Rechten wie die Sandbox der App. Die Hülle kann selbst **kein** `sandbox` tragen – sie braucht
+  `fetch`, Cookie und Speicher ihrer Herkunft, und ein Fenster oder `iframe` darin erbte die Sandbox. Dafür wählt die
+  Hülle die App **aus ihrer eigenen Adresse** (`data-app`) – eine Seite kann also kein Zeichen für eine andere App
+  anfordern (das ginge bei einem Login-Fenster, das nur glaubt, was die Seite sagt).
+- **Nur die geladene Seite hört etwas** (Nachbesserung nach der Prüfung, 03.12.2026): `event.source === iframe` allein
+  reicht nicht – navigiert sich der Rahmen weiter (ein Link ohne `target="_blank"` nach `…/app/<B>/`, eine
+  Bridge-3-Seite derselben Herkunft), ist das neue Dokument derselbe `contentWindow`. Deshalb:
+  - Der Knoten schreibt bei jeder Auslieferung der Hülle ein **frisches Einmal-Geheimnis** in die Adresse des `iframe`
+    (`../../app/<id>/#bridge=<pass>`, 16 Zufallsbytes, Base64url, 22 Zeichen); die Hülle hat `Cache-Control: no-store`.
+  - Die App schickt jede Frage mit `pass` **und genau einem eigenen `MessagePort`**; die Hülle antwortet nur bei
+    passendem `pass` (voll verglichen, gleiche Zeit) und **nur über diesen Port** – er gehört dem fragenden Dokument und
+    stirbt mit ihm. Ohne gültigen `pass` in der eigenen Adresse antwortet die Hülle niemandem.
+  - Ungefragt sagt die Hülle nur `{"bridge":"login","changed":true}` (beim Start, beim Laden des Rahmens, nach An- und
+    Abmelden) – nie ein Zeichen oder einen Wert; wer im Rahmen ist, muss dann mit `pass` fragen.
+  - **Mehrseitige Websites**: `carryPass()` (SDK `login.js`; `bridge.js` der Vorlagen schaltet es beim Laden ein)
+    hängt `#bridge=<pass>` an Links und Formulare **derselben App** – gleiches Schema, gleicher Host und Port, unter
+    demselben `/app/<id>/` (Pfad nach dem Auflösen von `..`). Nur der normale Klick, der im Rahmen öffnet (kein
+    `target` außer `_self`, keine Zusatztaste, nicht die mittlere Taste, kein `download`, nicht schon von der App
+    abgefangen); bei Formularen `action` bzw. `formaction` des Knopfs. **Nie** an eine andere App, eine andere Adresse,
+    andere Schemata (`javascript:`, `mailto:`, `data:` …) oder einen Sprung auf derselben Seite (`#oben`). Navigation
+    aus Code (`location.href = …`) deckt es nicht ab – dafür `passLink(href, location.href, pass)`. Eine Seite ohne
+    Geheimnis gilt als fremd (kein Login, Speicher nur im Arbeitsspeicher).
+  - Geprüft im Node-Nachbau (`sdk/javascript/test/store.test.js`, `carry.test.js`) und im echten Browser (Edge
+    headless: A bekommt Zeichen und Speicher, B im selben Rahmen nur `changed` – gegen den alten Stand bekam B das
+    Zeichen von A; A Seite 1 → Link → Seite 2 → Formular → Seite 3 haben Login, ein Link zu B trägt nichts mit – ohne
+    `carryPass()` verlieren Seite 2 und 3 den Login).
+- **Zeichen je Website**: Das App-Zeichen (docs/11 §9.4) enthält die App; der Host prüft sie bei jedem Aufruf
+  (`X-Bridge-Login`) – bei Server-Code wie bei `records`. Ein Zeichen für App A ist an App B `401`; die Sitzung selbst
+  nimmt keine App an. Die Nutzer-ID ist je App eine andere (`H(Konto, App)`).
+- **Speicher der Seite** (Ersatz für `localStorage`/Cookies, die in der Sandbox nicht gehen): Die App schickt der Hülle
+  `postMessage({bridge:"store", id, op, key, value, pass}, "*", [port])` mit `op` = `get`, `set`, `remove` oder `keys`;
+  die Hülle antwortet nur über `port` mit `{bridge:"store", id, ok, value|keys|error}`. Gespeichert wird ein JSON-Objekt je App unter
+  `bridge4.site.<app-id>` im Browser-Speicher der Hülle (Schlüssel aus `data-app`, nie aus der Nachricht). Grenzen:
+  Schlüssel `[A-Za-z0-9._-]` 1–64 Zeichen, Wert ein Text bis 16.384 Zeichen, höchstens 64 Schlüssel, 65.536 Zeichen
+  zusammen je App, höchstens 100 Apps je Eingang; Beschädigtes wird beim Lesen verworfen. Ohne Hülle (lokaler Browser,
+  Test), ohne `pass` oder ohne Antwort in 2 s bleiben die Werte im Speicher der Seite bis zum Schließen. **Keine Geheimnisse**
+  dort ablegen: Es ist Klartext im Browser des Besuchers, und Seiten mit eigenem Skript auf derselben Herkunft (§9.5 in
+  docs/11, z. B. Bridge-3-Seiten) könnten ihn lesen. Anmeldung und Sitzung berührt das nicht – sie bleiben nur im Speicher der Hülle.
+- Hilfe für Apps: `sdk/javascript/src/store.js` (`pageStore()`, in jeder Vorlage als `store.js`, über
+  `bridge.js` → `storage()`).
 
 ## 6. Stufe 2 (später): Daten-Werkzeuge und Server-Code
 Bridge synchronisiert keine App-Daten selbst, liefert aber:

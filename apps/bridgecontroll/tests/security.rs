@@ -408,7 +408,9 @@ fn the_ui_renders_data_as_text_and_sandboxes_apps() {
         let allowed = usize::from(forbidden == "allow-same-origin");
         assert!(uses <= allowed, "{forbidden}: {uses}×");
     }
-    let sandbox = js.find("setAttribute('sandbox', 'allow-scripts allow-forms allow-popups')").unwrap_or(usize::MAX);
+    let sandbox = js
+        .find("setAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-downloads')")
+        .unwrap_or(usize::MAX);
     let src = js.find("frame.src = found.url").unwrap_or(0);
     assert!(sandbox < src, "the sandbox is set before the address");
     assert_eq!(js.matches("createElement('iframe')").count(), 1, "one place makes frames");

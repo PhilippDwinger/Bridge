@@ -7,6 +7,16 @@
   var frame = document.querySelector("iframe");
   if (!root || !frame) return;
   var app = root.getAttribute("data-app") || "";
+  // The pass of this page (docs/07 §5a): the node put a fresh one in the frame's address (`#bridge=…`). Only the
+  // document loaded from there knows it - not a page the frame is navigated to later (another app, another page of
+  // this origin). Without a valid pass nothing is ever answered.
+  var PASS = /^[A-Za-z0-9_-]{22,64}$/;
+  var pass = (function () {
+    var src = frame.getAttribute("src") || "";
+    var at = src.indexOf("#bridge=");
+    var value = at < 0 ? "" : src.slice(at + 8);
+    return PASS.test(value) ? value : "";
+  })();
   var API = "../../v4/login/";
   var CODE_BYTES = 15;
   var B32 = "abcdefghijklmnopqrstuvwxyz234567";
@@ -220,7 +230,7 @@
     who = { account: answer.account, name: answer.name };
     cached = null;
     bar();
-    await tell();
+    ping();
   }
 
   // `forget`: the user logged out - the remembered login of this device goes too (not when a session merely ended).
@@ -231,25 +241,37 @@
     cached = null;
     mine = null;
     bar();
-    send({ bridge: "login", user: null });
+    ping();
   }
 
-  function send(message) {
-    if (frame.contentWindow) frame.contentWindow.postMessage(message, "*");
+  // Unasked, the frame only hears that something changed - never a token or a value: whoever is in it now must ask,
+  // with the pass and a port of its own (docs/07 §5a).
+  function ping() {
+    if (frame.contentWindow) frame.contentWindow.postMessage({ bridge: "login", changed: true }, "*");
   }
 
-  // Tells the app who is logged in, with an app token (fetched again 5 minutes before it ends).
-  async function tell() {
+  // Whether `given` is this page's pass (compared in full, the same time for every text of the right length).
+  function samePass(given) {
+    if (!pass || typeof given !== "string" || given.length !== pass.length) return false;
+    var diff = 0;
+    for (var i = 0; i < pass.length; i++) diff |= pass.charCodeAt(i) ^ given.charCodeAt(i);
+    return diff === 0;
+  }
+
+  // Tells the app who is logged in, with an app token (fetched again 5 minutes before it ends) - only through the
+  // port of the asking document.
+  async function tell(port) {
     if (!session) {
-      send({ bridge: "login", user: null });
+      port.postMessage({ bridge: "login", user: null });
       return;
     }
     try {
       if (!cached || cached.exp - 5 * 60 * 1000 < Date.now()) {
         cached = await call("app", { session: session, app: app });
       }
-      send({ bridge: "login", user: cached.user, name: cached.name, token: cached.token, exp: cached.exp });
+      port.postMessage({ bridge: "login", user: cached.user, name: cached.name, token: cached.token, exp: cached.exp });
     } catch (error) {
+      port.postMessage({ bridge: "login", user: null });
       logout();
     }
   }
@@ -282,7 +304,7 @@
     polling++;
     if (dialog) dialog.remove();
     dialog = null;
-    if (asked && !session) send({ bridge: "login", user: null });
+    if (asked && !session) ping();
     asked = false;
   }
 
@@ -696,28 +718,147 @@
     document.body.appendChild(dialog);
   }
 
+  // Page storage (docs/07 §5a): the app in its sandbox has no browser storage and no cookies, so it asks this page. The
+  // values are kept under THIS frame's app (the `data-app` the node wrote) - never under anything the app sends - as
+  // one small JSON object per app. Everything is checked and capped (same numbers as sdk/javascript/src/store.js).
+  var SITE_PREFIX = "bridge4.site.";
+  var SITE_KEY = /^[A-Za-z0-9._-]{1,64}$/;
+  var SITE_APP = /^[A-Za-z0-9_-]{1,128}$/;
+  var SITE_MAX_KEYS = 64;
+  var SITE_MAX_VALUE = 16384;
+  var SITE_MAX_TOTAL = 65536;
+  var SITE_MAX_SITES = 100;
+
+  // The one place that touches the browser's storage - for the app's values, never for the login (docs/11 §9.4).
+  function siteStorage() {
+    return window.localStorage;
+  }
+
+  function siteLoad() {
+    var kept = Object.create(null);
+    var raw = siteStorage().getItem(SITE_PREFIX + app);
+    if (raw === null) return kept;
+    var parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return kept;
+    Object.keys(parsed).forEach(function (key) {
+      if (SITE_KEY.test(key) && typeof parsed[key] === "string" && parsed[key].length <= SITE_MAX_VALUE) {
+        kept[key] = parsed[key];
+      }
+    });
+    return kept;
+  }
+
+  function siteCount() {
+    var count = 0;
+    for (var i = 0; i < siteStorage().length; i++) {
+      var name = siteStorage().key(i);
+      if (name && name.indexOf(SITE_PREFIX) === 0) count++;
+    }
+    return count;
+  }
+
+  // The answer to one request; an error is a short English text. `null`: not a request at all (no answer).
+  function siteAnswer(data) {
+    var id = data.id;
+    if (typeof id !== "number" || !isFinite(id) || Math.floor(id) !== id || id < 0) return null;
+    var reply = { bridge: "store", id: id, ok: false };
+    var op = data.op;
+    if (op !== "get" && op !== "set" && op !== "remove" && op !== "keys") {
+      reply.error = "bad request";
+      return reply;
+    }
+    if (!SITE_APP.test(app)) {
+      reply.error = "unavailable";
+      return reply;
+    }
+    if (op !== "keys" && (typeof data.key !== "string" || !SITE_KEY.test(data.key))) {
+      reply.error = "bad key";
+      return reply;
+    }
+    try {
+      var kept = siteLoad();
+      if (op === "get") {
+        reply.value = Object.prototype.hasOwnProperty.call(kept, data.key) ? kept[data.key] : null;
+      } else if (op === "keys") {
+        reply.keys = Object.keys(kept).sort();
+      } else if (op === "remove") {
+        delete kept[data.key];
+      } else {
+        if (typeof data.value !== "string") {
+          reply.error = "value is not a text";
+          return reply;
+        }
+        if (data.value.length > SITE_MAX_VALUE) {
+          reply.error = "value too large";
+          return reply;
+        }
+        var used = 0;
+        var count = 0;
+        Object.keys(kept).forEach(function (key) {
+          if (key === data.key) return;
+          used += key.length + kept[key].length;
+          count++;
+        });
+        if (count >= SITE_MAX_KEYS) {
+          reply.error = "too many keys";
+          return reply;
+        }
+        if (used + data.key.length + data.value.length > SITE_MAX_TOTAL) {
+          reply.error = "storage full";
+          return reply;
+        }
+        if (siteStorage().getItem(SITE_PREFIX + app) === null && siteCount() >= SITE_MAX_SITES) {
+          reply.error = "storage full";
+          return reply;
+        }
+        kept[data.key] = data.value;
+      }
+      if (op === "set" || op === "remove") {
+        var names = Object.keys(kept);
+        if (names.length === 0) siteStorage().removeItem(SITE_PREFIX + app);
+        else siteStorage().setItem(SITE_PREFIX + app, JSON.stringify(kept));
+      }
+      reply.ok = true;
+    } catch (ignored) {
+      // No storage in this browser (or it is full or damaged): the app falls back to memory.
+      reply.ok = false;
+      reply.error = "unavailable";
+      delete reply.value;
+      delete reply.keys;
+    }
+    return reply;
+  }
+
+  // Only the own frame, only with this page's pass, only with exactly one port - and the answer goes only through
+  // that port: it belongs to the asking document and dies with it (a page loaded into the frame later never gets it).
   window.addEventListener("message", function (event) {
     if (event.source !== frame.contentWindow) return;
     var data = event.data;
-    if (!data || typeof data !== "object" || data.bridge !== "login") return;
+    if (!data || typeof data !== "object" || (data.bridge !== "store" && data.bridge !== "login")) return;
+    var port = event.ports && event.ports.length === 1 ? event.ports[0] : null;
+    if (!port || !samePass(data.pass)) return;
+    if (data.bridge === "store") {
+      var answer = siteAnswer(data);
+      if (answer) port.postMessage(answer);
+      return;
+    }
     if (!info || !info.enabled) {
-      send({ bridge: "login", user: null });
+      port.postMessage({ bridge: "login", user: null });
       if (info && data.ask === true && !dialog) elsewhereDialog();
       return;
     }
     if (data.ask === true && !session) {
+      port.postMessage({ bridge: "login", user: null });
       asked = true;
       openDialog();
       return;
     }
-    tell();
+    tell(port);
   });
 
-  // The app may ask before this script runs or before `info` is here: tell it once login is ready, and again whenever
-  // its frame (re)loads - its listener exists by then.
-  frame.addEventListener("load", function () {
-    if (info && info.enabled) tell();
-  });
+  // The app may have asked before this script listened: when its frame (re)loads, and now, it hears "ask again".
+  frame.addEventListener("load", ping);
+  ping();
 
   // A QR code of a pairing (…#koppeln=CODE): take the code, forget the hash, open "Verbinden".
   if (location.hash.indexOf("#koppeln=") === 0) {
@@ -735,7 +876,7 @@
         other.type = "button";
         other.addEventListener("click", elsewhereDialog);
         root.appendChild(other);
-        send({ bridge: "login", user: null });
+        ping();
       }
       if (info.enabled) {
         bar();
@@ -746,7 +887,7 @@
             return loggedIn(answer);
           })
           .catch(function () {
-            return tell();
+            ping();
           })
           .catch(function () {})
           .then(function () {

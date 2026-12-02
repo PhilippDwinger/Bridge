@@ -18,8 +18,10 @@
 //!   reachable for the protocol only; its `/` says so, `/web/…` and `/app/…` are `404` for visitors from the Internet.
 
 use bridge_core::Id;
+use bridge_core::encoding::b64;
 use bridge_net::{Category, NameKind};
 use bridge_transport::{Method, Request, Response};
+use rand_core::{OsRng, RngCore};
 
 use crate::reader::ReaderAccess;
 use crate::{Node, NodeError};
@@ -39,8 +41,11 @@ const LOGIN_CSP: &str = "default-src 'none'; script-src 'self'; connect-src 'sel
 /// The shell's login script (docs/11 §9.4).
 const LOGIN_JS: &str = include_str!("login.js");
 
+/// Random bytes of the frame's pass (docs/07 §5a): 16 bytes, 22 characters of Base64url.
+const PASS_BYTES: usize = 16;
+
 /// The sandbox of the `iframe` - the same rights as the app's own CSP `sandbox` (docs/07 §5).
-const FRAME_SANDBOX: &str = "allow-scripts allow-forms allow-popups";
+const FRAME_SANDBOX: &str = "allow-scripts allow-forms allow-popups allow-downloads";
 
 const STYLE: &str = "html,body{margin:0;height:100%}body{font:15px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;\
 color:#1d2433;background:#f6f7fb}main{max-width:44rem;margin:0 auto;padding:2rem 1rem}h1{font-size:1.6rem;margin:0 0 \
@@ -236,6 +241,11 @@ impl Node {
             return not_found_page();
         }
         let (name, net) = (escape(&name), escape(&net));
+        // A fresh pass for this page only (docs/07 §5a): the frame answers only the document that sends it back - the
+        // one loaded from this address - never a page the frame was navigated to later.
+        let mut pass = [0u8; PASS_BYTES];
+        OsRng.fill_bytes(&mut pass);
+        let pass = b64(&pass);
         // The login bar always (docs/11 §18): logging in here, the way to the login node, or the warning that the
         // network has none yet - the script asks `info` which.
         let (slot, script) = (
@@ -245,7 +255,7 @@ impl Node {
         let content = format!(
             "<div class=\"frame\"><div class=\"bar\"><strong>{net}</strong><span>{name}</span><span class=\"end\">\
              {slot}<a href=\"../../app/{app}/\" target=\"_top\" rel=\"noreferrer\">Nur die Seite</a> · Problem melden: {}\
-             </span></div><iframe src=\"../../app/{app}/\" sandbox=\"{FRAME_SANDBOX}\" referrerpolicy=\"no-referrer\" \
+             </span></div><iframe src=\"../../app/{app}/#bridge={pass}\" sandbox=\"{FRAME_SANDBOX}\" referrerpolicy=\"no-referrer\" \
              title=\"{name}\"></iframe></div>{script}",
             contact_html(contact.as_deref())
         );
@@ -254,6 +264,7 @@ impl Node {
         response
             .with_header("content-security-policy", LOGIN_CSP)
             .with_header("cross-origin-opener-policy", "same-origin")
+            .with_header("cache-control", "no-store")
     }
 }
 

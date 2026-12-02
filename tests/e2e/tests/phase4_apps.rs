@@ -43,7 +43,10 @@ async fn two_hosts_fetch_failover_and_headers() -> TestResult {
     // Served at the owner node with the sandbox headers; the entry under `/`, a redirect without the slash.
     let (status, headers, body) = get(&format!("{}/", base(owner_node))).await?;
     assert_eq!((status, body.as_slice()), (200, ENTRY));
-    assert_eq!(header(&headers, "content-security-policy"), "sandbox allow-scripts allow-forms allow-popups");
+    assert_eq!(
+        header(&headers, "content-security-policy"),
+        "sandbox allow-scripts allow-forms allow-popups allow-downloads"
+    );
     assert_eq!(header(&headers, "x-content-type-options"), "nosniff");
     assert_eq!(header(&headers, "content-type"), "text/html; charset=utf-8");
     let entry_blob = HashList::of(ENTRY).map_err(e)?.id();

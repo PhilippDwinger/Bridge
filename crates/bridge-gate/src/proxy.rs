@@ -27,8 +27,8 @@ type Body = BoxBody<Bytes, BoxError>;
 /// Most client addresses counted at once (beyond that new addresses wait for a free entry: `503`).
 const MAX_CLIENTS: usize = 100_000;
 
-/// CSP of the gate's own pages.
-const PAGE_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+/// CSP of the gate's own pages (no scripts, and an opaque origin of their own: nothing of the page is the node's).
+const PAGE_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox";
 
 /// Headers of a request that never go to the node: hop-by-hop headers and every forwarding header of the caller
 /// (the gate sets its own). Also every header the `Connection` header names.

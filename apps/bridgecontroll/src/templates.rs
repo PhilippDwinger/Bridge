@@ -2,7 +2,7 @@
 //! owner node hosts it like any uploaded website ([`crate::sites`]). User-facing texts are German.
 //!
 //! - Every template is `template.json` (name, description, fields) and its `app.js`, plus the shared `index.html`,
-//!   `base.css`, `bridge.js` and the Bridge Login helper `login.js` (sdk/javascript). Nothing is read at runtime.
+//!   `base.css`, `bridge.js`, the Bridge Login helper `login.js` and the page storage helper `store.js` (sdk/javascript). Nothing is read at runtime.
 //! - Settings are checked against the fields (kind, length, lines, format) - unknown ones are refused. They go into the
 //!   site as `config.json`; the page only ever sets them as text.
 //! - A design is one CSS file that sets the variables `base.css` uses (`--bg`, `--fg`, `--muted`, `--accent`,
@@ -54,6 +54,7 @@ static SHARED: &[(&str, &[u8])] = &[
     ("base.css", bytes!("base.css")),
     ("bridge.js", bytes!("bridge.js")),
     ("login.js", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sdk/javascript/src/login.js"))),
+    ("store.js", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sdk/javascript/src/store.js"))),
 ];
 
 /// The built-in templates, in the order they are offered.
@@ -839,8 +840,16 @@ mod tests {
             for design in DESIGNS {
                 let files = site_files(template.id, design.id, &config)?;
                 let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
-                for needed in ["index.html", "app.js", "bridge.js", "login.js", "base.css", "design.css", "config.json"]
-                {
+                for needed in [
+                    "index.html",
+                    "app.js",
+                    "bridge.js",
+                    "login.js",
+                    "store.js",
+                    "base.css",
+                    "design.css",
+                    "config.json",
+                ] {
                     assert!(names.contains(&needed), "{}: {needed}", template.id);
                 }
                 assert_eq!(names.contains(&"server.records"), spec.records, "{}", template.id);

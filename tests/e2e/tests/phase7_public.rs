@@ -120,8 +120,19 @@ async fn a_public_node_shows_start_page_frame_and_apps_of_trusted_owners() -> Te
     let (status, headers, body2) = get(&format!("{}/web/shop/", public.url)).await?;
     let frame = text(&body2);
     assert_eq!(status, 200, "{frame} / {}", text(&body));
-    assert!(frame.contains(&format!("src=\"../../app/{}/\"", app.id())), "{frame}");
-    assert!(frame.contains("sandbox=\"allow-scripts allow-forms allow-popups\""), "{frame}");
+    // The iframe's address carries a fresh pass (docs/07 §5a): 22 characters of Base64url, new for every page - only
+    // the document loaded from it can ask the frame anything. The page is never cached.
+    let pass_of = |page: &str| -> Option<String> {
+        let start = format!("src=\"../../app/{}/#bridge=", app.id());
+        let rest = page.split(start.as_str()).nth(1)?;
+        Some(rest.split('"').next()?.to_owned())
+    };
+    let pass = pass_of(&frame).ok_or_else(|| format!("no pass: {frame}"))?;
+    assert!(pass.len() == 22 && pass.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'), "{pass}");
+    assert_eq!(header(&headers, "cache-control"), "no-store");
+    let (_, _, again) = get(&format!("{}/web/shop/", public.url)).await?;
+    assert_ne!(pass_of(&text(&again)), Some(pass), "a new pass for every page");
+    assert!(frame.contains("sandbox=\"allow-scripts allow-forms allow-popups allow-downloads\""), "{frame}");
     assert!(!frame.contains("allow-same-origin"), "{frame}");
     // Only Bridge's own script - also without a login node: it shows the warning then (docs/11 §18.2).
     assert_eq!(frame.matches("<script").count(), 1, "{frame}");

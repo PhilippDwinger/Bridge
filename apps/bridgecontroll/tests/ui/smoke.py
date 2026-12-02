@@ -362,7 +362,7 @@ def main():
             page.press("#browser-address", "Enter")
             page.wait_for_selector("iframe.bc-frame", timeout=30000)
             frame = page.query_selector("iframe.bc-frame")
-            assert frame.get_attribute("sandbox") == "allow-scripts allow-forms allow-popups", frame.get_attribute("sandbox")
+            assert frame.get_attribute("sandbox") == "allow-scripts allow-forms allow-popups allow-downloads", frame.get_attribute("sandbox")
             assert frame.get_attribute("src") == f"http://127.0.0.1:{owner_row['listen_port']}/app/{app_id}/", frame.get_attribute("src")
             page.frame_locator("iframe.bc-frame").locator("h1:has-text('Hallo aus dem Laden')").wait_for(timeout=30000)
             page.wait_for_selector(".bc-lock--ok:has-text('Geprüft')")

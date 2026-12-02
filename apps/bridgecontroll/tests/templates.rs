@@ -92,6 +92,8 @@ async fn a_guest_book_from_a_template() -> TestResult {
     assert!(css.contains("#e4407b"), "the design „Bunt“");
     let (_, login) = get_page(&format!("{view}login.js")).await?;
     assert!(login.contains("export function bridgeLogin"));
+    let (_, store) = get_page(&format!("{view}store.js")).await?;
+    assert!(store.contains("export function pageStore"), "the page storage helper is part of every site");
 
     // The built-in records answer at the owner node: an entry without login (login_only off).
     let api = format!("{view}api/");

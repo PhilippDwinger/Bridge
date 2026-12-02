@@ -121,7 +121,7 @@
 - **Nachtrag 2 (Phase 4 in BridgeControll, 12.11.2026)** – Bridge-Browser, Namen, Meldungen (docs/08 §12); Paddy hat
   mit „mach einfach weiter“ übergeben, die Details hat Claude entschieden (Freigabe durch Paddy steht aus):
   1. **Browser in der App, App im `iframe`**: Die Seite zeigt fremde Apps in `<iframe sandbox="allow-scripts
-     allow-forms allow-popups">` (nie `allow-same-origin`, Sandbox vor der Adresse gesetzt), geladen direkt vom **Leser
+     allow-forms allow-popups allow-downloads">` (nie `allow-same-origin`, Sandbox vor der Adresse gesetzt), geladen direkt vom **Leser
      des eigenen Knotens** auf `http://127.0.0.1:<port>` – nicht durch BridgeControll durchgereicht (der Knoten prüft
      jede Datei und setzt die Sandbox-CSP selbst; BridgeControll bleibt ohne fremde Inhalte). Die CSP von `/` erlaubt
      in `frame-src` genau diese Herkünfte (je Knoten mit Leser und ohne öffentliche Adresse), alle anderen Antworten

@@ -204,7 +204,10 @@ async fn shop_resolves_and_opens_through_the_own_node() -> TestResult {
     // ... and loads the app through its own reader: checked, with the sandbox of a host.
     let (status, headers, body) = get(&format!("{}{open}", mine.url)).await?;
     assert_eq!((status, body.as_slice()), (200, ENTRY));
-    assert_eq!(header(&headers, "content-security-policy"), "sandbox allow-scripts allow-forms allow-popups");
+    assert_eq!(
+        header(&headers, "content-security-policy"),
+        "sandbox allow-scripts allow-forms allow-popups allow-downloads"
+    );
     assert_eq!(header(&headers, "content-type"), "text/html; charset=utf-8");
     let (status, _, body) = get(&format!("{}{open}assets/big.bin", mine.url)).await?;
     assert_eq!((status, body.len()), (200, big.len()));

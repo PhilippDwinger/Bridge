@@ -69,7 +69,10 @@ async fn bad_paths_headers_cors_and_garbage() -> TestResult {
     ] {
         let (status, head) = raw_get(addr, &target).await?;
         assert!(status == 404 || status == 400, "{target}: {status}");
-        assert!(head.contains("content-security-policy: sandbox allow-scripts allow-forms allow-popups"), "{target}");
+        assert!(
+            head.contains("content-security-policy: sandbox allow-scripts allow-forms allow-popups allow-downloads"),
+            "{target}"
+        );
         assert!(head.contains("x-content-type-options: nosniff"), "{target}");
         assert!(!head.contains("allow-same-origin"), "{target}");
     }
@@ -77,7 +80,10 @@ async fn bad_paths_headers_cors_and_garbage() -> TestResult {
     for target in [format!("{base}/"), format!("{base}/style.css"), format!("{base}/assets/big.bin"), base.clone()] {
         let (status, head) = raw_get(addr, &target).await?;
         assert!(status == 200 || status == 308, "{target}: {status}");
-        assert!(head.contains("content-security-policy: sandbox allow-scripts allow-forms allow-popups"), "{target}");
+        assert!(
+            head.contains("content-security-policy: sandbox allow-scripts allow-forms allow-popups allow-downloads"),
+            "{target}"
+        );
         assert!(head.contains("x-content-type-options: nosniff"), "{target}");
     }
     let posted = reqwest::Client::new().post(format!("{}{base}/index.html", node.url)).send().await.map_err(e)?;

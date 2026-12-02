@@ -91,7 +91,7 @@ den Knoten-Ports dieses PCs auf `127.0.0.1`.
   sortiert, Links `web/<name>/`.
 - **`GET /web/<name>/`**: die **Hülle** – eine HTML-Seite ohne Skripte: oben eine Leiste (Netzname, `<name>`, „Problem
   melden: <Meldeweg>“, Link „Nur die Seite“), darunter die App im `<iframe sandbox="allow-scripts allow-forms
-  allow-popups" src="../../app/<app-id>/">`. CSP `default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'`,
+  allow-popups allow-downloads" src="../../app/<app-id>/">`. CSP `default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'`,
   `frame-ancestors 'none'`. Name, der nicht (mehr) auflöst, nicht auf eine App zeigt oder 18+ ist → `404`-Seite.
   `/web/<name>` ohne `/` → `308` auf `<name>/`.
 - Der Meldeweg wird HTML-kodiert; ein `mailto:`-Link nur bei einer einfachen E-Mail-Adresse, ein Link nur bei
@@ -135,7 +135,7 @@ den Knoten-Ports dieses PCs auf `127.0.0.1`.
 
 | Angriff | Abwehr |
 |---|---|
-| Alle Websites haben **dieselbe Herkunft** (`<gerät>.ts.net`) – eine böse Seite liest Cookies/Speicher einer anderen | Jede App läuft in einer eigenen undurchsichtigen Herkunft (CSP `sandbox` ohne `allow-same-origin`, docs/07 §5) – sie hat gar keine Cookies und keinen Speicher der Herkunft; die Hülle hat nur Bridges eigenes Login-Skript (§9.4). Login nur über Bridge, nie in der App. |
+| Alle Websites haben **dieselbe Herkunft** (`<gerät>.ts.net`) – eine böse Seite liest Cookies/Speicher einer anderen | Jede App läuft in einer eigenen undurchsichtigen Herkunft (CSP `sandbox` ohne `allow-same-origin`, docs/07 §5) – sie hat gar keine Cookies und keinen Speicher der Herkunft; die Hülle hat nur Bridges eigenes Login-Skript (§9.4). Login nur über Bridge, nie in der App. Das App-Zeichen gilt nur für seine App (Teil 36, docs/07 §5a): Die Hülle wählt die App aus ihrer eigenen Adresse und schickt das Zeichen nur an ihren `iframe`; der Host prüft die App bei jedem Aufruf. |
 | Tor als **offener Proxy** | Ziele nur aus der Routen-Datei, nur `127.0.0.1`, nur bekannte Netz-Schlüssel |
 | **Gefälschte Kopfzeilen** (`X-Forwarded-For`, `Host`) | werden entfernt und vom Tor neu gesetzt; der Knoten vertraut nur `127.0.0.1` und nur dem letzten Eintrag |
 | **Pfad-Tricks** (`..`, kodierte `/`, `\`, Nullbytes) | im Tor abgelehnt, bevor geroutet wird; der Knoten prüft App-Pfade noch einmal (`check_path`) |
@@ -268,11 +268,17 @@ fremdes Konto übernehmen (`bridge-core::login`):
   `connect-src 'self'`, keine Inline-Skripte, kein HTML aus Zeichenketten) und `Cross-Origin-Opener-Policy:
   same-origin`. Die Sitzung liegt **nur im Speicher der Seite** (weg beim Neuladen) – andere Seiten desselben
   Ursprungs (andere Netze, Bridge-3-Server) können sie nicht aus dem Browser-Speicher lesen.
-- `postMessage` (nur vom eigenen `iframe` angenommen): App → Hülle `{"bridge":"login"}` (wer ist angemeldet?) oder
-  `{"bridge":"login","ask":true}` (Anmelde-Fenster öffnen); Hülle → App
-  `{"bridge":"login","user":…,"name":…,"token":…,"exp":…}` oder `{"bridge":"login","user":null}` (auch beim
-  Abmelden). Die Hülle meldet sich auch von selbst, sobald Login bereit ist und wenn die App (neu) lädt – eine App,
-  die zu früh gefragt hat, bekommt so trotzdem ihre Antwort. Die Hülle holt ein neues App-Zeichen 5 Minuten vor Ablauf.
+- `postMessage` (nur vom eigenen `iframe`, nur mit dem Einmal-Geheimnis `pass` aus der Adresse des `iframe` und genau
+  einem eigenen `MessagePort`, docs/07 §5a): App → Hülle `{"bridge":"login","pass":…}` (wer ist angemeldet?) oder
+  `{"bridge":"login","ask":true,"pass":…}` (Anmelde-Fenster öffnen); die Hülle antwortet **nur über den Port**
+  `{"bridge":"login","user":…,"name":…,"token":…,"exp":…}` oder `{"bridge":"login","user":null}`. Dazu der
+  **Speicher der Seite** (`{"bridge":"store",…,"pass":…}`, docs/07 §5a): dieselbe Hülle, derselbe Weg, nur für die App
+  dieses Rahmens – nie für eine Angabe der App selbst. Ungefragt sagt die Hülle nur `{"bridge":"login","changed":true}`
+  (beim Start, wenn der Rahmen lädt, nach An- und Abmelden); die App fragt dann neu. Ein App-Zeichen, das in 5 Minuten
+  abläuft, fragt der Helfer vor dem nächsten Aufruf neu an (die Hülle holt dann ein frisches).
+  *Seit 03.12.2026* (Teil 36): vorher schickte die Hülle das Zeichen beim Laden und nach dem Anmelden an jedes Dokument
+  im Rahmen – auch an eine Seite, zu der sich der Rahmen weiternavigiert hatte. Apps mit einer alten Kopie von
+  `login.js` bekommen keinen Login mehr, bis sie die neue Kopie haben (Vorlagen: einmal „Bearbeiten“ → speichern).
 
 ### 9.5 Restrisiken (bewusst)
 - **Gemeinsamer Ursprung**: alle Netze und Bridge-3-Server hinter einem Tor teilen `https://<gerät>.ts.net`. Eine
@@ -435,7 +441,8 @@ Bisher lag die Sitzung nur im Speicher der Hülle – nach jedem Neuladen wieder
 
 ## 17. Phase 8, Schritt 6: Helfer für Apps im JavaScript-SDK (gebaut 14.11.2026)
 `sdk/javascript/src/login.js` (`bridgeLogin`, ohne Abhängigkeiten, zum Kopieren in eine App oder Vorlage): fragt die
-Hülle per `postMessage`, nimmt nur Nachrichten von `window.parent` und nur geprüfte Werte (Nutzer-ID Base32 ≤ 64,
+Hülle per `postMessage` (mit `pass` aus `#bridge=…` und eigenem `MessagePort`, Antworten nur über den Port; ohne
+`pass` fragt er nichts), nimmt von `window.parent` nur `changed` und nur geprüfte Werte (Nutzer-ID Base32 ≤ 64,
 Name ≤ 40 Zeichen, Zeichen Base64url ≤ 4 KiB, `exp` Zahl; ein ungültiger Nutzer wird ignoriert, nicht als „abgemeldet“
 gewertet), `ready` (erste Antwort, nach 3 s `null`), `ask()` (Anmelde-Fenster), `fetch`/`api` mit `X-Bridge-Login`.
 Tests: `sdk/javascript/test/login.test.js`.

@@ -53,7 +53,7 @@ use crate::network::Endpoint;
 use crate::{Node, NodeError, NodeResult, body_object, lock};
 
 /// The sandbox every app runs in (docs/07 §5): scripts, forms and popups, but an opaque origin of its own.
-pub const APP_CSP: &str = "sandbox allow-scripts allow-forms allow-popups";
+pub const APP_CSP: &str = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 /// Stopped apps a node remembers (only ID, owner and rank each).
 const MAX_STOPPED_APPS: u64 = 100_000;
 /// Stopped apps of one owner a node remembers (beyond: that owner's oldest are forgotten).

@@ -27,6 +27,19 @@
   noch geprüfte Kopien der Konten. Grund: Ein Passkey gilt nur für einen Host – mit genau einem Eingang hat jedes Konto
   genau eine Adresse. Ohne Anmelde-Knoten ist Login aus (mit Warnung); wechseln geht, die Daten ziehen mit, die
   Passkeys nicht (Wiederherstellungs-Code, später ein Umzug mit beiden Knoten).
+- **Nachtrag 3, 02.12.2026 – Websites voneinander trennen** (Teil 36, docs/07 §5a): Geprüft wurde die Sorge, eine Seite
+  könne im Browser Speicher oder Zeichen einer anderen lesen. Ergebnis: Der Seiteninhalt läuft nur unter `/app/<id>/`
+  in der Sandbox (nun mit `allow-downloads`), die Sitzung liegt nur im Speicher der Hülle, das App-Zeichen gilt nur für
+  seine App. **Entschieden** (Paddy): Die Hülle `/web/<name>/` bleibt Bridges eigene Seite *ohne* `sandbox` mit der
+  Login-Leiste; ein Login-Fenster auf eigenem Pfad wäre schwächer (es müsste der Seite glauben, für welche App es ein
+  Zeichen ausstellt, und bräuchte `allow-popups-to-escape-sandbox`). Neu: `sandbox` auch auf den eigenen Seiten des
+  Tors, der Speicher der Seite über die Hülle (je App getrennt, begrenzt) und Angriffs-Tests (`phase10_sites`,
+  `sdk/javascript/test/store.test.js`). **Nachbesserung nach der Sicherheits-Prüfung (03.12.2026):** `event.source`
+  allein band die Antwort nicht an die Seite – nach einer Navigation im Rahmen bekam die neue Seite Zeichen und Speicher
+  der alten. Jetzt: Einmal-Geheimnis in der `iframe`-Adresse (vom Knoten je Auslieferung), Frage nur mit Geheimnis
+  und eigenem `MessagePort`, Antwort nur über den Port, ungefragt nur „changed“. Folge: alte Kopien von `login.js`
+  in Apps bekommen keinen Login mehr (fail closed), bis sie die neue haben. Mehrseitige Websites: `carryPass()` (in
+  `bridge.js` an) trägt das Geheimnis nur zu Seiten derselben App weiter.
 - **Alternativen**: Passwörter mit Argon2 (stehlbar, Phishing); Login per E-Mail (fremder Dienst, kostet); OAuth bei
   großen Anbietern (fremd, Tracking); Konten im Transparenz-Log (öffentlich, bläht das Log auf).
 - **Folgen**: Kein Geheimnis auf dem Server; ein Speicher-Knoten kann kein Konto übernehmen (nur verweigern). Ein

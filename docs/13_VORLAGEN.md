@@ -14,7 +14,9 @@ die Website (wie jede Website, docs/07); Bridge Login und gespeicherte Einträge
 - Liegt in BridgeControll (`apps/bridgecontroll/templates/<id>/`): `template.json` (Name, Beschreibung, `records`
   ja/nein, Felder) und `app.js`, optional weitere Dateien. Gemeinsam für alle: `index.html`, `base.css` (Aufbau, nur
   mit den Design-Variablen), `bridge.js` (Hilfen: Einstellungen laden, Text sicher einsetzen, Einträge-API, Login-Zeile)
-  und `login.js` (der Login-Helfer aus `sdk/javascript`, docs/11 §17). Alles ist ins Programm eingebaut; zur Laufzeit
+  `login.js` (der Login-Helfer aus `sdk/javascript`, docs/11 §17) und `store.js` (Speicher der Seite statt
+  `localStorage`/Cookies, docs/07 §5a; über `bridge.js` → `storage()`). `bridge.js` schaltet beim Laden `carryPass()`
+  ein: Links und Formulare zu Seiten derselben Website behalten so Login und Speicher (docs/07 §5a). Alles ist ins Programm eingebaut; zur Laufzeit
   wird keine Datei gelesen.
 - **Felder** (`template.json` → `fields`, höchstens 24): `text` (eine Zeile, `max` ≤ 200 Zeichen), `area` (mehrere
   Zeilen, `max` ≤ 4.000 Zeichen, ≤ 100 Zeilen), `list` (`min`–`max` ≤ 50 Zeilen, je ≤ `line_max` Zeichen; `line`:

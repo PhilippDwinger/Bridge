@@ -32,4 +32,22 @@ const user = await login.ready;               // null: niemand angemeldet (oder 
 anmelden.onclick = () => login.ask();         // öffnet das Anmelde-Fenster der Hülle
 const notes = await login.api('api/notes', { text: 'Hallo' }); // POST an den Server-Code, mit X-Bridge-Login
 ```
-Nur Nachrichten der Hülle (`window.parent`) zählen, jede wird geprüft; `id` ist die Nutzer-ID nur für diese App.
+Die Hülle antwortet nur der Seite, die sie selbst geladen hat: Deren Adresse trägt ein Einmal-Geheimnis
+(`#bridge=…`), das der Helfer mit jeder Frage zurückschickt, zusammen mit einem eigenen `MessagePort`; die Antwort kommt
+nur über diesen Port, jede wird geprüft. `id` ist die Nutzer-ID nur für diese App. Eine Website mit mehreren Seiten
+ruft einmal `carryPass()` auf: Links und Formulare zu Seiten **derselben App** bekommen das Geheimnis, alles andere nie
+(fremde Apps, fremde Adressen, neue Fenster). Für Navigation aus Code: `passLink(href, location.href, pass)`.
+
+### Speicher der Seite (docs/07 §5a)
+In Bridges Sandbox gibt es kein `localStorage` und keine Cookies. `src/store.js` fragt dafür die Hülle (ohne
+Abhängigkeiten, einfach danebenlegen); die Werte gehören nur dieser App. Keine Geheimnisse ablegen.
+
+```js
+import { pageStore } from './store.js';
+const store = pageStore();
+await store.set('name', 'Anna');       // Text; Fehler bei falschem Schlüssel, zu großem Wert, vollem Speicher
+const name = await store.get('name');  // der Text oder null
+await store.keys();                    // alle Schlüssel (sortiert); store.remove('name') löscht
+```
+Grenzen: Schlüssel `[A-Za-z0-9._-]` bis 64 Zeichen, Wert bis 16.384 Zeichen, 64 Schlüssel, 65.536 Zeichen je App.
+Ohne Hülle, ohne Geheimnis in der Adresse (oder ohne Antwort in 2 s) bleiben die Werte im Speicher der Seite.

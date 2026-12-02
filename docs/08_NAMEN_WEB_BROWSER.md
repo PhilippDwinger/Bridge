@@ -398,7 +398,7 @@ Die Oberfläche für §2–§8 (ADR 0017 Nachtrag 2). Alles läuft über die Kno
   `owner_mismatch`, `card_unverified`; unbekannte Codes als allgemeine Warnung). Status „Geprüft“ (keine Warnung, Inhaber ab Stufe 2), „Vorsicht“ oder „Nicht
   geöffnet“.
 - **Öffnen** nur, wenn `open` genau `/app/<ziel>/` eines App-Namens ist, dessen App-Manifest denselben Owner nennt:
-  `<iframe sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer">` (nie `allow-same-origin`;
+  `<iframe sandbox="allow-scripts allow-forms allow-popups allow-downloads" referrerpolicy="no-referrer">` (nie `allow-same-origin`;
   die Sandbox steht vor der Adresse) mit `http://127.0.0.1:<leser-port>/app/<id>/` – dem Leser des eigenen Knotens,
   der jede Datei prüft und mit Sandbox-CSP ausliefert. Dazu „In neuem Tab öffnen“ (`noopener noreferrer`).
 - **Bridge Login im Bridge-Browser** (14.11.2026, Paddy: „kein Button klappt und man kann sich nicht bei Bridge

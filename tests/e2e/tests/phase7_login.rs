@@ -321,8 +321,18 @@ async fn the_frame_of_a_login_node_carries_bridges_login_script() -> TestResult 
     assert!(header(&headers, "content-type").starts_with("text/javascript"));
     assert_eq!(header(&headers, "x-content-type-options"), "nosniff");
     let script = String::from_utf8_lossy(&script);
+    assert!(script.contains("navigator.credentials") && !script.contains("innerHTML"));
+    // The login stays in memory (docs/11 §9.4): the only touch of browser storage is the app's page storage (§5a docs/07),
+    // behind one accessor and one key prefix - no `sessionStorage`, no `document.cookie`, nothing else written.
+    assert_eq!(script.matches("localStorage").count(), 1, "one place");
+    assert_eq!(script.matches(".setItem(").count(), 1, "one write");
     assert!(
-        script.contains("navigator.credentials") && !script.contains("innerHTML") && !script.contains("localStorage")
+        script.contains("\"bridge4.site.\"")
+            && !script.contains("sessionStorage")
+            && !script.contains("document.cookie")
     );
+    // The iframe's sandbox flags are exactly the app's own CSP's.
+    let flags = bridge_node::APP_CSP.trim_start_matches("sandbox ");
+    assert!(frame.contains(&format!("sandbox=\"{flags}\"")), "{frame}");
     Ok(())
 }
