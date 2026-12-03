@@ -413,6 +413,7 @@ async fn two_gateways_work_over_the_lan_alone() -> TestResult {
         code: None,
         node: Some(second.id()),
         tls: second.node.card().tls().copied(),
+        head: None,
     }
     .to_link();
     let options = lan_options(&client_hints);
@@ -480,6 +481,7 @@ async fn mdns_discovery_end_to_end() -> TestResult {
         code: None,
         node: Some(second.id()),
         tls: second.node.card().tls().copied(),
+        head: None,
     }
     .to_link();
     let mut bob = Client::join_with(Identity::generate(&mut OsRng), &second_link, &options).await.map_err(e)?;

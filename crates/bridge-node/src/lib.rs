@@ -432,12 +432,19 @@ fn resolve_network(
 ) -> Result<(Option<NetConfig>, Vec<String>), String> {
     let network = match &config.network {
         Some(network) => {
-            network::store_membership(store, &network.net, &network.bootstrap, network.lan_bootstrap.as_ref())?;
+            network::store_membership(
+                store,
+                &network.net,
+                &network.bootstrap,
+                network.lan_bootstrap.as_ref(),
+                network.anchor.as_ref(),
+            )?;
             Some(network.clone())
         }
         None => network::stored_membership(store)?.map(|stored| NetConfig {
             bootstrap: stored.bootstrap,
             lan_bootstrap: stored.lan,
+            anchor: stored.anchor,
             ..NetConfig::new(stored.net)
         }),
     };

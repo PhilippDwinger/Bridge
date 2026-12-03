@@ -459,12 +459,14 @@ async fn invite_link(app: &App, entry: &NodeEntry, mode: JoinMode, uses: u32, da
         None
     };
     let gateway = card.urls().first().cloned().ok_or("Der Owner-Knoten hat keine Adresse")?;
+    // Join anchor (docs/06 §7): the owner node's newest witnessed head.
     let link = JoinLink {
         net: admin.net().clone(),
         gateway,
         code: code.clone(),
         node: Some(card.id().clone()),
         tls: card.tls().copied(),
+        head: admin.anchor().await,
     }
     .to_link();
     let svg = qr::svg(&link)?;

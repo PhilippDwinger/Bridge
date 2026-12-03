@@ -7,9 +7,10 @@ use std::collections::BTreeSet;
 use bridge_core::crypto::sha256;
 use bridge_core::encoding::{b64, base32};
 use bridge_core::json::{canonical, parse_strict};
+use bridge_core::merkle::{self, Hash, Tree};
 use bridge_core::{
-    Address, Agent, Content, ContentType, Draft, Envelope, Id, Identity, JoinLink, KeyCard, Kind, Puzzle, Role, Scope,
-    SignedRequest, Statement,
+    Address, Agent, Content, ContentType, Draft, Envelope, Id, Identity, JoinLink, KeyCard, Kind, LogAnchor, Puzzle,
+    Role, Scope, SignedRequest, Statement,
 };
 use bridge_net::{Body, Federation};
 use rand_core::{CryptoRng, RngCore};
@@ -481,10 +482,15 @@ fn link_vectors() -> Result<Value, String> {
         code: Some("Abc-123".into()),
         node: Some(node.clone()),
         tls: Some(pin),
+        head: None,
     };
+    let (_, tree) = merkle_log()?;
+    let anchor = LogAnchor { size: 7, root: tree.root_at(7).map_err(e)? };
+    let anchored = JoinLink { head: Some(anchor), ..full.clone() };
+    let largest = JoinLink { head: Some(LogAnchor { size: merkle::MAX_TREE_SIZE, root: anchor.root }), ..full.clone() };
     let plain = format!("bridge4://join?net={net}&gw=http://127.0.0.1:7400&future=1");
     let mut valid = Vec::new();
-    for link in [full.to_link(), plain] {
+    for link in [full.to_link(), plain, anchored.to_link(), largest.to_link()] {
         let parsed = JoinLink::parse(&link).map_err(e)?;
         valid.push(json!({
             "link": link,
@@ -493,8 +499,10 @@ fn link_vectors() -> Result<Value, String> {
             "code": parsed.code,
             "node": parsed.node.as_ref().map(Id::as_str),
             "tls": parsed.tls.map(|tls| b64(&tls)),
+            "head": parsed.head.map(|head| json!({"size": head.size, "root": b64(&head.root)})),
         }));
     }
+    let root = b64(&anchor.root);
     let good = format!("net={net}&gw=https%3A%2F%2Fa.example");
     let invalid = vec![
         format!("bridge4://join?{good}&net={net}"),
@@ -510,6 +518,22 @@ fn link_vectors() -> Result<Value, String> {
         format!("bridge4://join?{good}&node={net}"),
         format!("https://join?{good}"),
         format!("bridge4://join?net={net}&gw=https%3A%2F%2Fa.example%2F..%2Fx"),
+        // Join anchors (docs/06 §7): one spelling only.
+        format!("bridge4://join?{good}&head=0.{root}"),
+        format!("bridge4://join?{good}&head=07.{root}"),
+        format!("bridge4://join?{good}&head=4294967297.{root}"),
+        format!("bridge4://join?{good}&head=99999999999.{root}"),
+        format!("bridge4://join?{good}&head=-7.{root}"),
+        format!("bridge4://join?{good}&head=+7.{root}"),
+        format!("bridge4://join?{good}&head=7{root}"),
+        format!("bridge4://join?{good}&head=.{root}"),
+        format!("bridge4://join?{good}&head=7."),
+        format!("bridge4://join?{good}&head=7.{}", &root[..42]),
+        format!("bridge4://join?{good}&head=7.{root}A"),
+        format!("bridge4://join?{good}&head=7.{root}="),
+        format!("bridge4://join?{good}&head=7.7.{root}"),
+        format!("bridge4://join?{good}&head=7.{root}&head=7.{root}"),
+        format!("bridge4://join?{good}&head=0x7.{root}"),
     ];
     for link in &invalid {
         if JoinLink::parse(link).is_ok() {
@@ -517,6 +541,104 @@ fn link_vectors() -> Result<Value, String> {
         }
     }
     Ok(json!({"valid": valid, "invalid": invalid}))
+}
+
+/// The log of the Merkle vectors: 7 entries (an odd size: every kind of subtree shows up) and its tree.
+fn merkle_log() -> Result<(Vec<Vec<u8>>, Tree), String> {
+    let entries: Vec<Vec<u8>> = (0..7u8).map(|i| [format!("entry {i}").as_bytes(), &[0, 0xff, i]].concat()).collect();
+    let mut tree = Tree::new();
+    for entry in &entries {
+        tree.push_entry(entry).map_err(e)?;
+    }
+    Ok((entries, tree))
+}
+
+fn hashes(list: &[Hash]) -> Vec<String> {
+    list.iter().map(|hash| b64(hash)).collect()
+}
+
+/// Merkle tree (RFC 6962, docs/06 §5): leaf hashes, the root of every prefix and consistency proofs - valid ones and
+/// broken ones (each checked here against `verify_consistency` first).
+fn merkle_vectors() -> Result<Value, String> {
+    let (entries, tree) = merkle_log()?;
+    let leaves: Vec<Hash> = entries.iter().map(|entry| merkle::leaf_hash(entry)).collect();
+    let roots: Vec<Hash> = (0..=7).map(|size| tree.root_at(size)).collect::<Result<_, _>>().map_err(e)?;
+    let mut cases = Vec::new();
+    let mut case = |from: u64, to: u64, root_from: &Hash, root_to: &Hash, proof: &[Hash], why: &str| {
+        let valid = merkle::verify_consistency(from, to, root_from, root_to, proof);
+        cases.push(json!({"from": from, "to": to, "root_from": b64(root_from), "root_to": b64(root_to),
+                          "proof": hashes(proof), "valid": valid, "why": why}));
+    };
+    let root = |size: u64| roots.get(usize::try_from(size).unwrap_or(usize::MAX)).copied().unwrap_or_default();
+    for (from, to) in [(1, 7), (2, 7), (3, 7), (4, 7), (5, 7), (6, 7), (7, 7), (0, 7), (0, 0), (3, 5), (4, 6), (1, 2)] {
+        case(from, to, &root(from), &root(to), &tree.consistency(from, to).map_err(e)?, "valid");
+    }
+    let proof = tree.consistency(3, 7).map_err(e)?;
+    let mut tampered = proof.clone();
+    if let Some(first) = tampered.first_mut() {
+        first[0] ^= 1;
+    }
+    case(3, 7, &root(3), &root(7), &tampered, "a proof hash changed");
+    case(3, 7, &root(3), &root(7), &proof[..proof.len() - 1], "a proof hash missing");
+    case(3, 7, &root(3), &root(7), &[proof.as_slice(), &[root(1)]].concat(), "a proof hash too many");
+    case(4, 7, &root(4), &root(7), &proof, "a proof for another size");
+    case(3, 7, &root(3), &root(6), &proof, "another newer root");
+    case(3, 7, &root(2), &root(7), &proof, "another older root");
+    case(7, 3, &root(7), &root(3), &proof, "from after to");
+    case(0, 7, &root(0), &root(7), &[root(1)], "from 0 has an empty proof");
+    case(7, 7, &root(7), &root(7), &[root(7)], "equal sizes have an empty proof");
+    case(7, 7, &root(7), &root(6), &[], "equal sizes, different roots");
+    case(3, 7, &root(3), &root(7), &vec![root(1); 65], "a proof longer than 64 hashes");
+    if cases.iter().filter(|case| case["valid"] == json!(true)).count() != 12 {
+        return Err("the valid consistency proofs must hold, the broken ones not".into());
+    }
+    Ok(json!({
+        "entries": entries.iter().map(|entry| b64(entry)).collect::<Vec<_>>(),
+        "leaves": hashes(&leaves),
+        "roots": hashes(&roots),
+        "consistency": cases,
+    }))
+}
+
+/// The join anchor check of every SDK (docs/06 §7, `bridge_sdk::anchor_holds`): the anchor of the link, the entries a
+/// client read, the log size the gateway reported, a consistency proof - and whether the anchor holds.
+fn anchor_vectors() -> Result<Value, String> {
+    let (entries, tree) = merkle_log()?;
+    let anchor =
+        |size: u64| -> Result<LogAnchor, String> { Ok(LogAnchor { size, root: tree.root_at(size).map_err(e)? }) };
+    let forged: Vec<Vec<u8>> = entries.iter().map(|entry| [entry.as_slice(), b"!"].concat()).collect();
+    let mut spliced = entries.clone();
+    spliced[4] = b"seal for the attacker".to_vec();
+    let mut cases = Vec::new();
+    let mut case = |anchor: LogAnchor, read: &[Vec<u8>], log_size: u64, proof: &[Hash], why: &str| {
+        let leaves: Vec<Hash> = read.iter().map(|entry| merkle::leaf_hash(entry)).collect();
+        let valid = bridge_sdk::anchor_holds(&anchor, &leaves, log_size, proof).is_ok();
+        cases.push(
+            json!({"anchor": anchor.to_string(), "entries": read.iter().map(|entry| b64(entry)).collect::<Vec<_>>(),
+                          "log_size": log_size, "proof": hashes(proof), "valid": valid, "why": why}),
+        );
+    };
+    let proof = tree.consistency(3, 7).map_err(e)?;
+    case(anchor(7)?, &entries, 7, &[], "the whole log is the anchor");
+    case(anchor(5)?, &entries, 7, &[], "the log grew after the link");
+    case(anchor(1)?, &entries, 7, &[], "anchor at entry 0");
+    case(anchor(7)?, &entries[..3], 7, &proof, "beyond the entries read: consistency proof");
+    case(anchor(7)?, &entries[..3], 900, &proof, "beyond the entries read, the log is longer still");
+    case(anchor(7)?, &forged, 7, &[], "another log from entry 0");
+    case(anchor(1)?, &forged, 7, &[], "another genesis");
+    case(anchor(7)?, &spliced, 7, &[], "another entry before the anchor");
+    case(anchor(4)?, &spliced, 7, &[], "the changed entry is after the anchor");
+    case(anchor(7)?, &entries[..6], 6, &[], "shorter than the anchor");
+    case(anchor(7)?, &entries[..3], 6, &proof, "the gateway reports a log shorter than the anchor");
+    case(anchor(7)?, &entries[..3], 7, &[], "beyond the entries read, no proof");
+    case(anchor(7)?, &forged[..3], 7, &proof, "a real proof for forged entries");
+    case(anchor(7)?, &entries[..3], 7, &tree.consistency(2, 7).map_err(e)?, "a proof from another size");
+    case(LogAnchor { root: anchor(6)?.root, ..anchor(7)? }, &entries, 7, &[], "another root");
+    case(anchor(7)?, &[], 7, &[], "nothing read");
+    if cases.iter().filter(|case| case["valid"] == json!(true)).count() != 6 {
+        return Err("exactly the genuine cases hold".into());
+    }
+    Ok(json!(cases))
 }
 
 fn agent_vectors() -> Result<Value, String> {
@@ -595,6 +717,8 @@ fn build() -> Result<Value, String> {
         "envelope": envelope_vectors()?,
         "pow": pow_vectors()?,
         "links": link_vectors()?,
+        "merkle": merkle_vectors()?,
+        "anchor": anchor_vectors()?,
         "agents": agent_vectors()?,
         "federation": federation_vectors()?,
     }))

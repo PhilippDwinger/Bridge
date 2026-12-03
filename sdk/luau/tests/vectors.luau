@@ -4,6 +4,7 @@ local process = require("@lune/process")
 local Crypto = require("../src/Crypto")
 local Enc = require("../src/Enc")
 local Json = require("../src/Json")
+local Merkle = require("../src/Merkle")
 local Proto = require("../src/Proto")
 local Random = require("../src/Random")
 
@@ -197,11 +198,61 @@ test("links", function()
 		equal(link.code, nullable(c.code), "code")
 		equal(link.node, nullable(c.node), "node")
 		equal(if link.tls then Enc.b64(link.tls) else nil, nullable(c.tls), "tls")
+		local head = nullable(c.head)
+		equal(if link.head then link.head.size else nil, if head then head.size else nil, "head size")
+		equal(if link.head then Enc.b64(link.head.root) else nil, if head then head.root else nil, "head root")
+		if link.head then
+			local tail = "&head=" .. Proto.anchorText(link.head)
+			equal(string.sub(c.link, -#tail), tail, "head text")
+		end
 	end
 	for _, text in V.links.invalid do
 		fails(function()
 			return Proto.parseLink(text)
 		end, text)
+	end
+end)
+
+test("merkle", function()
+	local leaves = {}
+	for _, entry in V.merkle.entries do
+		table.insert(leaves, Merkle.leafHash(Enc.b64Var(entry, "entry", 1024)))
+	end
+	for i, leaf in leaves do
+		equal(Enc.b64(leaf), V.merkle.leaves[i], "leaf " .. i)
+	end
+	for i, root in V.merkle.roots do
+		equal(Enc.b64(Merkle.root(table.move(leaves, 1, i - 1, 1, {}))), root, "root " .. (i - 1))
+	end
+	for _, c in V.merkle.consistency do
+		local proof = {}
+		for _, hash in c.proof do
+			table.insert(proof, Enc.b64Var(hash, "proof", 32))
+		end
+		local valid = Merkle.verifyConsistency(c.from, c.to, Enc.b64Var(c.root_from, "r", 32), Enc.b64Var(c.root_to, "r", 32), proof)
+		equal(valid, c.valid, c.why)
+	end
+end)
+
+-- Teil 37: the anchor holds for the real, grown log and for nothing else (forged, shortened, bad proofs).
+test("anchor", function()
+	for _, c in V.anchor do
+		local anchor = Proto.parseAnchor(c.anchor)
+		local leaves, proof = {}, {}
+		for _, entry in c.entries do
+			table.insert(leaves, Merkle.leafHash(Enc.b64Var(entry, "entry", 1024)))
+		end
+		for _, hash in c.proof do
+			table.insert(proof, Enc.b64Var(hash, "proof", 32))
+		end
+		local check = function()
+			return Proto.anchorHolds(anchor, leaves, c.log_size, proof)
+		end
+		if c.valid then
+			check()
+		else
+			fails(check, c.why)
+		end
 	end
 end)
 

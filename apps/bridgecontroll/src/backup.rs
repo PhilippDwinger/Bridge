@@ -171,7 +171,7 @@ pub async fn restore(app: &App, body: &Map<String, Value>) -> Result<Value, Stri
     if let Some(name) = text("net_name").filter(|name| config::check_name(name, "x").is_ok()) {
         entry.net_name = name;
     }
-    let link = JoinLink { net: restored.net.clone(), gateway: address, code: None, node: None, tls: None };
+    let link = JoinLink { net: restored.net.clone(), gateway: address, code: None, node: None, tls: None, head: None };
     entry.join_link = Some(link.to_link());
     entry.check()?;
     ops::save(app, |config| {

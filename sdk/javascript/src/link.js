@@ -1,8 +1,10 @@
-// Join links (docs/06 §7): bridge4://join?net=<id>&gw=<url>&code=<code>&node=<id>&tls=<pin>
+// Join links (docs/06 §7): bridge4://join?net=<id>&gw=<url>&code=<code>&node=<id>&tls=<pin>&head=<size>.<root>
+// `head` is the join anchor: size and Merkle root of the first entries of the network's real log.
 
-import { b64Fixed } from './encoding.js';
+import { b64, b64Fixed } from './encoding.js';
 import { BridgeError, badFormat } from './errors.js';
 import { checkId, checkUrl } from './keys.js';
+import { MAX_TREE_SIZE } from './merkle.js';
 
 export const PREFIX = 'bridge4://join?';
 
@@ -23,9 +25,30 @@ function decode(text) {
   return String.fromCharCode(...bytes);
 }
 
+/** A join anchor (docs/06 §7): `size` entries (1 to 2^32) and the Merkle `root` (32 bytes) of the first ones. */
+export class LogAnchor {
+  constructor(size, root) {
+    Object.assign(this, { size, root });
+  }
+
+  /** `<size>.<root>`: decimal without leading zeros, canonical Base64url of 32 bytes - one spelling only. */
+  static parse(text) {
+    const dot = text.indexOf('.');
+    const size = dot < 0 ? '' : text.slice(0, dot);
+    if (!/^[1-9][0-9]{0,9}$/.test(size) || Number(size) > MAX_TREE_SIZE) {
+      throw badFormat('join link: head must be <size>.<root>');
+    }
+    return new LogAnchor(Number(size), b64Fixed(text.slice(dot + 1), 'join link: head root', 32));
+  }
+
+  toString() {
+    return `${this.size}.${b64(this.root)}`;
+  }
+}
+
 export class JoinLink {
-  constructor(net, gateway, code = null, node = null, tls = null) {
-    Object.assign(this, { net, gateway, code, node, tls });
+  constructor(net, gateway, code = null, node = null, tls = null, head = null) {
+    Object.assign(this, { net, gateway, code, node, tls, head });
   }
 
   static parse(text) {
@@ -38,7 +61,7 @@ export class JoinLink {
       const equals = pair.indexOf('=');
       if (equals < 0) throw badFormat('join link: key=value');
       const key = pair.slice(0, equals);
-      if (!['net', 'gw', 'code', 'node', 'tls'].includes(key)) return;
+      if (!['net', 'gw', 'code', 'node', 'tls', 'head'].includes(key)) return;
       if (found.has(key)) throw badFormat(`join link: ${key} twice`);
       found.set(key, decode(pair.slice(equals + 1)));
     });
@@ -54,6 +77,7 @@ export class JoinLink {
     }
     const tls = found.has('tls') ? b64Fixed(found.get('tls'), 'join link: tls', 32) : null;
     if (tls && node === null) throw badFormat('join link: tls needs node');
-    return new JoinLink(net, gateway, code, node, tls);
+    const head = found.has('head') ? LogAnchor.parse(found.get('head')) : null;
+    return new JoinLink(net, gateway, code, node, tls, head);
   }
 }

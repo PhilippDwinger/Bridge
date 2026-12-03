@@ -8,8 +8,8 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from bridge4 import Agent, BridgeError, Content, Envelope, Identity, JoinLink, KeyCard, Puzzle, SignedRequest  # noqa
-from bridge4 import Statement, canonical, check_federation, parse_strict  # noqa: E402
-from bridge4 import crypto  # noqa: E402
+from bridge4 import Statement, Untrusted, anchor_holds, canonical, check_federation, parse_strict  # noqa: E402
+from bridge4 import LogAnchor, crypto, merkle  # noqa: E402
 from bridge4.encoding import b64, b64_var, base32  # noqa: E402
 
 VECTORS = json.load(open(os.path.join(os.path.dirname(__file__), "..", "..", "vectors", "vectors.json"), encoding="utf-8"))
@@ -169,9 +169,43 @@ class Links(unittest.TestCase):
             link = JoinLink.parse(case["link"])
             self.assertEqual((link.net, link.gateway, link.code, link.node), (case["net"], case["gateway"], case["code"], case["node"]))
             self.assertEqual(b64(link.tls) if link.tls else None, case["tls"])
+            head = {"size": link.head.size, "root": b64(link.head.root)} if link.head else None
+            self.assertEqual(head, case["head"])
+            if link.head:
+                self.assertTrue(case["link"].endswith(f"&head={link.head}"))
         for text in VECTORS["links"]["invalid"]:
             with self.assertRaises(BridgeError, msg=text):
                 JoinLink.parse(text)
+
+
+class Merkle(unittest.TestCase):
+    def test_leaves_and_roots(self):
+        case = VECTORS["merkle"]
+        leaves = [merkle.leaf_hash(b64_var(entry, "entry", 1024)) for entry in case["entries"]]
+        self.assertEqual([b64(leaf) for leaf in leaves], case["leaves"])
+        for size, root in enumerate(case["roots"]):
+            self.assertEqual(b64(merkle.root(leaves[:size])), root, size)
+
+    def test_consistency_proofs(self):
+        for case in VECTORS["merkle"]["consistency"]:
+            proof = [b64_var(item, "proof", 32) for item in case["proof"]]
+            valid = merkle.verify_consistency(case["from"], case["to"], b64_var(case["root_from"], "r", 32),
+                                              b64_var(case["root_to"], "r", 32), proof)
+            self.assertEqual(valid, case["valid"], case["why"])
+
+
+class Anchor(unittest.TestCase):
+    def test_join_anchor(self):
+        """Teil 37: the anchor holds for the real, grown log and for nothing else (forged, shortened, bad proofs)."""
+        for case in VECTORS["anchor"]:
+            anchor = LogAnchor.parse(case["anchor"])
+            leaves = [merkle.leaf_hash(b64_var(entry, "entry", 1024)) for entry in case["entries"]]
+            proof = [b64_var(item, "proof", 32) for item in case["proof"]]
+            if case["valid"]:
+                anchor_holds(anchor, leaves, case["log_size"], proof)
+            else:
+                with self.assertRaises(Untrusted, msg=case["why"]):
+                    anchor_holds(anchor, leaves, case["log_size"], proof)
 
 
 class Agents(unittest.TestCase):

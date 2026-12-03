@@ -837,7 +837,10 @@ pub async fn report(app: &App, id: &str, body: &Map<String, Value>) -> Result<Va
             crate::ops::patient(|| bridge_node_cli::apps::admit_owner(&dir, Some(&url))).await?;
         } else if mode == JoinMode::Open {
             let (gateway, url) = gateways.first().cloned().ok_or("Kein Empfänger des Netzes erreichbar.")?;
-            let link = JoinLink { net: net.clone(), gateway: url, code: None, node: Some(gateway), tls: None };
+            // No join anchor (docs/06 §7): the gateway comes from the log this PC's node checked and is pinned by
+            // `node`; a head of our own node could be ahead of that gateway's log and fail the join.
+            let link =
+                JoinLink { net: net.clone(), gateway: url, code: None, node: Some(gateway), tls: None, head: None };
             let client = Client::join(member_key(&dir).await?, &link.to_link())
                 .await
                 .map_err(|e| format!("Der Mitglieds-Schlüssel dieses PCs konnte nicht beitreten ({e}).{direct}"))?;

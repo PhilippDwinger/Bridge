@@ -161,13 +161,17 @@ public final class Client {
         return this;
     }
 
-    /** Joins with a join link: checks the gateway (info, genesis, log), proof of work, invite code, membership. */
+    /**
+     * Joins with a join link: checks the gateway (info, the join anchor {@code head} of the link, genesis, log), proof
+     * of work, invite code, membership. A link without {@code head} still works, with a warning (System.Logger
+     * {@code bridge4}).
+     */
     public static Client join(Identity identity, String link) throws BridgeException {
         JoinLink parsed = JoinLink.parse(link);
         Client client = new Client(identity, parsed.gateway, parsed.node);
         KeyCard nodeCard = client.fetchInfo();
         if (!client.net.equals(parsed.net)) throw BridgeException.untrusted("the gateway belongs to another network");
-        client.checkGatewayInLog(parsed.net, nodeCard.id);
+        client.checkGatewayInLog(parsed.net, nodeCard.id, parsed.head);
         Map<String, Object> challenge = client.post("/v4/auth/challenge", Json.map("for", "join"), false);
         Map<String, Object> body = Json.map("challenge", challenge.get("challenge"), "card", client.card.raw);
         if (parsed.code != null) body.put("code", parsed.code);
@@ -185,24 +189,65 @@ public final class Client {
         return client.connect();
     }
 
-    private void checkGatewayInLog(String netId, String nodeId) throws BridgeException {
+    private void checkGatewayInLog(String netId, String nodeId, LogAnchor anchor) throws BridgeException {
         List<Statement> entries = new ArrayList<>();
-        long position = 0;
+        List<byte[]> leaves = new ArrayList<>(); // every entry, garbage too: the tree hashes the exact bytes
+        long position = 0, reported = 0;
         while (position < 4096) {
             Map<String, Object> page = post("/v4/net/" + netId + "/log", Json.map("from", position, "max", 256L), false);
+            Long size = page.get("size") instanceof Long && (Long) page.get("size") >= 0 ? (Long) page.get("size") : null;
+            if (size != null) reported = Math.max(reported, size);
             List<Object> listed = page.get("entries") instanceof List ? Json.list(page.get("entries"), "entries") : List.of();
             if (listed.isEmpty() || listed.size() > 256) break;
             for (Object item : listed) {
                 position++;
+                byte[] bytes = Enc.b64Var(item, "entry", 64 * 1024);
+                leaves.add(Merkle.leafHash(bytes));
                 try {
-                    entries.add(Statement.parse(Enc.b64Var(item, "entry", 64 * 1024)));
+                    entries.add(Statement.parse(bytes));
                 } catch (BridgeException e) {
                     if (position == 1) throw BridgeException.untrusted("network log: entry 0 is not a statement");
                 }
             }
-            if (page.get("size") instanceof Long && position >= (Long) page.get("size")) break;
+            if (size != null && position >= size) break;
+        }
+        if (anchor != null) {
+            long logSize = Math.max(reported, position);
+            List<byte[]> proof = List.of();
+            if (anchor.size > position && logSize >= anchor.size && position > 0) proof = consistency(netId, position, anchor.size);
+            anchorHolds(anchor, leaves, logSize, proof);
+        } else {
+            System.getLogger("bridge4").log(System.Logger.Level.WARNING, "joining " + netId
+                    + " without a join anchor: the join link has no head, so only the network ID anchors the log (docs/06 §7)");
         }
         gatewayInLog(netId, nodeId, entries);
+    }
+
+    /** The gateway's consistency proof between the trees of sizes {@code from} and {@code to} (form only). */
+    private List<byte[]> consistency(String netId, long from, long to) throws BridgeException {
+        Object listed = post("/v4/net/" + netId + "/consistency", Json.map("from", from, "to", to), false).get("proof");
+        if (!(listed instanceof List)) throw BridgeException.untrusted("network log: the gateway has no consistency proof up to the join anchor");
+        List<Object> items = Json.list(listed, "proof");
+        if (items.size() > Merkle.MAX_PROOF_HASHES) throw BridgeException.untrusted("network log: consistency proof too long");
+        List<byte[]> proof = new ArrayList<>();
+        for (Object item : items) proof.add(Enc.b64Fixed(item, "consistency proof", 32));
+        return proof;
+    }
+
+    /**
+     * What a client checks against the join anchor of a link (docs/06 §7, step 2; test vectors {@code anchor}):
+     * {@code leaves} are the leaf hashes of the first entries read, {@code logSize} the log size the gateway reported.
+     * The log must have at least {@code anchor.size} entries; if the anchor lies within the entries read, the first
+     * {@code anchor.size} must give exactly its root, otherwise {@code proof} must show the tree of the entries read is
+     * a prefix of the anchor's tree.
+     */
+    public static void anchorHolds(LogAnchor anchor, List<byte[]> leaves, long logSize, List<byte[]> proof) throws BridgeException {
+        long read = leaves.size();
+        if (Math.max(logSize, read) < anchor.size) throw BridgeException.untrusted("network log: shorter than the anchor of the join link");
+        boolean holds = anchor.size <= read
+                ? Arrays.equals(Merkle.root(leaves.subList(0, (int) anchor.size)), anchor.root)
+                : read > 0 && Merkle.verifyConsistency(read, anchor.size, Merkle.root(leaves), anchor.root, proof);
+        if (!holds) throw BridgeException.untrusted("network log: does not start with the entries of the join link's anchor");
     }
 
     // --- agents -----------------------------------------------------------------------------------------------------

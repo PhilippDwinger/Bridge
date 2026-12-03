@@ -132,8 +132,9 @@ freigegeben).
     (Admin verlängern, `cascade`), GET mit Query-Strings (Transport), Folgen über sehr große Lücken, Test mit
     mehreren Log-Führern (06 §10); Grenzen nach Prüfung 4 (06 §10: verlorener einziger Log-Führer, Wechsel nur von
     später delegierten Admins, erster Kontakt ohne Vorprüfung); Grenzen nach Prüfung 5 (06 §10: Anker beim ersten
-    Kontakt nur die Netz-ID, nur die letzten 64 Übergangs-Köpfe, Windows zeigt die Wörter beim Tippen); Grenzen nach
-    Prüfung 6 (06 §10: keine Not-Wiederherstellung ohne den ersten Log-Führer, bis zu 63 selbst gelieferte Köpfe je
+    Kontakt ohne `head` im Link nur die Netz-ID – mit Beitritts-Anker seit Teil 37 gelöst –, nur die letzten 64
+    Übergangs-Köpfe, Windows zeigt die Wörter beim Tippen); Grenzen nach Prüfung 6 (06 §10: keine
+    Not-Wiederherstellung ohne den ersten Log-Führer, bis zu 63 selbst gelieferte Köpfe je
     gefälschtem Versuch, Merk-Tabellen nur im Speicher, gleichnamige mDNS-Fälscher); `net rescue` unter Windows ist
     nur gelesen geprüft (kein Windows-Ziel in dieser Umgebung – die CI baut es).
 

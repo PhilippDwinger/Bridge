@@ -199,8 +199,47 @@ public final class VectorsTest {
                 equal(link.code, s(m, "code"), "code");
                 equal(link.node, s(m, "node"), "node");
                 equal(link.tls == null ? null : Enc.b64(link.tls), s(m, "tls"), "tls");
+                Map<String, Object> head = m.get("head") == null ? null : map(m.get("head"));
+                equal(link.head == null ? null : link.head.size, head == null ? null : head.get("size"), "head size");
+                equal(link.head == null ? null : Enc.b64(link.head.root), head == null ? null : s(head, "root"), "head root");
+                if (link.head != null && !s(m, "link").endsWith("&head=" + link.head)) throw new AssertionError("head text");
             }
             for (Object text : list(c.get("invalid"))) fails(() -> JoinLink.parse((String) text), (String) text);
+        });
+
+        test("merkle", () -> {
+            Map<String, Object> c = map(v.get("merkle"));
+            List<byte[]> leaves = new ArrayList<>();
+            for (Object entry : list(c.get("entries"))) leaves.add(Merkle.leafHash(Enc.b64Var(entry, "entry", 1024)));
+            List<Object> expected = list(c.get("leaves"));
+            for (int i = 0; i < leaves.size(); i++) equal(Enc.b64(leaves.get(i)), expected.get(i), "leaf " + i);
+            List<Object> roots = list(c.get("roots"));
+            for (int size = 0; size < roots.size(); size++) {
+                equal(Enc.b64(Merkle.root(leaves.subList(0, size))), roots.get(size), "root " + size);
+            }
+            for (Object item : list(c.get("consistency"))) {
+                Map<String, Object> m = map(item);
+                List<byte[]> proof = new ArrayList<>();
+                for (Object hash : list(m.get("proof"))) proof.add(Enc.b64Var(hash, "proof", 32));
+                boolean valid = Merkle.verifyConsistency((Long) m.get("from"), (Long) m.get("to"),
+                        Enc.b64Var(m.get("root_from"), "r", 32), Enc.b64Var(m.get("root_to"), "r", 32), proof);
+                equal(valid, m.get("valid"), s(m, "why"));
+            }
+        });
+
+        // Teil 37: the anchor holds for the real, grown log and for nothing else (forged, shortened, bad proofs).
+        test("anchor", () -> {
+            for (Object item : list(v.get("anchor"))) {
+                Map<String, Object> m = map(item);
+                LogAnchor anchor = LogAnchor.parse(s(m, "anchor"));
+                List<byte[]> leaves = new ArrayList<>();
+                for (Object entry : list(m.get("entries"))) leaves.add(Merkle.leafHash(Enc.b64Var(entry, "entry", 1024)));
+                List<byte[]> proof = new ArrayList<>();
+                for (Object hash : list(m.get("proof"))) proof.add(Enc.b64Var(hash, "proof", 32));
+                long logSize = (Long) m.get("log_size");
+                if (Boolean.TRUE.equals(m.get("valid"))) Client.anchorHolds(anchor, leaves, logSize, proof);
+                else fails(() -> Client.anchorHolds(anchor, leaves, logSize, proof), s(m, "why"));
+            }
         });
 
         test("agents", () -> {

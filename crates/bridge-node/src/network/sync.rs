@@ -1,7 +1,9 @@
 //! Following the log (docs/06 §5): fetch the newest witnessed head, check it, fetch the missing entries, check that
 //! they give exactly the head's root, then store, append and replay. Nothing is applied before it is in a witnessed
 //! head (Z9). A node without a log yet bootstraps from its bootstrap addresses: entry 0 must be the genesis
-//! manifest signed by the network key - the trust anchor is the network ID itself.
+//! manifest signed by the network key - the trust anchor is the network ID itself, and, if the join link had one,
+//! the join anchor (docs/06 §7, ADR 0032): a head below it is not fetched, and the entries must start with exactly
+//! the anchor's entries (checked before the expensive replay). Without an anchor the node warns once it loaded.
 //!
 //! Which log rules a head is checked against depends on its size: those after its first n − 1 entries. For a head
 //! beyond the own log (docs/06 §5 "Folgende Knoten"):
@@ -19,7 +21,8 @@
 //!    Only then is the head taken - a fabricated suffix that installs new log operators and witnesses needs more
 //!    than the 24 words.
 //!
-//! The first contact checks the same transition heads (the last 64 changes; its anchor remains the network ID).
+//! The first contact checks the same transition heads (the last 64 changes; its anchors are the network ID and the
+//! join anchor).
 //!
 //! Bounded work against bad sources (review 6, finding 4): a head refused after its entries were fetched (or
 //! before) is not fetched again from the next source for a few rounds, a transition head no source had is not asked
@@ -30,8 +33,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bridge_core::Statement;
-use bridge_net::{Ahead, Body, Hash, Head, HeadBody, NetState, RulesAhead, Transitions, Tree, WitnessedHead};
+use bridge_core::{LogAnchor, Statement};
+use bridge_net::{Ahead, Body, Hash, Head, HeadBody, NetState, RulesAhead, Transitions, Tree, WitnessedHead, merkle};
 use serde_json::{Value, json};
 
 use super::peer::{Endpoint, Group};
@@ -263,7 +266,30 @@ impl Node {
         if self.refused_lately(claimed.size, &claimed.root) {
             return Err("this head was refused lately: not fetched again yet".into());
         }
+        // Join anchor (docs/06 §7): a log shorter than the anchor is not even fetched.
+        if let Some(anchor) = &network.anchor {
+            if claimed.size < anchor.size {
+                self.note_refused(claimed.size, claimed.root, Some(key));
+                return Err(format!(
+                    "the source's log ({} entries) is shorter than the join anchor ({} entries)",
+                    claimed.size, anchor.size
+                ));
+            }
+        }
         let entries = self.fetch_entries(source, 0, claimed.size).await?;
+        if let Some(anchor) = &network.anchor {
+            if !starts_with_anchor(&entries, anchor) {
+                // Not a lagging source: another log than the one the link was made for (forged from entry 0).
+                tracing::warn!(
+                    net = %network.net,
+                    source = %source,
+                    size = claimed.size,
+                    "refused a network log that does not start with the entries of the join anchor"
+                );
+                self.note_refused(claimed.size, claimed.root, Some(key));
+                return Err("the log does not start with the entries of the join anchor".into());
+            }
+        }
         let me = self.inner.identity.id().clone();
         let (mut core, transitions) =
             Core::restore_tracked(me, &network.net, &entries).map_err(|e| format!("log: {e}"))?;
@@ -306,6 +332,14 @@ impl Node {
         network.applied.send_replace(size);
         lock(&network.fetched_transitions).clear();
         self.store_noted(noted).await;
+        if network.anchor.is_none() {
+            tracing::warn!(
+                net = %network.net,
+                size,
+                "network log loaded without a join anchor: the join link had no head, so the network ID was the only \
+                 trust anchor (docs/06 §7)"
+            );
+        }
         Ok(())
     }
 
@@ -612,6 +646,14 @@ impl Node {
 /// of `sources[position]`) first - the endpoint that answered first, then its others -, then up to three other
 /// sources in their order. Distinct nodes, not endpoints: before, "the source and three more" were often four
 /// endpoints of the same node.
+/// The first `anchor.size` entries give exactly the anchor's root (docs/06 §7). O(size) hashing, no replay.
+fn starts_with_anchor(entries: &[Vec<u8>], anchor: &LogAnchor) -> bool {
+    let Ok(size) = usize::try_from(anchor.size) else { return false };
+    let Some(first) = entries.get(..size) else { return false };
+    let leaves: Vec<Hash> = first.iter().map(|entry| merkle::leaf_hash(entry)).collect();
+    merkle::root(&leaves) == anchor.root
+}
+
 fn transition_sources(source: &Endpoint, position: usize, sources: &[Group]) -> Vec<Vec<Endpoint>> {
     let mut first = vec![source.clone()];
     if let Some(group) = sources.get(position) {
@@ -649,6 +691,31 @@ mod tests {
 
     fn group(key: &str, urls: &[&str]) -> Group {
         Group { key: key.to_owned(), endpoints: urls.iter().map(|url| endpoint(url)).collect() }
+    }
+
+    /// Teil 37: the first contact takes a log only if it starts with exactly the anchor's entries.
+    #[test]
+    fn first_contact_checks_the_join_anchor() -> Result<(), String> {
+        let entries: Vec<Vec<u8>> = (0..20).map(|i| format!("entry {i}").into_bytes()).collect();
+        let anchor = |size: usize| -> Result<LogAnchor, String> {
+            let leaves: Vec<Hash> = entries[..size].iter().map(|entry| merkle::leaf_hash(entry)).collect();
+            LogAnchor::of_leaves(&leaves).ok_or_else(|| "no anchor".to_owned())
+        };
+        let at_12 = anchor(12)?;
+        assert!(starts_with_anchor(&entries, &at_12), "the real log, grown after the link");
+        assert!(starts_with_anchor(&entries[..12], &at_12), "exactly the anchor");
+        assert!(!starts_with_anchor(&entries[..11], &at_12), "shorter than the anchor");
+        let mut forged = entries.clone();
+        forged[0] = b"another genesis".to_vec();
+        assert!(!starts_with_anchor(&forged, &at_12), "another log from entry 0");
+        let mut spliced = entries.clone();
+        spliced[11] = b"seal for the attacker".to_vec();
+        assert!(!starts_with_anchor(&spliced, &at_12), "another entry before the anchor");
+        assert!(starts_with_anchor(&spliced, &anchor(11)?), "before the change the log is genuine");
+        let reordered: Vec<Vec<u8>> = entries.iter().rev().cloned().collect();
+        assert!(!starts_with_anchor(&reordered, &at_12), "the same entries in another order");
+        assert!(!starts_with_anchor(&entries, &LogAnchor { size: u64::MAX, root: at_12.root }));
+        Ok(())
     }
 
     /// Review 6, finding 2: a source node with four endpoints counts once - the next three sources are other nodes.

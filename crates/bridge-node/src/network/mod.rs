@@ -47,7 +47,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bridge_core::encoding::{b64, b64_fixed};
-use bridge_core::{Id, Identity, JoinLink, KeyCard, Statement};
+use bridge_core::{Id, Identity, JoinLink, KeyCard, LogAnchor, Statement};
 use bridge_net::{
     Evidence, Head, Log, NetError, NetResult, NetState, Transition, Transitions, WitnessedHead, verify_head,
 };
@@ -67,6 +67,7 @@ pub use watcher::{WatchStatus, WatchedNode};
 pub(crate) const META_NET: &str = "net.id";
 pub(crate) const META_BOOTSTRAP: &str = "net.bootstrap";
 pub(crate) const META_BOOTSTRAP_LAN: &str = "net.bootstrap_lan";
+pub(crate) const META_BOOTSTRAP_ANCHOR: &str = "net.bootstrap_anchor";
 pub(crate) const META_URLS: &str = "node.urls";
 /// Most bootstrap addresses.
 pub const MAX_BOOTSTRAP: usize = 8;
@@ -175,6 +176,8 @@ pub struct NetConfig {
     pub bootstrap: Vec<String>,
     /// The join link's gateway in the LAN: tried first while the node has no log yet (needs LAN on).
     pub lan_bootstrap: Option<LanPin>,
+    /// The join link's anchor (`head`, docs/06 §7): the first load of the log must start with exactly these entries.
+    pub anchor: Option<LogAnchor>,
     /// Timing of the network duties.
     pub timing: NetTiming,
     /// The invite code of the join link (only in memory): used when the node joins as a member for probes.
@@ -185,11 +188,18 @@ impl NetConfig {
     /// Membership in `net` with default timing and no bootstrap addresses (owner node).
     #[must_use]
     pub fn new(net: Id) -> Self {
-        Self { net, bootstrap: Vec::new(), lan_bootstrap: None, timing: NetTiming::default(), invite: None }
+        Self {
+            net,
+            bootstrap: Vec::new(),
+            lan_bootstrap: None,
+            anchor: None,
+            timing: NetTiming::default(),
+            invite: None,
+        }
     }
 
-    /// Membership from a join link: its gateway is the bootstrap address, and - with `node` and `tls` - the gateway
-    /// to look for in the LAN first.
+    /// Membership from a join link: its gateway is the bootstrap address, with `node` and `tls` the gateway to look
+    /// for in the LAN first, with `head` the anchor the first load of the log is checked against.
     #[must_use]
     pub fn from_link(link: &JoinLink) -> Self {
         let lan_bootstrap = match (&link.node, link.tls) {
@@ -199,6 +209,7 @@ impl NetConfig {
         Self {
             bootstrap: vec![link.gateway.clone()],
             lan_bootstrap,
+            anchor: link.head,
             invite: link.code.clone(),
             ..Self::new(link.net.clone())
         }
@@ -624,6 +635,8 @@ pub(crate) struct NetRuntime {
     pub(crate) net: Id,
     pub(crate) bootstrap: Vec<String>,
     pub(crate) lan_bootstrap: Option<LanPin>,
+    /// The join anchor the first load of the log is checked against (docs/06 §7).
+    pub(crate) anchor: Option<LogAnchor>,
     pub(crate) timing: NetTiming,
     pub(crate) core: Mutex<Option<Core>>,
     /// Serializes log appends (store first, then memory).
@@ -716,6 +729,7 @@ impl NetRuntime {
             net,
             bootstrap: config.bootstrap.iter().take(MAX_BOOTSTRAP).cloned().collect(),
             lan_bootstrap: config.lan_bootstrap.clone(),
+            anchor: config.anchor,
             timing: config.timing,
             core: Mutex::new(core),
             append: tokio::sync::Mutex::new(()),
@@ -929,6 +943,7 @@ pub(crate) struct Stored {
     pub(crate) net: Id,
     pub(crate) bootstrap: Vec<String>,
     pub(crate) lan: Option<LanPin>,
+    pub(crate) anchor: Option<LogAnchor>,
 }
 
 /// Reads the network membership stored in a data folder (if any).
@@ -943,7 +958,11 @@ pub(crate) fn stored_membership(store: &Store) -> Result<Option<Stored>, String>
         Some(bytes) => parse_lan_pin(&bytes)?,
         None => None,
     };
-    Ok(Some(Stored { net, bootstrap, lan }))
+    let anchor = match store.meta_get(META_BOOTSTRAP_ANCHOR).map_err(|e| e.to_string())? {
+        Some(bytes) => parse_anchor(&bytes)?,
+        None => None,
+    };
+    Ok(Some(Stored { net, bootstrap, lan, anchor }))
 }
 
 /// Stores the network membership of a data folder; refuses to switch a folder to another network (Z8).
@@ -952,6 +971,7 @@ pub(crate) fn store_membership(
     net: &Id,
     bootstrap: &[String],
     lan: Option<&LanPin>,
+    anchor: Option<&LogAnchor>,
 ) -> Result<(), String> {
     if let Some(stored) = stored_membership(store)? {
         if &stored.net != net {
@@ -965,7 +985,19 @@ pub(crate) fn store_membership(
         Some(pin) => serde_json::json!({"node": pin.node.as_str(), "tls": b64(&pin.tls)}),
         None => Value::Null,
     };
-    store.meta_set(META_BOOTSTRAP_LAN, pin.to_string().as_bytes()).map_err(|e| e.to_string())
+    store.meta_set(META_BOOTSTRAP_LAN, pin.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    let anchor = anchor.map_or(Value::Null, |anchor| Value::String(anchor.to_string()));
+    store.meta_set(META_BOOTSTRAP_ANCHOR, anchor.to_string().as_bytes()).map_err(|e| e.to_string())
+}
+
+/// `null` or `"<size>.<root>"` (strict: anything else means the data folder is damaged).
+fn parse_anchor(bytes: &[u8]) -> Result<Option<LogAnchor>, String> {
+    let damaged = |what: &str| format!("stored join anchor: {what}");
+    match bridge_core::json::parse_strict(bytes, 1024).map_err(|e| damaged(&e.to_string()))? {
+        Value::Null => Ok(None),
+        Value::String(text) => LogAnchor::parse(&text).map(Some).map_err(|e| damaged(&e.to_string())),
+        _ => Err(damaged("not an anchor")),
+    }
 }
 
 /// `null` or `{"node","tls"}` (strict: anything else means the data folder is damaged).

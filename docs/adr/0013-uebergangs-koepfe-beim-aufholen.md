@@ -38,4 +38,5 @@
     Die Köpfe gibt es bei allen Knoten, die den Wechsel gesehen haben.
   - Kosten: ein kleiner Abruf je Wechsel beim Aufholen, eine Tabelle mit höchstens 64 Zeilen je Netz.
   - Nicht gelöst: Ein ganz neuer Knoten (erster Kontakt) hat als Anker nur die Netz-ID – wer die Wörter hat, kann ihm
-    ein ganz anderes Log ab Eintrag 0 zeigen (docs/06 §10).
+    ein ganz anderes Log ab Eintrag 0 zeigen (docs/06 §10). *Nachtrag*: Mit Beitritts-Anker im Link gelöst
+    (ADR 0032).

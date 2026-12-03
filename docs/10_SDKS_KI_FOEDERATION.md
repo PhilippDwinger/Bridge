@@ -46,7 +46,9 @@ miteinander verbinden – alles mit denselben Regeln wie bisher (Zero Trust Z1�
 - **Empfangen** wie in Rust: Umschlag prüfen (Form, an mich, mein Netz oder ein geprüftes verbundenes Netz §6, Zeit,
   Absender-Karte passt zur ID, Signatur), öffnen, Doppelte verwerfen (gemerkte `(from, id)` bis zum Ablauf, höchstens
   100.000; optional Datei), alles Abgeholte bestätigen, fehlgeschlagene Bestätigungen beim nächsten Abholen wiederholen.
-- **Beitritt** wie in Rust: Netz-Info prüfen (Karte, signierte `info`-Aussage, Netz-ID), Gründungs-Manifest bis zur
+- **Beitritt** wie in Rust: Netz-Info prüfen (Karte, signierte `info`-Aussage, Netz-ID), Beitritts-Anker `head` des
+  Links (06 §7: Wurzel der ersten Einträge oder Konsistenz-Nachweis; ohne `head` eine Warnung – Python `logging`
+  (Logger `bridge4`), JavaScript `console.warn`, Java `System.Logger`, Luau `warn`), Gründungs-Manifest bis zur
   Netz-ID, Empfänger im Log (`gateway_in_log`), PoW lösen (höchstens 2^30 Versuche), Einladungscode, `member` prüfen.
 - **Nicht in v1** (nur Rust-SDK): LAN-Suche (mDNS, gepinntes TLS), Ströme (> 180 KiB), Dateien/Apps/Speicher/Rechnen.
   Größere Daten: Dateien über das Rust-SDK oder später.
@@ -60,15 +62,19 @@ fester Zufall) und vergleicht ihn mit der Datei im Repo – jede Änderung am Fo
 - Identität aus geheimen Bytes → öffentliche Schlüssel, ID, Schlüsselkarte **byte-genau** (Ed25519 ist deterministisch).
 - Aussagen (ein und mehrere Unterzeichner) byte-genau + Hash; signierte Anfrage prüfen (und verfälscht → Fehler).
 - Umschlag von Rust versiegelt → das SDK öffnet ihn (Klartext genau); verfälschte Felder → Fehler.
-- Inhalt (`content`) byte-genau; PoW-Lösung prüfen; Einladungs-Links (gültig/ungültig); schwache Schlüssel → abgelehnt.
+- Inhalt (`content`) byte-genau; PoW-Lösung prüfen; Einladungs-Links (gültig/ungültig, auch `head`); schwache
+  Schlüssel → abgelehnt.
+- Merkle-Baum (`merkle`, RFC 6962): Wurzeln aller Anfänge einiger Einträge, Konsistenz-Nachweise (gültig und
+  verfälscht); Beitritts-Anker (`anchor`): Anker, gelesene Einträge, gemeldete Log-Größe, Nachweis → gilt oder nicht.
 - Agenten-Aussage und Föderations-Aussage prüfen (§3, §6).
 
 ### 2.3 Live-Test gegen einen echten Knoten
 `tests/e2e` enthält das Programm `sdk-fixture`: es startet ein offenes Testnetz (ein Knoten auf 127.0.0.1), einen
 **Echo-Client in Rust** (antwortet auf jede Nachricht mit `echo: <text>` und auf Aufgaben mit derselben JSON) und gibt
-eine Zeile JSON aus (`{"link","echo","net","node"}`). Jedes SDK-Testskript startet es, tritt per Link bei, sendet an den
-Echo-Client und muss die Antwort öffnen – so prüft jede Sprache beide Richtungen gegen Rust (versiegeln ↔ öffnen,
-signieren ↔ prüfen). Dazu: Agent ausstellen und als Agent senden/empfangen; Sicht auf `agent_of`.
+eine Zeile JSON aus (`{"link","echo","net","node"}`; der Link trägt einen Beitritts-Anker von vor dem Beitritt des
+Echo-Clients, jedes SDK prüft ihn also an einem gewachsenen Log). Jedes SDK-Testskript startet es, tritt per Link bei,
+sendet an den Echo-Client und muss die Antwort öffnen – so prüft jede Sprache beide Richtungen gegen Rust (versiegeln ↔
+öffnen, signieren ↔ prüfen). Dazu: Agent ausstellen und als Agent senden/empfangen; Sicht auf `agent_of`.
 
 ### 2.4 Pakete
 - **Python** `sdk/python` (Paket `bridge4`, nur `cryptography` als Abhängigkeit, HTTP mit `urllib`, synchron). Tests:

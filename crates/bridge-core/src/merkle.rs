@@ -13,12 +13,14 @@
 //! Verification never panics and rejects every malformed input (index ≥ size, m > n, too long or too short proofs).
 //! For `m == 0` the consistency proof is empty and only valid with the empty root (every tree extends the empty
 //! tree); for `m == n` it is empty and the roots must be equal (RFC 9162 §2.1.4).
+//!
+//! Lives in `bridge-core` (ADR 0032) so that the nodes (`bridge-net`) and the Rust SDK check logs with the same
+//! code - the SDK checks the anchor of a join link (docs/06 §7) without depending on `bridge-net`.
 
 use std::sync::Arc;
 
-use bridge_core::crypto::{sha256, sha256_parts};
-
-use crate::error::{NetError, NetResult};
+use crate::crypto::{sha256, sha256_parts};
+use crate::error::{CoreError, CoreResult};
 
 /// A SHA-256 hash.
 pub type Hash = [u8; 32];
@@ -208,23 +210,23 @@ impl Tree {
     }
 
     /// Adds a leaf hash; returns its index. Amortized O(1).
-    pub fn push(&mut self, leaf: Hash) -> NetResult<u64> {
+    pub fn push(&mut self, leaf: Hash) -> CoreResult<u64> {
         let index = self.size;
         if index >= MAX_TREE_SIZE {
-            return Err(NetError::quota("tree full"));
+            return Err(CoreError::TooLarge("tree full".into()));
         }
         let (mut height, mut position, mut hash) = (0usize, index, leaf);
         loop {
             if self.levels.len() <= height {
                 self.levels.push(Level::default());
             }
-            let level = self.levels.get_mut(height).ok_or_else(|| NetError::quota("tree"))?;
+            let level = self.levels.get_mut(height).ok_or_else(|| CoreError::TooLarge("tree".into()))?;
             level.push(hash);
             if position & 1 == 0 {
                 break;
             }
             // This subtree completes a pair: its parent is complete too.
-            let left = *level.get(position - 1).ok_or_else(|| NetError::quota("tree"))?;
+            let left = *level.get(position - 1).ok_or_else(|| CoreError::TooLarge("tree".into()))?;
             hash = node_hash(&left, &hash);
             height += 1;
             position >>= 1;
@@ -234,7 +236,7 @@ impl Tree {
     }
 
     /// Adds an entry (hashes it as a leaf); returns its index.
-    pub fn push_entry(&mut self, data: &[u8]) -> NetResult<u64> {
+    pub fn push_entry(&mut self, data: &[u8]) -> CoreResult<u64> {
         self.push(leaf_hash(data))
     }
 
@@ -251,7 +253,7 @@ impl Tree {
     }
 
     /// Root of the first `m` leaves (O(log n)); `m` must not exceed the size.
-    pub fn root_at(&self, m: u64) -> NetResult<Hash> {
+    pub fn root_at(&self, m: u64) -> CoreResult<Hash> {
         self.check_size(m)?;
         if m == 0 {
             return Ok(empty_root());
@@ -260,10 +262,10 @@ impl Tree {
     }
 
     /// Inclusion proof (RFC 6962 `PATH`) for leaf `index` in the tree of size `size`, deepest sibling first.
-    pub fn inclusion(&self, index: u64, size: u64) -> NetResult<Vec<Hash>> {
+    pub fn inclusion(&self, index: u64, size: u64) -> CoreResult<Vec<Hash>> {
         self.check_size(size)?;
         if index >= size {
-            return Err(NetError::format("inclusion: index must be below size"));
+            return Err(CoreError::format("inclusion: index must be below size"));
         }
         let mut proof = Vec::new();
         self.path(index, 0, size, &mut proof)?;
@@ -271,10 +273,10 @@ impl Tree {
     }
 
     /// Consistency proof (RFC 6962 `PROOF(m, D[n])`) from size `m` to size `n`. Empty for `m == 0` and `m == n`.
-    pub fn consistency(&self, m: u64, n: u64) -> NetResult<Vec<Hash>> {
+    pub fn consistency(&self, m: u64, n: u64) -> CoreResult<Vec<Hash>> {
         self.check_size(n)?;
         if m > n {
-            return Err(NetError::format("consistency: m must not exceed n"));
+            return Err(CoreError::format("consistency: m must not exceed n"));
         }
         let mut proof = Vec::new();
         if m == 0 || m == n {
@@ -284,9 +286,9 @@ impl Tree {
         Ok(proof)
     }
 
-    fn check_size(&self, size: u64) -> NetResult<()> {
+    fn check_size(&self, size: u64) -> CoreResult<()> {
         if size > self.size {
-            return Err(NetError::format("tree: size beyond the known leaves"));
+            return Err(CoreError::format("tree: size beyond the known leaves"));
         }
         Ok(())
     }
@@ -294,10 +296,10 @@ impl Tree {
     /// RFC 6962 MTH of the leaves `[lo, hi)` (0 ≤ lo < hi ≤ size): a stored complete subtree when the range is
     /// one, else split at the largest power of two below its length. For the ranges roots and proofs ask for (lo
     /// aligned to the split), the left part is always stored, so this is O(log n).
-    fn subtree(&self, lo: u64, hi: u64) -> NetResult<Hash> {
+    fn subtree(&self, lo: u64, hi: u64) -> CoreResult<Hash> {
         let length = hi.saturating_sub(lo);
         if length == 0 || hi > self.size {
-            return Err(NetError::format("tree: empty or unknown range"));
+            return Err(CoreError::format("tree: empty or unknown range"));
         }
         if length.is_power_of_two() && lo % length == 0 {
             let height = length.trailing_zeros() as usize;
@@ -306,14 +308,14 @@ impl Tree {
                 .get(height)
                 .and_then(|level| level.get(lo / length))
                 .copied()
-                .ok_or_else(|| NetError::format("tree: missing subtree"));
+                .ok_or_else(|| CoreError::format("tree: missing subtree"));
         }
         let k = split_point(length);
         Ok(node_hash(&self.subtree(lo, lo + k)?, &self.subtree(lo + k, hi)?))
     }
 
     /// RFC 6962 `PATH(index, D[lo:hi])`. Recursion depth ≤ log2(n) + 1.
-    fn path(&self, index: u64, lo: u64, hi: u64, proof: &mut Vec<Hash>) -> NetResult<()> {
+    fn path(&self, index: u64, lo: u64, hi: u64, proof: &mut Vec<Hash>) -> CoreResult<()> {
         if hi - lo <= 1 {
             return Ok(());
         }
@@ -329,7 +331,7 @@ impl Tree {
     }
 
     /// RFC 6962 `SUBPROOF(m, D[lo:hi], complete)` for lo < m ≤ hi (m counts leaves from the start of the tree).
-    fn subproof(&self, m: u64, lo: u64, hi: u64, complete: bool, proof: &mut Vec<Hash>) -> NetResult<()> {
+    fn subproof(&self, m: u64, lo: u64, hi: u64, complete: bool, proof: &mut Vec<Hash>) -> CoreResult<()> {
         if m >= hi {
             if !complete {
                 proof.push(self.subtree(lo, hi)?);
@@ -411,7 +413,7 @@ mod tests {
         (0..n).map(|i| format!("entry {i}").into_bytes()).collect()
     }
 
-    fn tree_of(data: &[Vec<u8>]) -> NetResult<Tree> {
+    fn tree_of(data: &[Vec<u8>]) -> CoreResult<Tree> {
         let mut tree = Tree::new();
         for entry in data {
             tree.push_entry(entry)?;
@@ -428,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn known_values() -> NetResult<()> {
+    fn known_values() -> CoreResult<()> {
         // RFC 6962 / Certificate Transparency: empty tree root and leaf of an empty entry.
         let hex = |h: Hash| h.iter().map(|b| format!("{b:02x}")).collect::<String>();
         assert_eq!(hex(empty_root()), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
@@ -439,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn roots_and_proofs_match_the_reference_for_all_sizes() -> NetResult<()> {
+    fn roots_and_proofs_match_the_reference_for_all_sizes() -> CoreResult<()> {
         for n in 1..=70usize {
             let data = data(n);
             let tree = tree_of(&data)?;
@@ -472,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn tampered_inclusion_proofs_fail() -> NetResult<()> {
+    fn tampered_inclusion_proofs_fail() -> CoreResult<()> {
         for n in [1usize, 2, 3, 5, 8, 13, 31, 32, 33] {
             let data = data(n);
             let tree = tree_of(&data)?;
@@ -515,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn tampered_consistency_proofs_fail() -> NetResult<()> {
+    fn tampered_consistency_proofs_fail() -> CoreResult<()> {
         for n in [2usize, 3, 4, 5, 7, 8, 9, 16, 17, 33] {
             let data = data(n);
             let tree = tree_of(&data)?;
@@ -558,7 +560,7 @@ mod tests {
     /// Regression (review 3, finding 4): roots of prefixes and proofs at a large size cost O(log n) hash
     /// operations (the endpoints serving them are unauthenticated), and snapshots share the stored subtrees.
     #[test]
-    fn proofs_at_a_large_size_are_cheap() -> NetResult<()> {
+    fn proofs_at_a_large_size_are_cheap() -> CoreResult<()> {
         let n: u64 = 200_000;
         let mut tree = Tree::new();
         for i in 0..n {
@@ -566,7 +568,7 @@ mod tests {
         }
         // Hash operations of one call, its result and its time (best of three runs: a busy machine may pause a
         // thread, the operations count is exact).
-        let counted = |work: &dyn Fn() -> NetResult<usize>| -> NetResult<(u64, usize, std::time::Duration)> {
+        let counted = |work: &dyn Fn() -> CoreResult<usize>| -> CoreResult<(u64, usize, std::time::Duration)> {
             let mut best = std::time::Duration::MAX;
             let (mut hashes, mut length) = (0, 0);
             for _ in 0..3 {
@@ -609,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn generation_rejects_bad_arguments() -> NetResult<()> {
+    fn generation_rejects_bad_arguments() -> CoreResult<()> {
         let tree = tree_of(&data(5))?;
         assert!(tree.inclusion(5, 5).is_err());
         assert!(tree.inclusion(0, 6).is_err());

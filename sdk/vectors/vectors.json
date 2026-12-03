@@ -38,6 +38,254 @@
       ]
     }
   },
+  "anchor": [
+    {
+      "anchor": "7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag",
+        "ZW50cnkgMwD_Aw",
+        "ZW50cnkgNAD_BA",
+        "ZW50cnkgNQD_BQ",
+        "ZW50cnkgNgD_Bg"
+      ],
+      "log_size": 7,
+      "proof": [],
+      "valid": true,
+      "why": "the whole log is the anchor"
+    },
+    {
+      "anchor": "5.qXuRT7S8iChucHK4z8N5tR_0rjfOn_UOnQKf7YjARhA",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag",
+        "ZW50cnkgMwD_Aw",
+        "ZW50cnkgNAD_BA",
+        "ZW50cnkgNQD_BQ",
+        "ZW50cnkgNgD_Bg"
+      ],
+      "log_size": 7,
+      "proof": [],
+      "valid": true,
+      "why": "the log grew after the link"
+    },
+    {
+      "anchor": "1.uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag",
+        "ZW50cnkgMwD_Aw",
+        "ZW50cnkgNAD_BA",
+        "ZW50cnkgNQD_BQ",
+        "ZW50cnkgNgD_Bg"
+      ],
+      "log_size": 7,
+      "proof": [],
+      "valid": true,
+      "why": "anchor at entry 0"
+    },
+    {
+      "anchor": "7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag"
+      ],
+      "log_size": 7,
+      "proof": [
+        "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+        "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+        "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+        "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+      ],
+      "valid": true,
+      "why": "beyond the entries read: consistency proof"
+    },
+    {
+      "anchor": "7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag"
+      ],
+      "log_size": 900,
+      "proof": [
+        "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+        "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+        "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+        "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+      ],
+      "valid": true,
+      "why": "beyond the entries read, the log is longer still"
+    },
+    {
+      "anchor": "7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "entries": [
+        "ZW50cnkgMAD_ACE",
+        "ZW50cnkgMQD_ASE",
+        "ZW50cnkgMgD_AiE",
+        "ZW50cnkgMwD_AyE",
+        "ZW50cnkgNAD_BCE",
+        "ZW50cnkgNQD_BSE",
+        "ZW50cnkgNgD_BiE"
+      ],
+      "log_size": 7,
+      "proof": [],
+      "valid": false,
+      "why": "another log from entry 0"
+    },
+    {
+      "anchor": "1.uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+      "entries": [
+        "ZW50cnkgMAD_ACE",
+        "ZW50cnkgMQD_ASE",
+        "ZW50cnkgMgD_AiE",
+        "ZW50cnkgMwD_AyE",
+        "ZW50cnkgNAD_BCE",
+        "ZW50cnkgNQD_BSE",
+        "ZW50cnkgNgD_BiE"
+      ],
+      "log_size": 7,
+      "proof": [],
+      "valid": false,
+      "why": "another genesis"
+    },
+    {
+      "anchor": "7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag",
+        "ZW50cnkgMwD_Aw",
+        "c2VhbCBmb3IgdGhlIGF0dGFja2Vy",
+        "ZW50cnkgNQD_BQ",
+        "ZW50cnkgNgD_Bg"
+      ],
+      "log_size": 7,
+      "proof": [],
+      "valid": false,
+      "why": "another entry before the anchor"
+    },
+    {
+      "anchor": "4.J9MWzZfmBnHuzApGRn0HzxUKgnwY4FP1GrXFM1hmndo",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag",
+        "ZW50cnkgMwD_Aw",
+        "c2VhbCBmb3IgdGhlIGF0dGFja2Vy",
+        "ZW50cnkgNQD_BQ",
+        "ZW50cnkgNgD_Bg"
+      ],
+      "log_size": 7,
+      "proof": [],
+      "valid": true,
+      "why": "the changed entry is after the anchor"
+    },
+    {
+      "anchor": "7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag",
+        "ZW50cnkgMwD_Aw",
+        "ZW50cnkgNAD_BA",
+        "ZW50cnkgNQD_BQ"
+      ],
+      "log_size": 6,
+      "proof": [],
+      "valid": false,
+      "why": "shorter than the anchor"
+    },
+    {
+      "anchor": "7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag"
+      ],
+      "log_size": 6,
+      "proof": [
+        "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+        "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+        "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+        "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+      ],
+      "valid": false,
+      "why": "the gateway reports a log shorter than the anchor"
+    },
+    {
+      "anchor": "7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag"
+      ],
+      "log_size": 7,
+      "proof": [],
+      "valid": false,
+      "why": "beyond the entries read, no proof"
+    },
+    {
+      "anchor": "7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "entries": [
+        "ZW50cnkgMAD_ACE",
+        "ZW50cnkgMQD_ASE",
+        "ZW50cnkgMgD_AiE"
+      ],
+      "log_size": 7,
+      "proof": [
+        "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+        "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+        "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+        "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+      ],
+      "valid": false,
+      "why": "a real proof for forged entries"
+    },
+    {
+      "anchor": "7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag"
+      ],
+      "log_size": 7,
+      "proof": [
+        "8eSjKgegDVIR7qbZv_g2tuFEGwV9OQHeZripRzhZr8s",
+        "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+      ],
+      "valid": false,
+      "why": "a proof from another size"
+    },
+    {
+      "anchor": "7.CtnmVpXxytBZXtKyZVvTQf3P2CHf93vyt4zfeapQIsI",
+      "entries": [
+        "ZW50cnkgMAD_AA",
+        "ZW50cnkgMQD_AQ",
+        "ZW50cnkgMgD_Ag",
+        "ZW50cnkgMwD_Aw",
+        "ZW50cnkgNAD_BA",
+        "ZW50cnkgNQD_BQ",
+        "ZW50cnkgNgD_Bg"
+      ],
+      "log_size": 7,
+      "proof": [],
+      "valid": false,
+      "why": "another root"
+    },
+    {
+      "anchor": "7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "entries": [],
+      "log_size": 7,
+      "proof": [],
+      "valid": false,
+      "why": "nothing read"
+    }
+  ],
   "content": {
     "invalid": [
       "{\"v\":4,\"type\":\"direct\",\"ctype\":\"text/plain\"}",
@@ -324,12 +572,28 @@
       "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&tls=A9Zt0Ig1wco_EozOrNHzGslBYwlrIPRFroQoW8CDLXI",
       "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&node=3pbjqji4kezbw4tg46gryfi4fnrk76gl",
       "https://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example",
-      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example%2F..%2Fx"
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example%2F..%2Fx",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=0.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=07.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=4294967297.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=99999999999.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=-7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=+7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=7sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=7.",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCknd",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndkA",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk=",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=7.7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk&head=7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+      "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fa.example&head=0x7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk"
     ],
     "valid": [
       {
         "code": "Abc-123",
         "gateway": "https://pc.tail91b057.ts.net:8443/n1",
+        "head": null,
         "link": "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fpc.tail91b057.ts.net%3A8443%2Fn1&code=Abc-123&node=yw4ub3j7mxbzdfs55auv7rosl5du7jl3&tls=A9Zt0Ig1wco_EozOrNHzGslBYwlrIPRFroQoW8CDLXI",
         "net": "3pbjqji4kezbw4tg46gryfi4fnrk76gl",
         "node": "yw4ub3j7mxbzdfs55auv7rosl5du7jl3",
@@ -338,11 +602,412 @@
       {
         "code": null,
         "gateway": "http://127.0.0.1:7400",
+        "head": null,
         "link": "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=http://127.0.0.1:7400&future=1",
         "net": "3pbjqji4kezbw4tg46gryfi4fnrk76gl",
         "node": null,
         "tls": null
+      },
+      {
+        "code": "Abc-123",
+        "gateway": "https://pc.tail91b057.ts.net:8443/n1",
+        "head": {
+          "root": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+          "size": 7
+        },
+        "link": "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fpc.tail91b057.ts.net%3A8443%2Fn1&code=Abc-123&node=yw4ub3j7mxbzdfs55auv7rosl5du7jl3&tls=A9Zt0Ig1wco_EozOrNHzGslBYwlrIPRFroQoW8CDLXI&head=7.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "net": "3pbjqji4kezbw4tg46gryfi4fnrk76gl",
+        "node": "yw4ub3j7mxbzdfs55auv7rosl5du7jl3",
+        "tls": "A9Zt0Ig1wco_EozOrNHzGslBYwlrIPRFroQoW8CDLXI"
+      },
+      {
+        "code": "Abc-123",
+        "gateway": "https://pc.tail91b057.ts.net:8443/n1",
+        "head": {
+          "root": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+          "size": 4294967296
+        },
+        "link": "bridge4://join?net=3pbjqji4kezbw4tg46gryfi4fnrk76gl&gw=https%3A%2F%2Fpc.tail91b057.ts.net%3A8443%2Fn1&code=Abc-123&node=yw4ub3j7mxbzdfs55auv7rosl5du7jl3&tls=A9Zt0Ig1wco_EozOrNHzGslBYwlrIPRFroQoW8CDLXI&head=4294967296.sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "net": "3pbjqji4kezbw4tg46gryfi4fnrk76gl",
+        "node": "yw4ub3j7mxbzdfs55auv7rosl5du7jl3",
+        "tls": "A9Zt0Ig1wco_EozOrNHzGslBYwlrIPRFroQoW8CDLXI"
       }
+    ]
+  },
+  "merkle": {
+    "consistency": [
+      {
+        "from": 1,
+        "proof": [
+          "wwZb-mHD5h-iqXl3NCPXtd8Q0p6GnvqB6QtXi8KxaHQ",
+          "8eSjKgegDVIR7qbZv_g2tuFEGwV9OQHeZripRzhZr8s",
+          "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+        ],
+        "root_from": "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 2,
+        "proof": [
+          "8eSjKgegDVIR7qbZv_g2tuFEGwV9OQHeZripRzhZr8s",
+          "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+        ],
+        "root_from": "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 3,
+        "proof": [
+          "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+          "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+          "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+          "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+        ],
+        "root_from": "h8DHeOhOjLyKByCzeoCh5icLtKullTkVrHPwaG8yjvA",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 4,
+        "proof": [
+          "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+        ],
+        "root_from": "J9MWzZfmBnHuzApGRn0HzxUKgnwY4FP1GrXFM1hmndo",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 5,
+        "proof": [
+          "BmF3NfR-0b5-P_J4pgorNNN3StEorZmCAhzMQxprHH4",
+          "68r4m6X9MgTdktGNxt3kLrhAnGTRFYxKg62VyvnUOjo",
+          "mBsQ1dBSoOXVJhhAdBRSMGzWnARTsTtzbYTXZkFZZ04",
+          "J9MWzZfmBnHuzApGRn0HzxUKgnwY4FP1GrXFM1hmndo"
+        ],
+        "root_from": "qXuRT7S8iChucHK4z8N5tR_0rjfOn_UOnQKf7YjARhA",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 6,
+        "proof": [
+          "kTlI3FMysCMfrv_ivdQ2bwaAs6T83DWMLgfe_zsvpww",
+          "mBsQ1dBSoOXVJhhAdBRSMGzWnARTsTtzbYTXZkFZZ04",
+          "J9MWzZfmBnHuzApGRn0HzxUKgnwY4FP1GrXFM1hmndo"
+        ],
+        "root_from": "CtnmVpXxytBZXtKyZVvTQf3P2CHf93vyt4zfeapQIsI",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 7,
+        "proof": [],
+        "root_from": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 0,
+        "proof": [],
+        "root_from": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 0,
+        "proof": [],
+        "root_from": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+        "root_to": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+        "to": 0,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 3,
+        "proof": [
+          "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+          "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+          "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+          "BmF3NfR-0b5-P_J4pgorNNN3StEorZmCAhzMQxprHH4"
+        ],
+        "root_from": "h8DHeOhOjLyKByCzeoCh5icLtKullTkVrHPwaG8yjvA",
+        "root_to": "qXuRT7S8iChucHK4z8N5tR_0rjfOn_UOnQKf7YjARhA",
+        "to": 5,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 4,
+        "proof": [
+          "kTlI3FMysCMfrv_ivdQ2bwaAs6T83DWMLgfe_zsvpww"
+        ],
+        "root_from": "J9MWzZfmBnHuzApGRn0HzxUKgnwY4FP1GrXFM1hmndo",
+        "root_to": "CtnmVpXxytBZXtKyZVvTQf3P2CHf93vyt4zfeapQIsI",
+        "to": 6,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 1,
+        "proof": [
+          "wwZb-mHD5h-iqXl3NCPXtd8Q0p6GnvqB6QtXi8KxaHQ"
+        ],
+        "root_from": "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+        "root_to": "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+        "to": 2,
+        "valid": true,
+        "why": "valid"
+      },
+      {
+        "from": 3,
+        "proof": [
+          "LoOjr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+          "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+          "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+          "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+        ],
+        "root_from": "h8DHeOhOjLyKByCzeoCh5icLtKullTkVrHPwaG8yjvA",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": false,
+        "why": "a proof hash changed"
+      },
+      {
+        "from": 3,
+        "proof": [
+          "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+          "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+          "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE"
+        ],
+        "root_from": "h8DHeOhOjLyKByCzeoCh5icLtKullTkVrHPwaG8yjvA",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": false,
+        "why": "a proof hash missing"
+      },
+      {
+        "from": 3,
+        "proof": [
+          "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+          "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+          "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+          "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM"
+        ],
+        "root_from": "h8DHeOhOjLyKByCzeoCh5icLtKullTkVrHPwaG8yjvA",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": false,
+        "why": "a proof hash too many"
+      },
+      {
+        "from": 4,
+        "proof": [
+          "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+          "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+          "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+          "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+        ],
+        "root_from": "J9MWzZfmBnHuzApGRn0HzxUKgnwY4FP1GrXFM1hmndo",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": false,
+        "why": "a proof for another size"
+      },
+      {
+        "from": 3,
+        "proof": [
+          "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+          "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+          "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+          "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+        ],
+        "root_from": "h8DHeOhOjLyKByCzeoCh5icLtKullTkVrHPwaG8yjvA",
+        "root_to": "CtnmVpXxytBZXtKyZVvTQf3P2CHf93vyt4zfeapQIsI",
+        "to": 7,
+        "valid": false,
+        "why": "another newer root"
+      },
+      {
+        "from": 3,
+        "proof": [
+          "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+          "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+          "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+          "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+        ],
+        "root_from": "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": false,
+        "why": "another older root"
+      },
+      {
+        "from": 7,
+        "proof": [
+          "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+          "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+          "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+          "wZ-IUuC9-Qr1oFaC7YxcmdkBfmvEHI-twrCcRLLmOl8"
+        ],
+        "root_from": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "root_to": "h8DHeOhOjLyKByCzeoCh5icLtKullTkVrHPwaG8yjvA",
+        "to": 3,
+        "valid": false,
+        "why": "from after to"
+      },
+      {
+        "from": 0,
+        "proof": [
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM"
+        ],
+        "root_from": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": false,
+        "why": "from 0 has an empty proof"
+      },
+      {
+        "from": 7,
+        "proof": [
+          "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk"
+        ],
+        "root_from": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": false,
+        "why": "equal sizes have an empty proof"
+      },
+      {
+        "from": 7,
+        "proof": [],
+        "root_from": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "root_to": "CtnmVpXxytBZXtKyZVvTQf3P2CHf93vyt4zfeapQIsI",
+        "to": 7,
+        "valid": false,
+        "why": "equal sizes, different roots"
+      },
+      {
+        "from": 3,
+        "proof": [
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+          "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM"
+        ],
+        "root_from": "h8DHeOhOjLyKByCzeoCh5icLtKullTkVrHPwaG8yjvA",
+        "root_to": "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk",
+        "to": 7,
+        "valid": false,
+        "why": "a proof longer than 64 hashes"
+      }
+    ],
+    "entries": [
+      "ZW50cnkgMAD_AA",
+      "ZW50cnkgMQD_AQ",
+      "ZW50cnkgMgD_Ag",
+      "ZW50cnkgMwD_Aw",
+      "ZW50cnkgNAD_BA",
+      "ZW50cnkgNQD_BQ",
+      "ZW50cnkgNgD_Bg"
+    ],
+    "leaves": [
+      "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+      "wwZb-mHD5h-iqXl3NCPXtd8Q0p6GnvqB6QtXi8KxaHQ",
+      "L4Ojr07dUDtZuvR2YzxPc1ry3aeD267o95GJ6O8cJKc",
+      "Dsr97Hb56PxvhaTZGfUiaHbmvezp8q9MVgk7ZbGGj18",
+      "BmF3NfR-0b5-P_J4pgorNNN3StEorZmCAhzMQxprHH4",
+      "68r4m6X9MgTdktGNxt3kLrhAnGTRFYxKg62VyvnUOjo",
+      "mBsQ1dBSoOXVJhhAdBRSMGzWnARTsTtzbYTXZkFZZ04"
+    ],
+    "roots": [
+      "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+      "uD8e9v3f0bemqQROTVPn4RFl1zRbPziNKlH1gUW4XUM",
+      "8uWqA-C6ti2gbSbjYNorMSRpsVd2TR8Iayj6E9mBkqE",
+      "h8DHeOhOjLyKByCzeoCh5icLtKullTkVrHPwaG8yjvA",
+      "J9MWzZfmBnHuzApGRn0HzxUKgnwY4FP1GrXFM1hmndo",
+      "qXuRT7S8iChucHK4z8N5tR_0rjfOn_UOnQKf7YjARhA",
+      "CtnmVpXxytBZXtKyZVvTQf3P2CHf93vyt4zfeapQIsI",
+      "sOAfZs9pBzmlRxz4jnwoZCvArXviYG8XyfuozqCkndk"
     ]
   },
   "pow": {

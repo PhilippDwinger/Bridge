@@ -1,6 +1,7 @@
 //! `sdk-fixture` (docs/10 §2.3): a live counterpart for the SDK tests of other languages. Starts an open test network
 //! (one node on 127.0.0.1), an **echo client** in Rust and an **echo agent** (an agent of the echo client), prints one
-//! line of JSON (`{"link","url","net","node","echo","echo_agent"}`) and serves until stdin closes (at most 15 minutes):
+//! line of JSON (`{"link","url","net","node","echo","echo_agent"}`) and serves until stdin closes (at most 15 minutes).
+//! The link carries a join anchor (docs/06 §7) from before the echo client joined - every SDK checks it on a grown log.
 //!
 //! - text `t` → answer `echo: t` (with ` [agent of <owner>]` if the sender is an agent and its statement checks out);
 //! - a task (`application/json`) → a response with the same data, naming the task;
@@ -26,7 +27,8 @@ async fn main() {
 
 async fn run() -> Result<(), String> {
     let net = TestNet::create(JoinMode::Open).await?;
-    let mut echo = Client::join(Identity::generate(&mut OsRng), &net.link(None)).await.map_err(|e| e.to_string())?;
+    let link = net.anchored_link(None).await?;
+    let mut echo = Client::join(Identity::generate(&mut OsRng), &link).await.map_err(|e| e.to_string())?;
     let agent_key = Identity::generate(&mut OsRng);
     let agent_card = agent_key.key_card(Role::Client, Some("Echo-Agent"), 1).map_err(|e| e.to_string())?;
     let rights = AgentRights { note: Some("Echo-Agent".into()), ..AgentRights::default() };
@@ -39,7 +41,7 @@ async fn run() -> Result<(), String> {
     println!(
         "{}",
         json!({
-            "link": net.link(None),
+            "link": link,
             "url": net.owner.url,
             "net": net.net.as_str(),
             "node": node,

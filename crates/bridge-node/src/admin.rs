@@ -21,11 +21,11 @@ use std::time::Duration;
 use bridge_core::encoding::{b64, b64_fixed};
 use bridge_core::json::parse_strict;
 use bridge_core::keys::check_url;
-use bridge_core::{Id, Identity, JoinLink, KeyCard, Mnemonic, Role, SignedRequest, Statement};
+use bridge_core::{Id, Identity, JoinLink, KeyCard, LogAnchor, Mnemonic, Role, SignedRequest, Statement};
 use bridge_net::statements::DELEGATION_LIFETIME_MS;
 use bridge_net::{
-    AdultPolicy, Ban, Body, Category, Delegation, Invite, JoinMode, Label, LabelTarget, Log, Manifest, NetState,
-    Revoke, RevokeTarget, Rights, Seal, Service, Services, WitnessedHead, issue_cosign, verify_head,
+    AdultPolicy, Ban, Body, Category, Delegation, HeadBody, Invite, JoinMode, Label, LabelTarget, Log, Manifest,
+    NetState, Revoke, RevokeTarget, Rights, Seal, Service, Services, WitnessedHead, issue_cosign, merkle, verify_head,
 };
 use bridge_store::Store;
 use bridge_transport::HttpClient;
@@ -222,12 +222,21 @@ pub fn create_network_with_options(
     if !store.net_log_append(net.as_str(), 0, &entries).map_err(|e| e.to_string())? {
         return Err("Datenbank: das Netz-Log ist nicht leer".into());
     }
-    store_membership(&store, &net, &[], None)?;
+    store_membership(&store, &net, &[], None, None)?;
     store.meta_set(META_URLS, json!([url]).to_string().as_bytes()).map_err(|e| e.to_string())?;
-    // No `tls` yet: whether the owner node runs with LAN is decided at its start (`net invite` adds it then).
-    let link =
-        JoinLink { net: net.clone(), gateway: url.to_owned(), code: None, node: Some(node.id().clone()), tls: None }
-            .to_link();
+    // No `tls` yet: whether the owner node runs with LAN is decided at its start (`net invite` adds it then). The
+    // join anchor is the log written right here (docs/06 §7): whoever joins with this link gets exactly these entries
+    // first.
+    let leaves: Vec<_> = entries.iter().map(|entry| merkle::leaf_hash(entry)).collect();
+    let link = JoinLink {
+        net: net.clone(),
+        gateway: url.to_owned(),
+        code: None,
+        node: Some(node.id().clone()),
+        tls: None,
+        head: LogAnchor::of_leaves(&leaves),
+    }
+    .to_link();
     let short = manifest.short.clone().unwrap_or_default();
     Ok(Created { words: words.words(), net, node: node.id().clone(), admin: admin.id().clone(), link, short })
 }
@@ -391,7 +400,8 @@ impl AdminClient {
     }
 
     /// Creates an invite code with `uses` uses, valid for `days` days. Returns (code, join link). The link pins the
-    /// owner node's ID and - if its card has one (LAN on) - its TLS certificate, both from its verified card.
+    /// owner node's ID and - if its card has one (LAN on) - its TLS certificate, both from its verified card, and
+    /// carries the owner node's newest witnessed head as join anchor ([`AdminClient::anchor`]).
     pub async fn invite(&self, uses: u32, days: u32) -> Result<(String, String), String> {
         let card = self.fetch_node_card(&self.url).await?;
         if card.id() != &self.node {
@@ -412,9 +422,28 @@ impl AdminClient {
             code: Some(code.clone()),
             node: Some(card.id().clone()),
             tls: card.tls().copied(),
+            head: self.anchor().await,
         }
         .to_link();
         Ok((code, link))
+    }
+
+    /// The join anchor for a link (docs/06 §7): size and root of the owner node's newest witnessed head. Only the form
+    /// is checked (a `head` statement of this network): the owner node decides the whole link anyway, and a wrong
+    /// anchor only makes joins fail. `None` while the owner node has no witnessed head yet (right after its start) or
+    /// cannot be reached - the link then has no anchor (whoever joins warns).
+    pub async fn anchor(&self) -> Option<LogAnchor> {
+        let answer = self.http.get(&format!("/v4/net/{}/head", self.net)).await.ok()?;
+        if answer.status != 200 {
+            return None;
+        }
+        let value = parse_strict(&answer.body, bridge_net::log::MAX_WITNESSED_HEAD_BYTES).ok()?;
+        let witnessed = WitnessedHead::from_value(&value).ok()?;
+        if witnessed.head.kind() != "head" || witnessed.head.net() != &self.net {
+            return None;
+        }
+        let body = HeadBody::from_statement(&witnessed.head).ok()?;
+        (body.size >= 1).then_some(LogAnchor { size: body.size, root: body.root })
     }
 
     /// Fetches the card of the node at `node_url` (`/v4/info`, verified: self-signed card, signed info statement

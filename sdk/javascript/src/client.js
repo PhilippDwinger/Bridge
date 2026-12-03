@@ -5,12 +5,13 @@
 
 import { Agent } from './agent.js';
 import { Content } from './content.js';
-import { b64, b64Var } from './encoding.js';
+import { b64, b64Fixed, b64Var, equalBytes } from './encoding.js';
 import { Envelope } from './envelope.js';
 import { BridgeError, NodeError, Untrusted } from './errors.js';
 import { canonical, parseStrict } from './json.js';
 import { Identity, KeyCard, checkId } from './keys.js';
 import { JoinLink } from './link.js';
+import { MAX_PROOF_HASHES, leafHash, root as merkleRoot, verifyConsistency } from './merkle.js';
 import { Puzzle } from './pow.js';
 import { SignedRequest } from './request.js';
 import { Statement } from './statement.js';
@@ -151,13 +152,16 @@ export class Client {
     return this;
   }
 
-  /** Joins with a join link: checks the gateway (info, genesis, log), proof of work, invite code, membership. */
+  /**
+   * Joins with a join link: checks the gateway (info, the join anchor `head` of the link, genesis, log), proof of
+   * work, invite code, membership. A link without `head` still works, with a warning (`console.warn`).
+   */
   static async join(identity, link) {
     const parsed = JoinLink.parse(link);
     const client = new Client(identity, parsed.gateway, parsed.node);
     const node = await client.#fetchInfo();
     if (client.net !== parsed.net) throw new Untrusted('the gateway belongs to another network');
-    await client.#checkGatewayInLog(parsed.net, node.id);
+    await client.#checkGatewayInLog(parsed.net, node.id, parsed.head);
     const challenge = await client.#post('/v4/auth/challenge', { for: 'join' });
     const body = { challenge: challenge.challenge, card: client.card.toValue() };
     if (parsed.code !== null) body.code = parsed.code;
@@ -175,24 +179,51 @@ export class Client {
     return client.connect();
   }
 
-  async #checkGatewayInLog(net, node) {
+  async #checkGatewayInLog(net, node, anchor) {
     const entries = [];
+    const leaves = []; // every entry, garbage too: the tree hashes the exact bytes
     let position = 0;
+    let reported = 0;
     while (position < JOIN_CHECK_MAX_ENTRIES) {
       const page = await this.#post(`/v4/net/${net}/log`, { from: position, max: 256 });
+      const size = Number.isSafeInteger(page.size) && page.size >= 0 ? page.size : null;
+      reported = Math.max(reported, size ?? 0);
       const listed = Array.isArray(page.entries) ? page.entries : [];
       if (!listed.length || listed.length > 256) break;
       for (const item of listed) {
         position++;
+        const bytes = b64Var(item, 'entry', 64 * 1024);
+        leaves.push(leafHash(bytes));
         try {
-          entries.push(Statement.parse(b64Var(item, 'entry', 64 * 1024)));
+          entries.push(Statement.parse(bytes));
         } catch (error) {
           if (position === 1) throw new Untrusted('network log: entry 0 is not a statement');
         }
       }
-      if (Number.isSafeInteger(page.size) && position >= page.size) break;
+      if (size !== null && position >= size) break;
+    }
+    if (anchor) {
+      const logSize = Math.max(reported, position);
+      let proof = [];
+      if (anchor.size > position && logSize >= anchor.size && position > 0) {
+        proof = await this.#consistency(net, position, anchor.size);
+      }
+      anchorHolds(anchor, leaves, logSize, proof);
+    } else {
+      console.warn(`bridge4: joining ${net} without a join anchor: the join link has no head, so only the network ID `
+        + 'anchors the log (docs/06 §7)');
     }
     gatewayInLog(net, node, entries);
+  }
+
+  /** The gateway's consistency proof between the trees of sizes `from` and `to` (form only). */
+  async #consistency(net, from, to) {
+    const answer = await this.#post(`/v4/net/${net}/consistency`, { from, to });
+    if (!Array.isArray(answer.proof)) {
+      throw new Untrusted('network log: the gateway has no consistency proof up to the join anchor');
+    }
+    if (answer.proof.length > MAX_PROOF_HASHES) throw new Untrusted('network log: consistency proof too long');
+    return answer.proof.map((item) => b64Fixed(item, 'consistency proof', 32));
   }
 
   // --- agents ------------------------------------------------------------------------------------------------------
@@ -389,6 +420,21 @@ export function checkFederation(value, net, master, peer, now) {
   } catch {
     return false;
   }
+}
+
+/**
+ * What a client checks against the join anchor of a link (docs/06 §7, step 2; test vectors `anchor`): `leaves` are the
+ * leaf hashes of the first entries read, `logSize` the log size the gateway reported. The log must have at least
+ * `anchor.size` entries; if the anchor lies within the entries read, the first `anchor.size` must give exactly its
+ * root, otherwise `proof` must show the tree of the entries read is a prefix of the anchor's tree.
+ */
+export function anchorHolds(anchor, leaves, logSize, proof) {
+  const read = leaves.length;
+  if (Math.max(logSize, read) < anchor.size) throw new Untrusted('network log: shorter than the anchor of the join link');
+  const holds = anchor.size <= read
+    ? equalBytes(merkleRoot(leaves.slice(0, anchor.size)), anchor.root)
+    : read > 0 && verifyConsistency(read, anchor.size, merkleRoot(leaves), anchor.root, proof);
+  if (!holds) throw new Untrusted("network log: does not start with the entries of the join link's anchor");
 }
 
 /** What a client checks before joining at gateway `node` (docs/06 §7). */

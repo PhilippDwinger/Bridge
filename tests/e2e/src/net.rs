@@ -158,7 +158,7 @@ impl TestNode {
     /// A join link with this node as gateway.
     #[must_use]
     pub fn link(&self, net: &Id, code: Option<String>) -> String {
-        JoinLink { net: net.clone(), gateway: self.url.clone(), code, node: None, tls: None }.to_link()
+        JoinLink { net: net.clone(), gateway: self.url.clone(), code, node: None, tls: None, head: None }.to_link()
     }
 }
 
@@ -201,22 +201,49 @@ impl TestNet {
         lan: Option<LanConfig>,
         options: &admin::NetOptions,
     ) -> Result<Self, String> {
+        let words = bridge_core::Mnemonic::generate(&mut OsRng);
+        Self::create_inner(mode, public, lan, options, &words, |_, _| Ok(())).await
+    }
+
+    /// Like [`TestNet::create`], from the given recovery words - the same words give the same network ID, so a second
+    /// network from them is a forgery of the first (join anchor tests, docs/06 §7) - and with `before_start` run on
+    /// the owner's data folder before its node starts (e.g. to put more entries into its log).
+    pub async fn create_from(
+        mode: JoinMode,
+        words: &bridge_core::Mnemonic,
+        before_start: impl FnOnce(&Path, &Id) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::create_inner(mode, None, None, &Self::options(), words, before_start).await
+    }
+
+    async fn create_inner(
+        mode: JoinMode,
+        public: Option<&str>,
+        lan: Option<LanConfig>,
+        options: &admin::NetOptions,
+        words: &bridge_core::Mnemonic,
+        before_start: impl FnOnce(&Path, &Id) -> Result<(), String>,
+    ) -> Result<Self, String> {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
         let url = format!("http://{}", listener.local_addr().map_err(|e| e.to_string())?);
         let public = public.unwrap_or(&url).to_owned();
-        let words = bridge_core::Mnemonic::generate(&mut OsRng);
         let created =
-            admin::create_network_with_options(dir.path(), "Testnetz", &public, mode, now_ms(), &words, options)?;
+            admin::create_network_with_options(dir.path(), "Testnetz", &public, mode, now_ms(), words, options)?;
         let master = bridge_core::Mnemonic::parse(&created.words)
             .and_then(|words| words.to_identity())
             .map_err(|e| e.to_string())?;
+        before_start(dir.path(), &created.net)?;
         let mut config = test_config(dir.path(), Some(membership(&created.net, &[])), &public);
         config.lan = lan;
         let node = bridge_node::start(config, listener).await?;
         let admin = AdminClient::load(dir.path(), Some(&url))?;
         let owner = TestNode { dir, node, url };
-        wait_for("owner head witnessed", || owner.status().witnessed_size == Some(3)).await?;
+        wait_for("owner head witnessed", || {
+            let status = owner.status();
+            status.size >= 3 && status.witnessed_size == Some(status.size)
+        })
+        .await?;
         Ok(Self { net: created.net, owner, admin, master })
     }
 
@@ -296,6 +323,20 @@ impl TestNet {
     #[must_use]
     pub fn link(&self, code: Option<String>) -> String {
         self.owner.link(&self.net, code)
+    }
+
+    /// A join link with the owner as gateway and the owner's newest witnessed head as join anchor (docs/06 §7).
+    pub async fn anchored_link(&self, code: Option<String>) -> Result<String, String> {
+        let head = self.admin.anchor().await.ok_or("the owner node has no witnessed head")?;
+        let link = JoinLink {
+            net: self.net.clone(),
+            gateway: self.owner.url.clone(),
+            code,
+            node: None,
+            tls: None,
+            head: Some(head),
+        };
+        Ok(link.to_link())
     }
 }
 

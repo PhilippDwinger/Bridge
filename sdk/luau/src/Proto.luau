@@ -9,6 +9,7 @@ local Crypto = require("./Crypto")
 local Enc = require("./Enc")
 local Errors = require("./Errors")
 local Json = require("./Json")
+local Merkle = require("./Merkle")
 local Random = require("./Random")
 
 local Proto = {}
@@ -685,7 +686,22 @@ end
 -- ---------------------------------------------------------------------------------------------------------------
 -- join links
 
-export type JoinLink = { net: string, gateway: string, code: string?, node: string?, tls: string? }
+--- A join anchor (docs/06 §7): `size` entries (1 to 2^32) and the Merkle `root` (32 bytes) of the first ones.
+export type LogAnchor = { size: number, root: string }
+export type JoinLink = { net: string, gateway: string, code: string?, node: string?, tls: string?, head: LogAnchor? }
+
+--- `<size>.<root>`: decimal without leading zeros, canonical Base64url of 32 bytes - one spelling only.
+function Proto.parseAnchor(text: string): LogAnchor
+	local size, root = string.match(text, "^([1-9]%d*)%.(.*)$")
+	if size == nil or #(size :: string) > 10 or (tonumber(size) :: number) > Merkle.MAX_TREE_SIZE then
+		format("join link: head must be <size>.<root>")
+	end
+	return { size = tonumber(size) :: number, root = Enc.b64Fixed(root, "join link: head root", 32) }
+end
+
+function Proto.anchorText(anchor: LogAnchor): string
+	return string.format("%d.%s", anchor.size, Enc.b64(anchor.root))
+end
 
 local function decodePercent(text: string): string
 	local out = {}
@@ -731,7 +747,7 @@ function Proto.parseLink(text: string): JoinLink
 			format("join link: key=value")
 		end
 		local key = string.sub(pair, 1, (equals :: number) - 1)
-		if key == "net" or key == "gw" or key == "code" or key == "node" or key == "tls" then
+		if key == "net" or key == "gw" or key == "code" or key == "node" or key == "tls" or key == "head" then
 			if found[key] ~= nil then
 				format("join link: " .. key .. " twice")
 			end
@@ -759,6 +775,9 @@ function Proto.parseLink(text: string): JoinLink
 		if link.node == nil then
 			format("join link: tls needs node")
 		end
+	end
+	if found.head ~= nil then
+		link.head = Proto.parseAnchor(found.head)
 	end
 	return link
 end
@@ -902,6 +921,26 @@ function Proto.checkFederation(value: any, net: string, master: KeyCard, peer: s
 		Proto.verifyStatement(statement, { master }, 1)
 	end)
 	return ok
+end
+
+--- What a client checks against the join anchor of a link (docs/06 §7, step 2; test vectors `anchor`): `leaves` are
+--- the leaf hashes of the first entries read, `logSize` the log size the gateway reported. The log must have at least
+--- `anchor.size` entries; if the anchor lies within the entries read, the first `anchor.size` must give exactly its
+--- root, otherwise `proof` must show the tree of the entries read is a prefix of the anchor's tree.
+function Proto.anchorHolds(anchor: LogAnchor, leaves: { string }, logSize: number, proof: { string })
+	local read = #leaves
+	if math.max(logSize, read) < anchor.size then
+		Errors.untrusted("network log: shorter than the anchor of the join link")
+	end
+	local holds
+	if anchor.size <= read then
+		holds = Merkle.root(table.move(leaves, 1, anchor.size, 1, {})) == anchor.root
+	else
+		holds = read > 0 and Merkle.verifyConsistency(read, anchor.size, Merkle.root(leaves), anchor.root, proof)
+	end
+	if not holds then
+		Errors.untrusted("network log: does not start with the entries of the join link's anchor")
+	end
 end
 
 --- What a client checks before joining at gateway `node` (docs/06 §7).

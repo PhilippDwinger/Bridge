@@ -834,7 +834,8 @@ async fn backup_command(command: &str, flags: &Flags) -> Result<(), String> {
             println!(
                 "Starten: bridge-node --data {} --join-net {}",
                 data.display(),
-                JoinLink { net: restored.net, gateway: from, code: None, node: None, tls: None }.to_link()
+                // No anchor: the restored folder already holds the log (nothing is loaded on the first contact).
+                JoinLink { net: restored.net, gateway: from, code: None, node: None, tls: None, head: None }.to_link()
             );
         }
         other => return Err(format!("unbekannter Befehl backup {other}\n{USAGE}")),
@@ -1316,6 +1317,7 @@ mod tests {
             code: Some("K7Q2-M9XA".into()),
             node: None,
             tls: None,
+            head: None,
         };
         let file = dir.path().join("join-link.txt");
         std::fs::write(&file, format!("  {}\n", link.to_link())).map_err(|e| e.to_string())?;
@@ -1462,11 +1464,32 @@ mod tests {
             code: None,
             node: Some(node.clone()),
             tls: Some([3; 32]),
+            head: None,
         };
         let run = run_args(&args(&["--data", "d", "--lan", "7443", "--join-net", &link.to_link()])?)?;
         let network = run.config.network.ok_or("no network")?;
         assert_eq!(network.bootstrap, vec!["https://a.example".to_owned()]);
         assert_eq!(network.lan_bootstrap, Some(bridge_node::LanPin { node, tls: [3; 32] }));
+        assert_eq!(network.anchor, None, "a link without head has no anchor");
+        Ok(())
+    }
+
+    /// Teil 37: `--join-net` takes the join anchor of the link into the membership; a broken anchor stops the start.
+    #[test]
+    fn join_link_with_anchor() -> Result<(), String> {
+        let anchor = bridge_core::LogAnchor { size: 7, root: [5; 32] };
+        let link = JoinLink {
+            net: Id::of_sign_key(&[1; 32]),
+            gateway: "https://a.example".into(),
+            code: None,
+            node: None,
+            tls: None,
+            head: Some(anchor),
+        };
+        let run = run_args(&args(&["--data", "d", "--join-net", &link.to_link()])?)?;
+        assert_eq!(run.config.network.ok_or("no network")?.anchor, Some(anchor));
+        let broken = format!("{}&head=0.{}", JoinLink { head: None, ..link }.to_link(), "A".repeat(43));
+        assert!(run_args(&args(&["--data", "d", "--join-net", &broken])?).is_err(), "size 0 is no anchor");
         Ok(())
     }
 }

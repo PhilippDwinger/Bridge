@@ -9,6 +9,7 @@
 local Enc = require("./Enc")
 local Errors = require("./Errors")
 local Json = require("./Json")
+local Merkle = require("./Merkle")
 local Platform = require("./Platform")
 local Proto = require("./Proto")
 
@@ -125,7 +126,8 @@ function Client:connect()
 	return self
 end
 
---- Joins with a join link: checks the gateway (info, genesis, log), proof of work, invite code, membership.
+--- Joins with a join link: checks the gateway (info, the join anchor `head` of the link, genesis, log), proof of work,
+--- invite code, membership. A link without `head` still works, with a warning (`warn`).
 function Client.join(identity: Proto.Identity, link: string)
 	local parsed = Proto.parseLink(link)
 	local self = Client.new(identity, parsed.gateway, parsed.node)
@@ -134,17 +136,22 @@ function Client.join(identity: Proto.Identity, link: string)
 		Errors.untrusted("the gateway belongs to another network")
 	end
 	local entries = {}
-	local position = 0
+	local leaves = {} -- every entry, garbage too: the tree hashes the exact bytes
+	local position, reported = 0, 0
 	while position < 4096 do
 		local page = self:_post("/v4/net/" .. parsed.net .. "/log", Json.object({ from = position, max = 256 }))
+		local size = if type(page.size) == "number" and page.size >= 0 then page.size else nil
+		reported = math.max(reported, size or 0)
 		local listed = page.entries
 		if not Json.isArray(listed) or #listed == 0 or #listed > 256 then
 			break
 		end
 		for _, item in listed do
 			position += 1
+			local bytes = Enc.b64Var(item, "entry", 65536)
+			table.insert(leaves, Merkle.leafHash(bytes))
 			local ok, statement = pcall(function()
-				return Proto.parseStatement(Enc.b64Var(item, "entry", 65536))
+				return Proto.parseStatement(bytes)
 			end)
 			if ok then
 				table.insert(entries, statement)
@@ -152,9 +159,36 @@ function Client.join(identity: Proto.Identity, link: string)
 				Errors.untrusted("network log: entry 0 is not a statement")
 			end
 		end
-		if type(page.size) == "number" and position >= page.size then
+		if size ~= nil and position >= size then
 			break
 		end
+	end
+	local anchor = parsed.head
+	if anchor then
+		local logSize = math.max(reported, position)
+		local proof = {}
+		if anchor.size > position and logSize >= anchor.size and position > 0 then
+			local answer = self:_post(
+				"/v4/net/" .. parsed.net .. "/consistency",
+				Json.object({ from = position, to = anchor.size })
+			)
+			if not Json.isArray(answer.proof) then
+				Errors.untrusted("network log: the gateway has no consistency proof up to the join anchor")
+			end
+			if #answer.proof > Merkle.MAX_PROOF_HASHES then
+				Errors.untrusted("network log: consistency proof too long")
+			end
+			for _, item in answer.proof do
+				table.insert(proof, Enc.b64Fixed(item, "consistency proof", 32))
+			end
+		end
+		Proto.anchorHolds(anchor, leaves, logSize, proof)
+	else
+		warn(
+			"bridge4: joining "
+				.. parsed.net
+				.. " without a join anchor: the join link has no head, so only the network ID anchors the log (docs/06 §7)"
+		)
 	end
 	Proto.gatewayInLog(parsed.net, node.id, entries)
 	local challenge = self:_post("/v4/auth/challenge", Json.object({ ["for"] = "join" }))

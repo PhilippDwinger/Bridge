@@ -148,8 +148,9 @@ Log-Versionen** zeigen (Split-View). Deshalb:
   Zeugen-Mehrheit, oder die 24 Wörter und den Schlüssel des ersten alten Log-Führers. Mit dem Hauptschlüssel oder den
   Admins allein – auch nicht über einen vorher selbst eingetragenen zweiten Log-Führer (Prüfung 6) – kann niemand eine
   neue Besetzung erfinden und Knoten auf eine Gabelung führen; wer sich mit den Wörtern zum ersten Log-Führer macht,
-  tut das sichtbar im echten Log, bezeugt von den alten Zeugen. Ganz neue Knoten (erster Kontakt) haben als Anker nur
-  die Netz-ID (06 §10).
+  tut das sichtbar im echten Log, bezeugt von den alten Zeugen. Ganz neue Knoten und Clients (erster Kontakt) prüfen
+  zusätzlich den **Beitritts-Anker** im Einladungslink (`head`: Größe und Wurzel der ersten Einträge des echten Logs,
+  06 §7, ADR 0032); ohne ihn (alte Links) ist ihr Anker nur die Netz-ID (06 §10).
 
 ## 9. Kontingente und Limits (Grundgerüst)
 - **Token-Bucket** je (Identität, Aktion), je (IP, Aktion) und je (Netz, Aktion).

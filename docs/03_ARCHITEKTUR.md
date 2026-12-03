@@ -23,11 +23,11 @@
 ## 2. Abteile
 | Abteil | Aufgabe | Besitzt | Darf benutzen |
 |---|---|---|---|
-| `core` | Datentypen, kanonisches JSON, Krypto-Suite B4-1, Identität/Schlüsselkarte, Umschlag bauen/öffnen/prüfen, Adressen, Fehler-Codes, Zeit | nichts (reine Funktionen) | nur Standardbibliothek + Krypto-Bibliotheken |
+| `core` | Datentypen, kanonisches JSON, Krypto-Suite B4-1, Identität/Schlüsselkarte, Umschlag bauen/öffnen/prüfen, Adressen, Fehler-Codes, Zeit, Merkle-Baum des Logs (ADR 0032) | nichts (reine Funktionen) | nur Standardbibliothek + Krypto-Bibliotheken |
 | `store` | Speichern und Laden (SQLite, WAL), Migrationen, Datei-Ablage für große Blobs (`blobs/`, Phase 4a) | Datenbank-Dateien eines Knotens | `core` |
 | `guard` | Zentrale Prüfung **jeder** Anfrage: Wer ist das, was darf er, Limits, Kontingente, Proof-of-Work, Ruf | Zähler, Ruf-Werte (über `store`) | `core`, `store` |
 | `transport` | Verbindungen: Internet (HTTPS-Server/-Client), LAN (mDNS-Suche, TLS mit Schlüssel-Pinning), später weitere; liefert nur Bytes/Umschläge, kennt keine Netz-Logik | offene Verbindungen | `core` |
-| `net` | Netz-Logik: Manifest, Mitgliedsausweise, Stufen, Siegel, Delegationen, Widerrufe, Transparenz-Log (Merkle, Zeugen) | Netz-Zustand (über `store`) | `core`, `store`, `guard` |
+| `net` | Netz-Logik: Manifest, Mitgliedsausweise, Stufen, Siegel, Delegationen, Widerrufe, Transparenz-Log (Köpfe, Zeugen; Merkle aus `core`) | Netz-Zustand (über `store`) | `core`, `store`, `guard` |
 | `node` | Laufzeit eines Knotens: Sitzungen, Postfächer, Weiterleitung zwischen Knoten, Plugin-Host (Sandbox), Gesundheit | Laufzeit-Zustand | alle darunter |
 | `services/*` | Je Dienst-Art ein Plugin: `gateway` (Empfänger), `watch` (Wächter), `names` (DNS + Suche), `storage`, `compute`, `web`, `mailbox`, `ai`, `bridge` (zu anderen Netzen) | eigene Daten (über die Plugin-Schnittstelle) | nur die **Plugin-API** von `node` + `core` |
 | `sdk/*` | Client-Bibliotheken je Sprache | – | nur das Protokoll (Doku 04) |

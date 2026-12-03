@@ -23,11 +23,12 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bridge_core::encoding::{b64, b64_var};
+use bridge_core::encoding::{b64, b64_fixed, b64_var};
 use bridge_core::json::parse_strict;
+use bridge_core::merkle::{self, Hash};
 use bridge_core::{
-    Address, Agent, Content, CoreError, Draft, Envelope, Id, Identity, JoinLink, KeyCard, Kind, Puzzle, Role, Scope,
-    SignedRequest, Statement,
+    Address, Agent, Content, CoreError, Draft, Envelope, Id, Identity, JoinLink, KeyCard, Kind, LogAnchor, Puzzle,
+    Role, Scope, SignedRequest, Statement,
 };
 use bridge_transport::{ClientResponse, Discovery, HttpClient, TransportError};
 use rand_core::OsRng;
@@ -418,10 +419,11 @@ impl Client {
     }
 
     /// Joins a network with a join link (docs/06 §7): checks that the gateway belongs to the network of the link
-    /// (its info, the genesis manifest up to the network ID, and that the log lists the gateway), solves the
-    /// proof-of-work if asked, presents the invite code if the link has one, verifies the membership it gets and
-    /// logs in. From then on the gateway's ID is pinned. A link with `node` pins it from the start; with `node` and
-    /// `tls` the gateway is looked for in the LAN first (mDNS, see [`ConnectOptions`]).
+    /// (its info, the join anchor `head` of the link, the genesis manifest up to the network ID, and that the log
+    /// lists the gateway), solves the proof-of-work if asked, presents the invite code if the link has one, verifies
+    /// the membership it gets and logs in. From then on the gateway's ID is pinned. A link with `node` pins it from
+    /// the start; with `node` and `tls` the gateway is looked for in the LAN first (mDNS, see [`ConnectOptions`]). A
+    /// link without `head` still works, with a warning (`tracing`): then only the network ID anchors the log.
     pub async fn join(identity: Identity, link: &str) -> SdkResult<Self> {
         Self::join_with(identity, link, &ConnectOptions::default()).await
     }
@@ -440,7 +442,7 @@ impl Client {
         if client.net.as_ref() != Some(&link.net) {
             return Err(SdkError::Untrusted("the gateway belongs to another network".into()));
         }
-        client.check_gateway_in_log(&link.net, node.id()).await?;
+        client.check_gateway_in_log(&link.net, node.id(), link.head.as_ref()).await?;
         let challenge =
             Self::check(client.http.post("/v4/auth/challenge", None, br#"{"for":"join"}"#.to_vec()).await?)?;
         let mut body = json!({"challenge": challenge.get("challenge").cloned().unwrap_or(Value::Null),
@@ -515,15 +517,21 @@ impl Client {
         Ok(())
     }
 
-    /// The part of the network's log a client can check without replaying it (see [`gateway_in_log`]), on the
-    /// first 4,096 entries fetched from the gateway itself.
-    async fn check_gateway_in_log(&self, net: &Id, node: &Id) -> SdkResult<()> {
+    /// The part of the network's log a client can check without replaying it, on the first 4,096 entries fetched
+    /// from the gateway itself: the join anchor of the link ([`anchor_holds`]; for an anchor beyond these entries
+    /// with a consistency proof from the gateway), then [`gateway_in_log`].
+    async fn check_gateway_in_log(&self, net: &Id, node: &Id, anchor: Option<&LogAnchor>) -> SdkResult<()> {
         let untrusted = |what: &str| SdkError::Untrusted(format!("network log: {what}"));
         let mut entries: Vec<Statement> = Vec::new();
+        // Leaf hashes of every entry read, garbage included (the Merkle tree hashes the exact bytes).
+        let mut leaves: Vec<Hash> = Vec::new();
+        let mut reported = 0u64;
         let mut from = 0u64;
         while from < JOIN_CHECK_MAX_ENTRIES {
             let query = json!({"from": from, "max": 256}).to_string().into_bytes();
             let page = Self::check(self.http.post(&format!("/v4/net/{net}/log"), None, query).await?)?;
+            let size = page.get("size").and_then(Value::as_u64);
+            reported = reported.max(size.unwrap_or(0));
             let list = page.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
             if list.is_empty() || list.len() > 256 {
                 break;
@@ -531,6 +539,7 @@ impl Client {
             for item in &list {
                 from += 1;
                 let bytes = b64_var(item.as_str().unwrap_or_default(), "entry", 64 * 1024)?;
+                leaves.push(merkle::leaf_hash(&bytes));
                 // Garbage entries do not count (docs/06 §6), and they do not stop the check either.
                 if let Ok(statement) = Statement::parse(&bytes) {
                     entries.push(statement);
@@ -538,11 +547,44 @@ impl Client {
                     return Err(untrusted("entry 0 is not a statement"));
                 }
             }
-            if page.get("size").and_then(Value::as_u64).is_some_and(|size| from >= size) {
+            if size.is_some_and(|size| from >= size) {
                 break;
             }
         }
+        match anchor {
+            Some(anchor) => {
+                let read = from;
+                let log_size = reported.max(read);
+                let proof = if anchor.size > read && log_size >= anchor.size && read > 0 {
+                    self.consistency(net, read, anchor.size).await?
+                } else {
+                    Vec::new()
+                };
+                anchor_holds(anchor, &leaves, log_size, &proof)?;
+            }
+            None => tracing::warn!(
+                %net,
+                "joining without a join anchor: the join link has no head, so only the network ID anchors the log \
+                 (docs/06 §7)"
+            ),
+        }
         gateway_in_log(net, node, &entries)
+    }
+
+    /// The gateway's consistency proof from the tree of size `from` to the tree of size `to` (`POST …/consistency`,
+    /// docs/06 §9): only its form is checked here, [`anchor_holds`] verifies it.
+    async fn consistency(&self, net: &Id, from: u64, to: u64) -> SdkResult<Vec<Hash>> {
+        let query = json!({"from": from, "to": to}).to_string().into_bytes();
+        let answer = Self::check(self.http.post(&format!("/v4/net/{net}/consistency"), None, query).await?)?;
+        let list = answer.get("proof").and_then(Value::as_array).ok_or_else(|| {
+            SdkError::Untrusted("network log: the gateway has no consistency proof up to the join anchor".into())
+        })?;
+        if list.len() > merkle::MAX_PROOF_HASHES {
+            return Err(SdkError::Untrusted("network log: consistency proof too long".into()));
+        }
+        list.iter()
+            .map(|item| b64_fixed::<32>(item.as_str().unwrap_or_default(), "consistency proof").map_err(SdkError::from))
+            .collect()
     }
 
     fn node_id(&self) -> SdkResult<&Id> {
@@ -842,6 +884,28 @@ fn agent_of(statement: &Value, sender: &KeyCard, net: &Id) -> Option<AgentOf> {
         .then(|| AgentOf { owner: agent.owner.id().clone(), note: agent.note })
 }
 
+/// What a client checks against the join anchor of a link (docs/06 §7, step 2) - the same in every SDK (test vectors
+/// `anchor`). `leaves` are the leaf hashes of the first entries it read, in order; `log_size` is the size of the log
+/// the gateway reported. The log must have at least `anchor.size` entries. If the anchor lies within the entries
+/// read, the first `anchor.size` of them must give exactly its root; otherwise `proof` must show that the tree of the
+/// entries read is a prefix of the anchor's tree (consistency proof from `leaves.len()` to `anchor.size`,
+/// RFC 9162 §2.1.4).
+pub fn anchor_holds(anchor: &LogAnchor, leaves: &[Hash], log_size: u64, proof: &[Hash]) -> SdkResult<()> {
+    let untrusted = |what: &str| SdkError::Untrusted(format!("network log: {what}"));
+    let read = u64::try_from(leaves.len()).unwrap_or(u64::MAX);
+    if log_size.max(read) < anchor.size {
+        return Err(untrusted("shorter than the anchor of the join link"));
+    }
+    let holds = match usize::try_from(anchor.size).ok().and_then(|size| leaves.get(..size)) {
+        Some(first) => merkle::root(first) == anchor.root,
+        None => {
+            !leaves.is_empty()
+                && merkle::verify_consistency(read, anchor.size, &merkle::root(leaves), &anchor.root, proof)
+        }
+    };
+    if holds { Ok(()) } else { Err(untrusted("does not start with the entries of the join link's anchor")) }
+}
+
 /// What a client checks in a network's log before it joins at the gateway `node` (docs/06 §7): entry 0 is the
 /// genesis manifest of `net`, signed by the network key (the trust anchor is the network ID), and `node` is a start
 /// gateway of that manifest or has a `gateway` seal (level ≥ 2) **of this network**, signed by the network key or
@@ -984,6 +1048,69 @@ mod tests {
         let compact = std::fs::read_to_string(&path).map_err(|e| SdkError::Untrusted(e.to_string()))?;
         assert_eq!(compact.lines().count(), 1, "file compacted: {compact}");
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    fn leaves_of(tag: &str, count: u64) -> Vec<Hash> {
+        (0..count).map(|i| merkle::leaf_hash(format!("{tag} {i}").as_bytes())).collect()
+    }
+
+    fn tree_of(leaves: &[Hash]) -> SdkResult<merkle::Tree> {
+        let mut tree = merkle::Tree::new();
+        for leaf in leaves {
+            tree.push(*leaf)?;
+        }
+        Ok(tree)
+    }
+
+    /// Teil 37: the join anchor holds for the real, grown log - read in full or (beyond what a client reads) with a
+    /// consistency proof - and for nothing else: another log from entry 0, a shortened log, a wrong or missing proof.
+    #[test]
+    fn join_anchor_holds_only_for_the_real_log() -> SdkResult<()> {
+        let real = leaves_of("entry", 300);
+        let tree = tree_of(&real)?;
+        let anchor = |size: u64| -> SdkResult<LogAnchor> { Ok(LogAnchor { size, root: tree.root_at(size)? }) };
+        let holds = |anchor: &LogAnchor, leaves: &[Hash], size: u64, proof: &[Hash]| {
+            anchor_holds(anchor, leaves, size, proof).is_ok()
+        };
+
+        // The log grew after the link was made: the anchor is a prefix of what was read.
+        for size in [1, 2, 3, 100, 255, 256, 300] {
+            assert!(holds(&anchor(size)?, &real, 300, &[]), "anchor {size}");
+        }
+        // The anchor lies beyond the entries read (large network): a consistency proof from the gateway.
+        let read = &real[..100];
+        let far = anchor(300)?;
+        let proof = tree.consistency(100, 300)?;
+        assert!(holds(&far, read, 300, &proof));
+        assert!(holds(&far, read, 5000, &proof), "the log may be longer still");
+
+        // Attacks: another log from entry 0 (same size, valid genesis would not matter: the bytes differ) ...
+        let forged = leaves_of("forged", 300);
+        assert!(!holds(&anchor(300)?, &forged, 300, &[]));
+        assert!(!holds(&anchor(1)?, &forged, 300, &[]), "even entry 0 alone");
+        // ... the real prefix with another continuation before the anchor ...
+        let mut spliced = real.clone();
+        spliced[150] = merkle::leaf_hash(b"seal for the attacker");
+        assert!(!holds(&anchor(200)?, &spliced, 300, &[]));
+        assert!(holds(&anchor(150)?, &spliced, 300, &[]), "before the change the log is genuine");
+        // ... a log shorter than the anchor (whatever proof comes with it) ...
+        let short = anchor_holds(&anchor(300)?, &real[..250], 250, &tree.consistency(250, 300)?);
+        assert!(matches!(&short, Err(SdkError::Untrusted(what)) if what.contains("shorter")), "{short:?}");
+        assert!(!holds(&anchor(300)?, &[], 0, &[]), "nothing read");
+        // ... a missing, tampered, foreign or misplaced proof ...
+        assert!(!holds(&far, read, 300, &[]));
+        let mut tampered = proof.clone();
+        if let Some(first) = tampered.first_mut() {
+            first[0] ^= 1;
+        }
+        assert!(!holds(&far, read, 300, &tampered));
+        assert!(!holds(&far, read, 300, &tree.consistency(99, 300)?), "proof for another size");
+        assert!(!holds(&far, &forged[..100], 300, &proof), "a real proof does not make forged entries real");
+        assert!(!holds(&LogAnchor { root: [7; 32], ..far }, read, 300, &proof), "another anchor root");
+        let mut long = proof.clone();
+        long.extend(std::iter::repeat_n([0u8; 32], 80));
+        assert!(!holds(&far, read, 300, &long), "an overlong proof");
         Ok(())
     }
 }

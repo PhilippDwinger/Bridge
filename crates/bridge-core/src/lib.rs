@@ -2,7 +2,8 @@
 //!
 //! Data types, strict and canonical JSON (RFC 8785), the crypto suite B4-1 (Ed25519, X25519, HKDF-SHA256,
 //! ChaCha20-Poly1305, SHA-256), identities and key cards, master keys from 24 BIP-39 words, signed statements,
-//! envelopes, error codes, blobs (files by content), private-file encryption and app manifests (docs/07).
+//! envelopes, error codes, blobs (files by content), private-file encryption, app manifests (docs/07) and the
+//! Merkle tree of the transparency log (RFC 6962; shared by nodes and the Rust SDK, ADR 0032).
 //! No I/O, no clock and no randomness unless passed in - fully testable. All cryptography of Bridge lives here
 //! (Zero Trust rule Z10, nonce invariant N1 in ADR 0008).
 //!
@@ -24,6 +25,7 @@ pub mod json;
 pub mod keys;
 pub mod link;
 pub mod login;
+pub mod merkle;
 pub mod mnemonic;
 pub mod pow;
 pub mod release;
@@ -41,7 +43,7 @@ pub use error::{CoreError, CoreResult};
 pub use file::FileKey;
 pub use id::Id;
 pub use keys::{Identity, KeyCard, Role};
-pub use link::JoinLink;
+pub use link::{JoinLink, LogAnchor};
 pub use mnemonic::Mnemonic;
 pub use pow::Puzzle;
 pub use request::SignedRequest;

@@ -264,6 +264,7 @@ async fn forged_statements_and_foreign_submits_are_refused() -> TestResult {
         code: None,
         node: None,
         tls: None,
+        head: None,
     }
     .to_link();
     let fooled = Client::join(Identity::generate(&mut OsRng), &fake_link).await.map(|_| ());

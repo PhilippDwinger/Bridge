@@ -32,7 +32,6 @@ pub mod blocklist;
 pub mod error;
 pub mod federation;
 pub mod log;
-pub mod merkle;
 pub mod names;
 pub mod retire;
 pub mod state;
@@ -43,6 +42,8 @@ pub use backup::Backup;
 pub use blocklist::{BlockEntry, Blocklist, Blocklists};
 /// Agent cards live in the core (the SDK checks them too, docs/10 §3).
 pub use bridge_core::agent::{Agent, Scope};
+/// The Merkle tree lives in the core (the SDK checks join anchors with it, ADR 0032); `bridge_net::merkle` stays.
+pub use bridge_core::merkle;
 pub use error::{NetError, NetResult};
 pub use federation::Federation;
 pub use log::{

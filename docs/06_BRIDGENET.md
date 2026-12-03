@@ -133,13 +133,19 @@ mit je max. 8 Adressen, kaputte Einträge werden ignoriert, dieselbe ID kann meh
   Einen gleichnamigen Fälscher (derselbe Instanzname) verhindert das nicht; er scheitert wie jede Lüge am Pin.
 - **Erster Kontakt** (`--join-net` mit einem Link mit `node` + `tls`, §7): Solange der Knoten noch kein Log hat, holt
   er es zuerst vom Empfänger des Links im LAN (gepinnt), dann über `gw`. Der Pin wird mit der Mitgliedschaft im
-  Daten-Ordner gespeichert. Der Vertrauensanker bleibt die Netz-ID (Eintrag 0).
+  Daten-Ordner gespeichert. Der Vertrauensanker ist die Netz-ID (Eintrag 0) und – wenn der Link `head` hat (§7,
+  *Teil 37*) – der Beitritts-Anker: Er wird ebenso mit der Mitgliedschaft gespeichert; ein bezeugter Kopf der Quelle,
+  der kleiner ist als der Anker, wird gar nicht erst geladen, und noch vor dem Abspielen müssen die ersten Einträge
+  genau die Wurzel des Ankers ergeben – sonst gilt der Kopf als abgelehnt (die Quelle pausiert einige Runden, §5); ein
+  Log, das nicht mit den Einträgen des Ankers beginnt, ist ein anderes Log und kommt als Warnung ins Log des Knotens.
+  Ohne `head` lädt der Knoten wie bisher und schreibt eine Warnung in sein Log.
 - **Clients** (SDK): `Client::connect_auto(identität, NodeAddress { node, tls, url }, optionen)` und
   `Client::join(identität, link)`: Mit `tls` wird zuerst im LAN gesucht (mDNS, bis 2 s, endet sobald der Knoten
   gesehen wurde, plus 300 ms für weitere Ankündigungen derselben ID), jede gefundene Adresse (max. 8) mit genau diesem
   Pin probiert (je max. 5 s): Der Knoten muss seine Karte mit der erwarteten ID **und** genau diesem `tls` zeigen,
   dazu eine gültige `info`. Sonst die Internet-Adresse. Alles danach (Login, Log-Prüfung beim Beitritt, Umschläge)
-  ist auf beiden Wegen gleich. `Client::via_lan()` sagt, welcher Weg es ist. `Client::new` + `connect` bleiben wie
+  ist auf beiden Wegen gleich (auch die Prüfung des Beitritts-Ankers, §7). `Client::via_lan()` sagt, welcher Weg es
+  ist. `Client::new` + `connect` bleiben wie
   bisher (nur die angegebene Adresse).
 
 ## 3. Aussagen eines Netzes
@@ -385,8 +391,9 @@ Alle sind Aussagen nach 04 §3 mit `net` = Netz-ID. `exp` ist zugleich das Ablau
       - Eine Zeile, die sich nicht speichern ließ (Fehler der Datenbank), bleibt im Speicher (höchstens 64) und wird
         bei jedem weiteren Speichern und in jedem Folge-Takt erneut versucht (vorher nur eine Warnung).
     - **Erster Kontakt** (Knoten ohne Log): prüft ebenso die Übergangs-Köpfe aller Wechsel im geladenen Log (die
-      letzten 64; Quelle, dann die anderen Start-Adressen). Sein Vertrauensanker bleibt die Netz-ID: Wer die Wörter
-      hat, kann einem ganz neuen Knoten ein ganz anderes Log ab Eintrag 0 zeigen (§10).
+      letzten 64; Quelle, dann die anderen Start-Adressen). Sein Vertrauensanker ist die Netz-ID und – mit `head` im
+      Link (§7, *Teil 37*) – der Beitritts-Anker: Ohne ihn kann, wer die Wörter hat, einem ganz neuen Knoten ein ganz
+      anderes Log ab Eintrag 0 zeigen (§10).
   - **Not-Wiederherstellung** (*nach Prüfung 4*, ADR 0012): Ist das Manifest j **allein vom Hauptschlüssel** signiert
     und ändert es die Log-Regeln, zählt für seinen Übergangs-Kopf (Größe genau j + 1) statt `witness_threshold`
     Zeugen-Signaturen auch **ein gültiges `cosign` des Hauptschlüssels** (Aussteller = Netz-ID, für genau diesen Kopf,
@@ -490,15 +497,30 @@ selben Ergebnis.
 
 ## 7. Beitritt
 - **Einladungslink**:
-  `bridge4://join?net=<netz-id>&gw=<url-kodierte Empfänger-URL>&code=<code>&node=<empfänger-id>&tls=<pin>`
+  `bridge4://join?net=<netz-id>&gw=<url-kodierte Empfänger-URL>&code=<code>&node=<empfänger-id>&tls=<pin>&head=<größe>.<wurzel>`
   - `code` nur bei `invite`.
   - `node` (optional): ID des Empfängers. Der Client pinnt sie von Anfang an (auch über das Internet) – ein Knoten mit
     anderer ID wird abgelehnt. Nicht die Netz-ID.
   - `tls` (optional, **nur zusammen mit `node`**): Base64url(SHA-256) des TLS-Zertifikats des Empfängers (genau 32
     Byte, kanonisch, §2). Dann sucht der Client den Empfänger zuerst im LAN (nach `node`) und verbindet sich nur mit
     diesem Zertifikat – im selben WLAN geht der Beitritt so auch ohne Internet; `gw` bleibt der Ersatzweg.
+  - `head` (optional, **Beitritts-Anker**, *Teil 37*, ADR 0032): Größe und Merkle-Wurzel (§5) der ersten Einträge
+    des echten Logs – `<größe>` dezimal von 1 bis 2^32 ohne führende Nullen, `<wurzel>` Base64url von genau 32 Byte
+    (kanonisch). Wer mit dem Link beitritt (Knoten mit `--join-net`, jedes SDK), prüft beim ersten Laden: das Log hat
+    mindestens diese Größe, und seine ersten `<größe>` Einträge ergeben genau diese Wurzel (Ablauf unten, Schritt 2).
+    Die Netz-ID mit den 24 Wörtern reicht dann nicht mehr, einem ganz neuen Knoten oder Client ein anderes Log ab
+    Eintrag 0 zu zeigen: Der Fälscher müsste das echte Log bis zum Anker übernehmen. Fehlt `head` (alte Links,
+    Wiederherstellung), geht der Beitritt wie bisher, aber der Beitretende schreibt eine Warnung in sein Log.
+  - Woher der Anker kommt: `net create` nimmt die Wurzel der Einträge, die es selbst ins Log schreibt;
+    `net invite` und BridgeControll („Einladen“, „Neuer Link“) den neuesten bezeugten Kopf des Owner-Knotens
+    (`GET …/head` an dieselbe Adresse, deren Karte gerade geprüft wurde; geprüft wird die Form: Aussage `head` dieses
+    Netzes). Mehr Prüfung bringt dort nichts: Wer den Owner-Knoten beherrscht, bestimmt den ganzen Link; ein falscher
+    Anker lässt Beitritte nur scheitern (fail closed). Hat der Owner-Knoten noch keinen bezeugten Kopf (direkt nach dem
+    Start), fehlt `head`. Der Melde-Beitritt des BridgeControll-Browsers (offene Netze) setzt keinen Anker: Sein
+    Empfänger stammt aus dem Log, das der eigene Knoten schon geprüft hat, und ist per `node` gepinnt; ein Kopf des
+    eigenen Knotens könnte dem Log dieses Empfängers voraus sein und den Beitritt scheitern lassen.
   - Streng: jeder Schlüssel höchstens einmal, max. 8 Parameter, max. 1.024 Zeichen, unbekannte Schlüssel werden
-    übergangen.
+    übergangen. Der längste mögliche Link (Adresse mit 200 Zeichen, Code, `node`, `tls`, `head`) passt hinein.
   - `net create` zeigt einen Link mit `node` (ohne `tls`, der Knoten läuft da noch nicht); `net invite` holt die
     geprüfte Karte des Owner-Knotens (`/v4/info`, ID wie in `admin-key.json`) und setzt `node` und – wenn die Karte
     `tls` hat, der Knoten also mit `--lan` läuft – `tls`.
@@ -515,6 +537,12 @@ selben Ergebnis.
      (ohne `bridge-net`) prüft außerdem, dass der Empfänger im Genesis-Manifest steht oder ein `gateway`-Siegel
      (Stufe ≥ 2) des Hauptschlüssels bzw. eines vom Hauptschlüssel delegierten Admins hat (erste 4.096 Einträge;
      Widerrufe und Ablauf prüfen die Knoten, die das ganze Log abspielen).
+     **Beitritts-Anker** (`head` = Größe m, Wurzel r; vor allem anderen in diesem Schritt): Der Empfänger muss ein Log
+     von mindestens m Einträgen melden (`size`). Sind die m Einträge unter den gelesenen k, müssen die ersten m genau r
+     ergeben. Sonst (m > k, großes Netz) holt der Client `POST /v4/net/{netz}/consistency` `{"from":k,"to":m}` und prüft,
+     dass der Baum der k gelesenen Einträge ein Anfang des Baums (m, r) ist (RFC 9162 §2.1.4) – ein Empfänger mit
+     kürzerem Log kann den Nachweis nicht liefern. Alle SDKs prüfen genau so (Testvektoren `merkle` und `anchor`,
+     10 §2.2); ohne `head` warnen sie.
   3. Challenge holen mit Body `{"for":"join"}` (dann trägt das Rätsel mindestens `join.pow_bits` des Manifests),
      dann `POST /v4/net/join`: `rq` mit `op:"join"`, `body:{"challenge","card","code"?,"pow"?}`.
 - Der Empfänger prüft billig zuerst: er ist selbst Empfänger → `rq` (für ihn, frisch) → Challenge einmalig → PoW
@@ -663,10 +691,21 @@ ohne Netz kennt keinen dieser Endpunkte (404); ein Knoten, der sein Log noch lä
     nicht genommen (fail closed, wie die 64 gemerkten Regel-Wechsel).
   - Der erste Kontakt (Knoten ohne Log) lädt das Log von seiner Start-Adresse ohne Vorprüfung (der Vertrauensanker
     entsteht erst mit Eintrag 0); er läuft außerhalb jeder Sperre, eine böse Start-Adresse kostet nur Bandbreite.
+    *Teil 37*: Mit Beitritts-Anker (§7) wird ein Kopf kleiner als der Anker gar nicht erst geladen.
 - **Grenzen nach Prüfung 5**:
   - Erster Kontakt: Der Vertrauensanker ist nur die Netz-ID. Wer die 24 Wörter hat, kann einem ganz neuen Knoten ein
-    ganz anderes Log ab Eintrag 0 zeigen (die Übergangs-Köpfe schützen nur Knoten, die schon folgen). Abhilfe später:
-    beim Beitritt zusätzlich die ID des Empfängers (`node` im Link) oder einen bezeugten Kopf als Anker prüfen.
+    ganz anderes Log ab Eintrag 0 zeigen (die Übergangs-Köpfe schützen nur Knoten, die schon folgen).
+    *Gelöst in Teil 37* (ADR 0032) für Links mit Beitritts-Anker (`head`, §7): Knoten und alle SDKs prüfen, dass das
+    Log mit genau den Einträgen bis zum Anker beginnt. Was bleibt:
+    - Links ohne `head` (alte Links, `backup restore`, Owner-Knoten ohne bezeugten Kopf) – nur die Netz-ID, mit Warnung.
+    - Der Anker ist so alt wie der Link. Ein Knoten prüft alles danach wie beim Folgen (Kopf bezeugt nach den Regeln
+      des echten Anfangs, Übergangs-Köpfe) – ein erfundenes Ende braucht mehr als die Wörter. Clients prüfen keine
+      Zeugen: Ein Empfänger, der die Wörter hat, kann einem neuen Client nach dem Anker weiter Einträge erfinden (z. B.
+      ein Siegel für sich selbst). Dagegen hilft `node` im Link (jeder Einladungslink hat es): dann muss er auch den
+      Schlüssel des Owner-Knotens haben.
+    - Der Anker vom Owner-Knoten wird nur in der Form geprüft (§7): Wer den Owner-Knoten oder den Weg dorthin
+      (`--node` über `http://`) beherrscht, kann einen falschen Anker setzen – er bestimmt dann aber auch sonst den
+      Link.
   - Der erste Kontakt prüft nur die Übergangs-Köpfe der letzten 64 Wechsel; ältere Wechsel (und ihre Köpfe) behält
     niemand. Ein Folgender, der mehr als 64 Wechsel auf einmal überquert, nimmt den Kopf nicht (fail closed).
   - Übergangs-Köpfe gibt es erst ab dieser Version: ein Log, das vorher Wechsel hatte, hat für sie keine gespeicherten

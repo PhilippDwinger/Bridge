@@ -1,5 +1,6 @@
 //! Join links (docs/06 §7):
-//! `bridge4://join?net=<net id>&gw=<url-encoded gateway URL>&code=<invite code>&node=<gateway id>&tls=<pin>`.
+//! `bridge4://join?net=<net id>&gw=<url-encoded gateway URL>&code=<invite code>&node=<gateway id>&tls=<pin>`
+//! `&head=<size>.<root>`.
 //!
 //! One format for everybody (S5): the node program reads it for `--join-net`, the SDKs for `Client::join`, the CLI
 //! prints it. Parsing is strict and bounded: at most 1024 characters, every key at most once, the network ID in
@@ -10,11 +11,18 @@
 //! Base64url SHA-256 of the gateway's TLS certificate from its signed key card - with both, a client looks for the
 //! gateway in the LAN first and connects with exactly that certificate. `tls` needs `node` (the LAN is searched by
 //! node ID), `node` alone is fine (pinning over the Internet).
+//!
+//! Join anchor (docs/06 §7, ADR 0032): `head` is the size and Merkle root of the first entries of the network's real
+//! log. Whoever joins checks that the log starts with exactly these entries - with the 24 words alone nobody can show
+//! a brand-new node or client another log from entry 0 any more. Links without `head` stay valid (with a warning).
+
+use std::fmt;
 
 use crate::encoding::{b64, b64_fixed};
 use crate::error::{CoreError, CoreResult};
 use crate::id::Id;
 use crate::keys::check_url;
+use crate::merkle::{self, Hash, MAX_TREE_SIZE};
 
 /// Prefix of every join link.
 pub const JOIN_PREFIX: &str = "bridge4://join?";
@@ -38,6 +46,49 @@ pub struct JoinLink {
     pub node: Option<Id>,
     /// TLS pin of the gateway for the LAN: SHA-256 of its certificate (the `tls` field of its key card).
     pub tls: Option<[u8; 32]>,
+    /// Join anchor: the first entries of the network's log (checked on the first load).
+    pub head: Option<LogAnchor>,
+}
+
+/// A join anchor (docs/06 §7, ADR 0032): the size and the RFC 6962 root of the first entries of a network's log.
+/// Text form `<size>.<root>`: the size in decimal (1 to 2^32, no leading zeros), the root as canonical Base64url.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogAnchor {
+    /// Number of entries (1 to 2^32).
+    pub size: u64,
+    /// Merkle root of the first `size` entries.
+    pub root: Hash,
+}
+
+impl LogAnchor {
+    /// Parses `<size>.<root>` (strict, see the type).
+    pub fn parse(text: &str) -> CoreResult<Self> {
+        let bad = || CoreError::format("join link: head must be <size>.<root>");
+        let (size, root) = text.split_once('.').ok_or_else(bad)?;
+        // At most 10 digits (2^32 has 10), no sign, no leading zero: one spelling per anchor.
+        if size.is_empty() || size.len() > 10 || size.starts_with('0') || !size.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(bad());
+        }
+        let size: u64 = size.parse().map_err(|_| bad())?;
+        if size > MAX_TREE_SIZE {
+            return Err(bad());
+        }
+        let root = b64_fixed::<32>(root, "join link: head root")?;
+        Ok(Self { size, root })
+    }
+
+    /// The anchor over the leaf hashes of the first entries of a log (`None` for none: there is no empty anchor).
+    #[must_use]
+    pub fn of_leaves(leaves: &[Hash]) -> Option<Self> {
+        let size = u64::try_from(leaves.len()).ok().filter(|size| (1..=MAX_TREE_SIZE).contains(size))?;
+        Some(Self { size, root: merkle::root(leaves) })
+    }
+}
+
+impl fmt::Display for LogAnchor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.size, b64(&self.root))
+    }
 }
 
 /// Checks an invite code: 4-64 characters of `A-Z`, `a-z`, `0-9` and `-`.
@@ -58,7 +109,7 @@ impl JoinLink {
             .trim()
             .strip_prefix(JOIN_PREFIX)
             .ok_or_else(|| CoreError::format(format!("join link: must start with {JOIN_PREFIX}")))?;
-        let (mut net, mut gateway, mut code, mut node, mut tls) = (None, None, None, None, None);
+        let (mut net, mut gateway, mut code, mut node, mut tls, mut head) = (None, None, None, None, None, None);
         for (count, pair) in query.split('&').enumerate() {
             if count >= MAX_PARAMS {
                 return Err(CoreError::format("join link: too many parameters"));
@@ -70,6 +121,7 @@ impl JoinLink {
                 "code" => &mut code,
                 "node" => &mut node,
                 "tls" => &mut tls,
+                "head" => &mut head,
                 _ => continue,
             };
             if slot.replace(percent_decode(value)?).is_some() {
@@ -90,7 +142,8 @@ impl JoinLink {
         if tls.is_some() && node.is_none() {
             return Err(CoreError::format("join link: tls needs node"));
         }
-        Ok(Self { net, gateway, code, node, tls })
+        let head = head.map(|head| LogAnchor::parse(&head)).transpose()?;
+        Ok(Self { net, gateway, code, node, tls, head })
     }
 
     /// The link as text.
@@ -108,6 +161,9 @@ impl JoinLink {
         if let Some(tls) = &self.tls {
             link.push_str("&tls=");
             link.push_str(&b64(tls));
+        }
+        if let Some(head) = &self.head {
+            link.push_str(&format!("&head={head}"));
         }
         link
     }
@@ -165,6 +221,7 @@ mod tests {
             code: None,
             node: None,
             tls: None,
+            head: None,
         };
         let text = link.to_link();
         assert!(
@@ -189,6 +246,7 @@ mod tests {
             code: Some("K7Q2-M9XA-TT3P".into()),
             node: Some(gateway.clone()),
             tls: Some(pin),
+            head: None,
         };
         let text = link.to_link();
         assert!(text.ends_with(&format!("&node={gateway}&tls={}", b64(&pin))), "{text}");
@@ -196,8 +254,13 @@ mod tests {
         let pinned_only = JoinLink { tls: None, code: None, ..link.clone() };
         assert_eq!(JoinLink::parse(&pinned_only.to_link())?, pinned_only, "node alone pins over the Internet");
         // The longest possible link still fits: a 200-character address with as many escaped bytes as an address can
-        // have (only `/` and `:` need escapes), code, node and pin.
-        let long = JoinLink { gateway: format!("http://a:1{}", "/a".repeat(95)), code: Some("a".repeat(64)), ..link };
+        // have (only `/` and `:` need escapes), code, node, pin and the largest anchor.
+        let long = JoinLink {
+            gateway: format!("http://a:1{}", "/a".repeat(95)),
+            code: Some("a".repeat(64)),
+            head: Some(LogAnchor { size: MAX_TREE_SIZE, root: [0xff; 32] }),
+            ..link
+        };
         assert!(long.to_link().len() <= MAX_LINK_CHARS, "{}", long.to_link().len());
         assert_eq!(JoinLink::parse(&long.to_link())?, long);
 
@@ -218,6 +281,53 @@ mod tests {
             format!("{base}&node={}", net()),                            // the network key is no gateway
         ] {
             assert!(JoinLink::parse(&bad).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    /// Teil 37: the join anchor `head=<size>.<root>` round-trips and has exactly one spelling.
+    #[test]
+    fn anchor_roundtrips_and_is_strict() -> CoreResult<()> {
+        let leaves: Vec<Hash> = (0..5u8).map(|i| merkle::leaf_hash(&[i])).collect();
+        let anchor = LogAnchor::of_leaves(&leaves).ok_or_else(|| CoreError::format("no anchor"))?;
+        assert_eq!((anchor.size, anchor.root), (5, merkle::root(&leaves)));
+        assert_eq!(LogAnchor::of_leaves(&[]), None, "there is no anchor for an empty log");
+        let link = JoinLink {
+            net: net(),
+            gateway: "https://a.example".into(),
+            code: None,
+            node: None,
+            tls: None,
+            head: Some(anchor),
+        };
+        let text = link.to_link();
+        assert!(text.ends_with(&format!("&head=5.{}", b64(&anchor.root))), "{text}");
+        assert_eq!(JoinLink::parse(&text)?, link);
+        assert_eq!(LogAnchor::parse(&anchor.to_string())?, anchor);
+        assert_eq!(LogAnchor::parse(&format!("4294967296.{}", b64(&anchor.root)))?.size, MAX_TREE_SIZE);
+
+        let root = b64(&anchor.root);
+        let base = format!("bridge4://join?net={}&gw=https%3A%2F%2Fa.example", net());
+        for bad in [
+            format!("0.{root}"),               // no empty anchor
+            format!("05.{root}"),              // leading zero
+            format!("4294967297.{root}"),      // beyond the largest tree
+            format!("99999999999.{root}"),     // too many digits
+            format!("-5.{root}"),              // sign
+            format!("+5.{root}"),              // sign
+            format!(" 5.{root}"),              // space (decoded: not printable ASCII)
+            format!("5{root}"),                // no dot
+            format!(".{root}"),                // no size
+            "5.".to_owned(),                   // no root
+            format!("5.{}", &root[..42]),      // 31 bytes
+            format!("5.{root}A"),              // 33 bytes
+            format!("5.{root}="),              // padding is not canonical
+            format!("5.5.{root}"),             // two dots
+            format!("5.{}", b64(&[1u8; 16])),  // 16 bytes
+            format!("5.{root}&head=5.{root}"), // twice
+            format!("0x5.{root}"),             // hex
+        ] {
+            assert!(JoinLink::parse(&format!("{base}&head={bad}")).is_err(), "{bad}");
         }
         Ok(())
     }

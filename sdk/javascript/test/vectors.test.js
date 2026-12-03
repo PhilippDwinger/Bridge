@@ -7,8 +7,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import {
-  Agent, BridgeError, Content, Envelope, Identity, JoinLink, KeyCard, Puzzle, SignedRequest, Statement, b64, b64Var,
-  base32, canonicalText, checkFederation, parseStrict,
+  Agent, BridgeError, Content, Envelope, Identity, JoinLink, KeyCard, LogAnchor, Puzzle, SignedRequest, Statement,
+  Untrusted, anchorHolds, b64, b64Var, base32, canonicalText, checkFederation, leafHash, merkleRoot, parseStrict,
+  verifyConsistency,
 } from '../bridge4.js';
 import * as crypto from '../src/crypto.js';
 import { fromHex, hex, utf8 } from '../src/encoding.js';
@@ -135,8 +136,33 @@ test('join links', () => {
     const link = JoinLink.parse(c.link);
     assert.deepEqual([link.net, link.gateway, link.code, link.node, link.tls ? b64(link.tls) : null],
       [c.net, c.gateway, c.code, c.node, c.tls]);
+    assert.deepEqual(link.head ? { size: link.head.size, root: b64(link.head.root) } : null, c.head);
+    if (link.head) assert.ok(c.link.endsWith(`&head=${link.head}`));
   }
   for (const text of V.links.invalid) throws(() => JoinLink.parse(text), text);
+});
+
+test('merkle roots and consistency proofs', () => {
+  const leaves = V.merkle.entries.map((entry) => leafHash(b64Var(entry, 'entry', 1024)));
+  assert.deepEqual(leaves.map(b64), V.merkle.leaves);
+  V.merkle.roots.forEach((root, size) => assert.equal(b64(merkleRoot(leaves.slice(0, size))), root, `${size}`));
+  for (const c of V.merkle.consistency) {
+    const proof = c.proof.map((item) => b64Var(item, 'proof', 32));
+    const valid = verifyConsistency(c.from, c.to, b64Var(c.root_from, 'r', 32), b64Var(c.root_to, 'r', 32), proof);
+    assert.equal(valid, c.valid, c.why);
+  }
+});
+
+// Teil 37: the anchor holds for the real, grown log and for nothing else (forged, shortened, bad proofs).
+test('join anchor', () => {
+  for (const c of V.anchor) {
+    const anchor = LogAnchor.parse(c.anchor);
+    const leaves = c.entries.map((entry) => leafHash(b64Var(entry, 'entry', 1024)));
+    const proof = c.proof.map((item) => b64Var(item, 'proof', 32));
+    const check = () => anchorHolds(anchor, leaves, c.log_size, proof);
+    if (c.valid) check();
+    else assert.throws(check, Untrusted, c.why);
+  }
 });
 
 test('agent statements', () => {

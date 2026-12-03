@@ -4,6 +4,7 @@ received envelope is verified with the sender's (self-certifying) card and opene
 answers are size-limited and parsed strictly."""
 
 import collections
+import logging
 import os
 import time
 import urllib.error
@@ -16,7 +17,8 @@ from .envelope import Envelope
 from .errors import BridgeError, NodeError, Untrusted
 from .jsonc import canonical, parse_strict
 from .keys import Identity, KeyCard, check_id
-from .link import JoinLink
+from . import merkle
+from .link import JoinLink, LogAnchor
 from .pow import Puzzle
 from .request import SignedRequest
 from .statement import Statement
@@ -27,6 +29,7 @@ SEEN_MEMORY = 100_000
 HOME_LIFETIME_MS = 30 * 24 * 3600 * 1000 - 60_000
 JOIN_CHECK_MAX_ENTRIES = 4096
 MAX_PENDING_ACKS = 1000
+LOG = logging.getLogger("bridge4")
 
 
 def now_ms() -> int:
@@ -163,14 +166,15 @@ class Client:
 
     @classmethod
     def join(cls, identity: Identity, link: str) -> "Client":
-        """Joins a network with a join link: checks the gateway belongs to the network (info, genesis, log), solves the
-        proof of work, presents the invite code, checks the membership and logs in."""
+        """Joins a network with a join link: checks the gateway belongs to the network (info, the join anchor ``head``
+        of the link, genesis, log), solves the proof of work, presents the invite code, checks the membership and logs
+        in. A link without ``head`` still works, with a warning on the logger ``bridge4``."""
         parsed = JoinLink.parse(link)
         client = cls(identity, parsed.gateway, parsed.node)
         node = client._fetch_info()
         if client.net != parsed.net:
             raise Untrusted("the gateway belongs to another network")
-        client._check_gateway_in_log(parsed.net, node.id)
+        client._check_gateway_in_log(parsed.net, node.id, parsed.head)
         challenge = client._post("/v4/auth/challenge", {"for": "join"})
         body = {"challenge": challenge.get("challenge"), "card": client.card.to_value()}
         if parsed.code is not None:
@@ -188,25 +192,48 @@ class Client:
         client.expected_node = node.id
         return client.connect()
 
-    def _check_gateway_in_log(self, net: str, node: str) -> None:
-        entries = []
-        position = 0
+    def _check_gateway_in_log(self, net: str, node: str, anchor) -> None:
+        entries, leaves = [], []
+        position = reported = 0
         while position < JOIN_CHECK_MAX_ENTRIES:
             page = self._post(f"/v4/net/{net}/log", {"from": position, "max": 256})
+            size = page.get("size")
+            size = size if isinstance(size, int) and not isinstance(size, bool) and size >= 0 else None
+            reported = max(reported, size or 0)
             listed = page.get("entries") or []
             if not isinstance(listed, list) or not listed or len(listed) > 256:
                 break
             for item in listed:
                 position += 1
+                data = b64_var(item, "entry", 64 * 1024)
+                leaves.append(merkle.leaf_hash(data))  # every entry, garbage too: the tree hashes the exact bytes
                 try:
-                    entries.append(Statement.parse(b64_var(item, "entry", 64 * 1024)))
+                    entries.append(Statement.parse(data))
                 except BridgeError:
                     if position == 1:
                         raise Untrusted("network log: entry 0 is not a statement") from None
-            size = page.get("size")
-            if isinstance(size, int) and position >= size:
+            if size is not None and position >= size:
                 break
+        if anchor is not None:
+            log_size = max(reported, position)
+            proof = []
+            if anchor.size > position and log_size >= anchor.size and position > 0:
+                proof = self._consistency(net, position, anchor.size)
+            anchor_holds(anchor, leaves, log_size, proof)
+        else:
+            LOG.warning("joining %s without a join anchor: the join link has no head, so only the network ID anchors "
+                        "the log (docs/06 §7)", net)
         gateway_in_log(net, node, entries)
+
+    def _consistency(self, net: str, start: int, end: int) -> list:
+        """The gateway's consistency proof between the trees of sizes ``start`` and ``end`` (form only)."""
+        answer = self._post(f"/v4/net/{net}/consistency", {"from": start, "to": end})
+        proof = answer.get("proof")
+        if not isinstance(proof, list):
+            raise Untrusted("network log: the gateway has no consistency proof up to the join anchor")
+        if len(proof) > merkle.MAX_PROOF_HASHES:
+            raise Untrusted("network log: consistency proof too long")
+        return [b64_fixed(item, "consistency proof", 32) for item in proof]
 
     # --- agents -------------------------------------------------------------------------------------------------
 
@@ -422,6 +449,23 @@ def check_federation(value, net: str, master: KeyCard, peer: str, now: int) -> b
         return True
     except BridgeError:
         return False
+
+
+def anchor_holds(anchor: LogAnchor, leaves, log_size: int, proof) -> None:
+    """What a client checks against the join anchor of a link (docs/06 §7, step 2; test vectors ``anchor``):
+    ``leaves`` are the leaf hashes of the first entries read, ``log_size`` the log size the gateway reported. The log
+    must have at least ``anchor.size`` entries; if the anchor lies within the entries read, the first ``anchor.size``
+    must give exactly its root, otherwise ``proof`` must show the tree of the entries read is a prefix of the anchor's
+    tree."""
+    read = len(leaves)
+    if max(log_size, read) < anchor.size:
+        raise Untrusted("network log: shorter than the anchor of the join link")
+    if anchor.size <= read:
+        holds = merkle.root(leaves[:anchor.size]) == anchor.root
+    else:
+        holds = read > 0 and merkle.verify_consistency(read, anchor.size, merkle.root(leaves), anchor.root, proof)
+    if not holds:
+        raise Untrusted("network log: does not start with the entries of the join link's anchor")
 
 
 def gateway_in_log(net: str, node: str, entries) -> None:
