@@ -917,6 +917,14 @@ pub fn login_credential_account(data_dir: &Path, net: &Id, credential: &[u8]) ->
     }))
 }
 
+/// The state of an account (docs/11 §9.3: name, devices, allowed websites, version) in the copy of the node in
+/// `data_dir` - `None` if the node does not hold it. Read while the node runs.
+pub fn login_account_state(data_dir: &Path, net: &Id, account: &str) -> Result<Option<Value>, String> {
+    let store = open_existing(data_dir)?;
+    let state = store.login_account(net.as_str(), account).map_err(|e| format!("Datenbank: {e}"))?;
+    Ok(state.and_then(|(state, _)| serde_json::from_str(&state).ok()))
+}
+
 /// The key cards the node in `data_dir` knows for `ids` (from logins and exchanged `home` entries), for names in
 /// BridgeControll's member list. Unknown IDs are left out; at most 1,024 IDs are looked up.
 pub fn known_cards(data_dir: &Path, ids: &[Id]) -> Result<Vec<KeyCard>, String> {

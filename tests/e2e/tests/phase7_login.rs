@@ -3,8 +3,8 @@
 //! register, log in, recover, the copies, one login node only, the switch, app tokens and the frame's login script.
 
 use bridge_core::encoding::b64;
-use bridge_core::login::{account_id, app_user, recovery_hash};
-use bridge_core::{Draft, Id, Identity, Role, Statement};
+use bridge_core::login::{account_id, recovery_hash};
+use bridge_core::{Draft, Identity, Role, Statement};
 use bridge_net::{Category, JoinMode, Name, NameKind, Seal, Services};
 use bridge_node::admin::YEAR_MS;
 use bridge_sdk::AppDraft;
@@ -16,7 +16,7 @@ use serde_json::json;
 
 mod login_common;
 
-use login_common::{Entrance, Passkey, code, copy_node, e, login_node};
+use login_common::{Entrance, Passkey, code, copy_node, e, login_node, name_app};
 
 type TestResult = Result<(), String>;
 
@@ -81,15 +81,11 @@ async fn accounts_register_log_in_recover_and_reach_every_storage_node() -> Test
     assert_ne!(a.assert(&forged, 6).await?.0, 200, "signed with another key");
     assert_eq!(a.assert(&Passkey::new(5), 1).await?.0, 403, "unknown passkey");
 
-    // App tokens: one user ID per app.
+    // App tokens only for a website the account allowed (docs/11 §20; allowing, one user ID per website: phase9_consent).
     let session = logged["session"].as_str().unwrap_or_default().to_owned();
-    let (shop, blog) = (Identity::generate(&mut OsRng), Identity::generate(&mut OsRng));
-    let (status, token) = a.post("app", &json!({"session": session, "app": shop.id().as_str()})).await?;
-    assert_eq!(status, 200, "{token}");
-    let account_id_parsed = Id::parse(&account).map_err(e)?;
-    assert_eq!(token["user"], json!(app_user(&account_id_parsed, shop.id()).to_string()));
-    let (_, other) = a.post("app", &json!({"session": session, "app": blog.id().as_str()})).await?;
-    assert_ne!(token["user"], other["user"], "no tracking across apps");
+    let shop = Identity::generate(&mut OsRng);
+    let (status, refused) = a.post("app", &json!({"session": session, "app": shop.id().as_str()})).await?;
+    assert_eq!((status, refused["error"].clone()), (403, json!("CONSENT_NEEDED")), "{refused}");
     let mut tampered = session.clone();
     tampered.replace_range(10..11, if &tampered[10..11] == "A" { "B" } else { "A" });
     assert_ne!(a.post("app", &json!({"session": tampered, "app": shop.id().as_str()})).await?.0, 200);
@@ -228,13 +224,18 @@ async fn server_code_gets_the_user_of_a_valid_app_token_only() -> TestResult {
     apps.owner_at(host).await?.publish_folder(&app, folder.path(), &draft).await.map_err(e)?;
     served(&format!("{}/app/{}/", host.url, app.id()), b"<!doctype html><h1>Wer?</h1>").await?;
 
+    let other_app = Identity::generate(&mut OsRng);
+    name_app(&apps.net, &apps.owner(), &app, "wer", host.id()).await?;
+    name_app(&apps.net, &apps.owner(), &other_app, "anders", host.id()).await?;
     let (_a, a) = login_node(&apps.net, "a.tail1234.ts.net", false).await?;
-    let (status, made) = a.post("register", &a.register_body("Gast", &Passkey::new(40), &code(40)).await?).await?;
+    let guest = Passkey::new(40);
+    let (status, made) = a.post("register", &a.register_body("Gast", &guest, &code(40)).await?).await?;
     assert_eq!(status, 200, "{made}");
     let session = made["session"].as_str().unwrap_or_default();
+    a.allow(session, app.id().as_str(), "wer", &guest).await?;
+    a.allow(session, other_app.id().as_str(), "anders", &guest).await?;
     let (_, token) = a.post("app", &json!({"session": session, "app": app.id().as_str()})).await?;
     let token = token["token"].as_str().unwrap_or_default().to_owned();
-    let other_app = Identity::generate(&mut OsRng);
     let (_, foreign) = a.post("app", &json!({"session": session, "app": other_app.id().as_str()})).await?;
     let foreign = foreign["token"].as_str().unwrap_or_default().to_owned();
 

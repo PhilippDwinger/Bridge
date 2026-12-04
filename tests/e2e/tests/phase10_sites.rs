@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 mod login_common;
 
-use login_common::{Passkey, code, e, login_node};
+use login_common::{Passkey, code, e, login_node, name_app};
 
 type TestResult = Result<(), String>;
 
@@ -52,11 +52,16 @@ async fn a_site_cannot_act_in_the_name_of_a_user_on_another_site() -> TestResult
     let (a, b) = (&sites[0], &sites[1]);
 
     // One visitor logs in once; the frame of each site gets the token of THAT site (docs/11 §9.4).
+    name_app(&apps.net, &apps.owner(), a, "seite-a", host.id()).await?;
+    name_app(&apps.net, &apps.owner(), b, "seite-b", host.id()).await?;
     let (_login, entrance) = login_node(&apps.net, "a.tail1234.ts.net", false).await?;
-    let (status, made) =
-        entrance.post("register", &entrance.register_body("Gast", &Passkey::new(41), &code(41)).await?).await?;
+    let guest = Passkey::new(41);
+    let (status, made) = entrance.post("register", &entrance.register_body("Gast", &guest, &code(41)).await?).await?;
     assert_eq!(status, 200, "{made}");
     let session = made["session"].as_str().unwrap_or_default().to_owned();
+    // The visitor allowed both sites (docs/11 §20).
+    entrance.allow(&session, a.id().as_str(), "seite-a", &guest).await?;
+    entrance.allow(&session, b.id().as_str(), "seite-b", &guest).await?;
     let mut tokens = Vec::new();
     for app in [a, b] {
         let (status, token) = entrance.post("app", &json!({"session": session, "app": app.id().as_str()})).await?;

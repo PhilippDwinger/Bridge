@@ -262,7 +262,7 @@ fremdes Konto übernehmen (`bridge-core::login`):
   `webauthn.create` für den neuen Passkey) → `recover` + Sitzung.
 - `POST /v4/login/app` `{session, app}` → **App-Zeichen**: vom Knoten signierte Aussage `t:"login"`,
   `{app, user:H(account,app), name}`, höchstens 1 h. Zeichen gehen als Base64url ihrer kanonischen Bytes über die
-  Leitung.
+  Leitung. *Seit Teil 39* nur für eine Website, der das Konto zugestimmt hat (§20), sonst `403 CONSENT_NEEDED`.
 - Sitzung und App-Zeichen gelten nur, solange ihr Aussteller ein Speicher-Siegel ab Stufe 2 hat – an jedem Knoten des
   Netzes (die Sitzung von Knoten A gilt auch an Knoten B).
 - **Server-Code der App** (docs/09 §13): kommt `POST /app/<id>/api/…` mit dem Kopf `X-Bridge-Login: <App-Zeichen>`
@@ -277,7 +277,8 @@ fremdes Konto übernehmen (`bridge-core::login`):
   Ursprungs (andere Netze, Bridge-3-Server) können sie nicht aus dem Browser-Speicher lesen.
 - `postMessage` (nur vom eigenen `iframe`, nur mit dem Einmal-Geheimnis `pass` aus der Adresse des `iframe` und genau
   einem eigenen `MessagePort`, docs/07 §5a): App → Hülle `{"bridge":"login","pass":…}` (wer ist angemeldet?) oder
-  `{"bridge":"login","ask":true,"pass":…}` (Anmelde-Fenster öffnen); die Hülle antwortet **nur über den Port**
+  `{"bridge":"login","ask":true,"pass":…}` (Anmelde-Fenster öffnen; angemeldet, aber ohne Zustimmung: die Frage
+  „<Website> wants to use your Bridge Login“, §20); die Hülle antwortet **nur über den Port**
   `{"bridge":"login","user":…,"name":…,"token":…,"exp":…}` oder `{"bridge":"login","user":null}`. Dazu der
   **Speicher der Seite** (`{"bridge":"store",…,"pass":…}`, docs/07 §5a): dieselbe Hülle, derselbe Weg, nur für die App
   dieses Rahmens – nie für eine Angabe der App selbst. Ungefragt sagt die Hülle nur `{"bridge":"login","changed":true}`
@@ -633,3 +634,69 @@ der es behebt. Die Dialoge, die das betrifft, sind englisch.
   unverändert; Mitglieds-Knoten neben dem Owner-Knoten wird neu gesiegelt; Vorschau.
 - UI-Rauchtest (`tests/ui/smoke.py`): Schalter im Assistenten, Beitreten mit „LAN + Tailscale“, „Make reachable now“ in
   der Anmelde-Knoten-Auswahl.
+
+## 20. Zustimmung je Website (Teil 39, 05.12.2026, ADR 0033)
+Paddy (03.12.): Auf Website A anmelden → Website B neu laden → auch dort angemeldet; auf einem zweiten Knoten
+dieselbe Website → auch angemeldet. Lücke aus Teil 36?
+
+### 20.1 Befund
+- **Gewolltes Single-Sign-on**: ein Bridge-Login-Konto fürs ganze Netz (§9.2). Die Sitzung liegt nur im Speicher der
+  Hülle; jede Hülle holt sie beim Laden über das HttpOnly-Cookie `bl_remember` des Anmelde-Knotens zurück (§16).
+- **Teil 36 hält**: Das Skript von B bekommt nie das Geheimnis oder ein Zeichen von A (Browser-Test
+  `sdk/javascript/test/browser.test.js`), ein Zeichen von A gilt bei B nicht (`401`, e2e `phase7_login`).
+- **Nutzer-IDs je Website verschieden** schon seit §9.4 (`user = H(account, app)`): Websites können Nutzer darüber
+  nicht verknüpfen. Gleich ist nur der Anzeigename.
+- **Zweiter Knoten**: Anmelden geht nur am einen Anmelde-Knoten (§18); jeder andere Eingang führt dorthin, wo das
+  Cookie schon liegt. Passkeys hängen am Host (`<gerät>.ts.net`, RP-ID), nicht am Pfad.
+- **Die eigentliche Lücke**: Jede Website des Netzes bekam das App-Zeichen sofort, ohne dass der Nutzer gefragt
+  wurde.
+
+### 20.2 Zustimmung im Konto
+- Eine Website bekommt ein App-Zeichen erst, wenn das **Konto ihr zugestimmt hat**. Das prüft der Anmelde-Knoten
+  selbst (`login/app` → `403 CONSENT_NEEDED`), nicht nur die Hülle.
+- Zustimmung und Widerruf sind **Konto-Einträge** wie `add`/`remove` (§9.3, §14.1), signiert von einem **Passkey des
+  Kontos** (Entscheidung Paddy 05.12.: „Allow“ fragt einmal je Website den Passkey). Jeder Halter prüft sie selbst,
+  kein Knoten kann sie fälschen; sie gelten auf allen Geräten des Kontos.
+  - `allow {op, v, account, app, label, at, approval}`: `app` noch nicht erlaubt, höchstens **256** Websites je Konto
+    (`MAX_SITES`; mehr → erst eine widerrufen).
+  - `revoke {op, v, account, app, at, approval}`: `app` ist erlaubt.
+  - `label`: der Name der Website zur Zeit der Zustimmung (z. B. `shop.testnetz`, 1–100 Zeichen ohne Steuerzeichen),
+    vom Anmelde-Knoten aus seinem Zustand eingesetzt – nur zur Anzeige.
+- Konto-Zustand: neues Feld `sites` `[{app, label, at}]`; fehlt es (alte Konten), ist die Liste leer.
+- Abläufe (wie „Gerät entfernen“, §14.3; vorbereitete Einträge 2 min, im RAM, begrenzt):
+  - `POST /v4/login/allow/prepare {session, app, name}` → Challenge des `allow`-Eintrags. `name` muss jetzt auf diese
+    App zeigen (Name der Hülle), sonst `400`.
+  - `POST /v4/login/allow {session, credential_id, client_data, auth_data, signature}` → Eintrag, Antwort
+    `{name, devices, sites}`.
+  - `POST /v4/login/revoke/prepare {session, app}`, `POST /v4/login/revoke {…}` → ebenso.
+  - `POST /v4/login/devices {session}` liefert zusätzlich `sites`.
+- Knoten vor Teil 39 kennen `allow`/`revoke` nicht und könnten ein Konto danach nicht fortschreiben: alle Halter
+  (Anmelde- und Speicher-Knoten) aktualisieren; der Abgleich holt die Einträge dann nach.
+
+### 20.3 Die Hülle
+- Fragt eine Website **still** (ohne `ask`), bekommt sie ohne Zustimmung `{"bridge":"login","user":null}` – kein
+  Dialog, kein Hinweis (sie sieht „nicht angemeldet“).
+- Fragt sie mit `ask: true` und es gibt eine Sitzung ohne Zustimmung: Dialog **„<Website> wants to use your Bridge
+  Login“** mit Netz-Name, Website-Name und was sie bekommt (eine Nutzer-ID nur für diese Website und den Namen) –
+  **„Allow“** (Passkey, dann `changed` an den Rahmen: die Seite fragt neu und bekommt das Zeichen) oder **„Not now“**.
+  Ohne Sitzung zuerst wie bisher das Anmelde-Fenster, danach dieselbe Frage.
+- Websites im Konto-Fenster („Devices“): Liste der erlaubten Websites mit **„Revoke“** (Passkey).
+- **Widerruf wirkt sofort** für neue Zeichen (`login/app` → `403`) und in der Hülle, in der widerrufen wurde (Zeichen
+  weg, `changed` an den Rahmen). Ein schon ausgegebenes App-Zeichen endet spätestens nach 1 h – wie beim Abmelden: Der
+  Server-Code einer App sieht nur die Nutzer-ID je Website, nicht das Konto.
+- Ein Nein ist nicht gespeichert: Die Website kann beim nächsten `ask` wieder fragen. Ein `ask` kommt nur von der Seite
+  im eigenen Rahmen mit dem Geheimnis der Hülle; den Knopf „Allow“ drückt nur der Nutzer (die Seite liegt ohne
+  `allow-same-origin` im Rahmen und erreicht die Hülle nicht).
+- Netz-Wappen (Sicherheits-Liste) gibt es noch nicht – der Dialog zeigt den Netz-Namen der Hülle; das Wappen kommt mit
+  seiner eigenen Aufgabe.
+- Alle sichtbaren Texte der Hülle sind jetzt englisch (Anmelden, Geräte, Wiederherstellen, Hinweise ohne Anmelde-Knoten);
+  der Name des ersten Geräts („Gerät 1“) steht als Daten im Konto und bleibt.
+
+### 20.4 Abnahme
+- Kern (`bridge-core::login`): `allow`/`revoke` lesen, schreiben, anwenden; Angriffe: fremder Passkey, falsche
+  Version (Wiederholung), doppelt erlauben, unbekannte Website widerrufen, Grenze 256, alte Konten ohne `sites`.
+- e2e (`phase9_consent`): ohne Zustimmung kein Zeichen (`403`); Zustimmung mit Passkey → Zeichen; zweites Gerät
+  desselben Kontos bekommt das Zeichen ohne neue Frage; Abgleich auf einen Speicher-Knoten; Widerruf → sofort `403`;
+  gestohlene Challenge mit fremdem Konto, Name einer anderen App → abgelehnt; IDs je Website verschieden.
+- Browser (`sdk/javascript/test/browser.test.js`): Website ohne Zustimmung bekommt kein Zeichen (auch nicht nach
+  Neuladen und nicht über Rahmen-Navigation); „Allow“ im Dialog → Zeichen.

@@ -607,11 +607,11 @@ def main():
             href = page.get_attribute(".srv:has-text('Meine Testseite') a:has-text('Öffentlich')", "href")
             assert href == "https://pc.tail1234.ts.net/bridge4/testnetz/web/meine-testseite/", href
             # Bridge Login (docs/11 §18): without a login node the frame warns whoever wants to log in.
-            public.wait_for_selector("#bridge-login button:has-text('noch nicht eingerichtet')", timeout=30000)
-            public.click("#bridge-login button:has-text('noch nicht eingerichtet')")
-            public.wait_for_selector(".bl-box:has-text('Anmelden ist in diesem Netz noch nicht eingerichtet')")
+            public.wait_for_selector("#bridge-login button:has-text('not set up yet')", timeout=30000)
+            public.click("#bridge-login button:has-text('not set up yet')")
+            public.wait_for_selector(".bl-box:has-text('Logging in is not set up in this network yet')")
             shot_page("68-huelle-ohne-anmelde-knoten")
-            public.click(".bl-box button:has-text('Schließen')")
+            public.click(".bl-box button:has-text('Close')")
             # Was kann mein Netz? → "Anmelde-Knoten festlegen": the owner node becomes the one login node.
             page.wait_for_selector("#abilities button:has-text('Anmelde-Knoten festlegen')")
             page.locator("#abilities").scroll_into_view_if_needed()
@@ -633,15 +633,15 @@ def main():
             deadline = time.time() + 30
             while True:
                 public.reload()
-                if public.locator("#bridge-login button:text-is('Anmelden')").count():
+                if public.locator("#bridge-login button:text-is('Log in')").count():
                     break
                 if time.time() > deadline:
                     raise AssertionError("no login in the frame")
                 time.sleep(0.5)
-            public.click("#bridge-login button:text-is('Anmelden')")
-            public.wait_for_selector(".bl-box")
+            public.click("#bridge-login button:text-is('Log in')")
+            public.wait_for_selector(".bl-box:has-text('each website asks before it may use it')")
             shot_page("35-huelle-anmelden")
-            public.click(".bl-box button:has-text('Schließen')")
+            public.click(".bl-box button:has-text('Close')")
             # The Bridge-Browser leads to the public frame for the login (docs/08 §12).
             page.goto(base + f"/#/browser/{owner_id}/meine-testseite.testnetz")
             page.reload()  # the owner node got its reader port when it went public: a page with the new CSP

@@ -6,7 +6,8 @@
 //!   and the code that went into it.
 //! - **Entries**: `create` (version 1), `recover` (version + 1: a new passkey and a new code hash, proved by the old
 //!   code in clear - that code is worthless afterwards, every other device is out), `add` and `remove` (a device more or
-//!   less, signed by a passkey of the account: a WebAuthn assertion over [`Entry::approval_challenge`], docs/11 §14).
+//!   less, signed by a passkey of the account: a WebAuthn assertion over [`Entry::approval_challenge`], docs/11 §14),
+//!   `allow` and `revoke` (a website may use the login or no longer, signed the same way, docs/11 §20).
 //!   Every storage node checks every entry itself; a node can not take an account over (only refuse service).
 //! - **Tokens** (statements signed by the node that checked the passkey): a **session** (`t: "session"`, at most
 //!   12 h, `{account}`) and an **app token** (`t: "login"`, at most 1 h, `{app, user, name}` with `user = H(account,
@@ -32,6 +33,10 @@ pub const RECOVERY_CODE_BYTES: usize = 15;
 pub const MAX_ENTRY_BYTES: usize = 16 * 1024;
 /// Most devices (passkeys) of one account.
 pub const MAX_DEVICES: usize = 8;
+/// Most websites one account allows at once (docs/11 §20).
+pub const MAX_SITES: usize = 256;
+/// Longest label of an allowed website.
+pub const MAX_SITE_LABEL_CHARS: usize = 100;
 /// Longest session.
 pub const SESSION_LIFETIME_MS: i64 = 12 * 3600 * 1000;
 /// Longest app token.
@@ -73,6 +78,27 @@ pub fn check_name(name: &str) -> CoreResult<()> {
     Ok(())
 }
 
+/// The label of an allowed website (its name when it was allowed, for display only): 1-100 characters, no control
+/// characters, no space at the ends.
+pub fn check_site_label(label: &str) -> CoreResult<()> {
+    let count = label.chars().count();
+    if count == 0 || count > MAX_SITE_LABEL_CHARS || label.trim() != label || label.chars().any(char::is_control) {
+        return Err(CoreError::format("label: 1-100 characters, no control characters"));
+    }
+    Ok(())
+}
+
+/// A website the account allowed to use its login (docs/11 §20).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Site {
+    /// The app behind the website.
+    pub app: Id,
+    /// Its name when it was allowed (display only).
+    pub label: String,
+    /// Allowed (ms).
+    pub at: i64,
+}
+
 /// One passkey of an account, with the name its owner gave the device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
@@ -95,6 +121,8 @@ pub struct Account {
     pub devices: Vec<Device>,
     /// The hash of its recovery code.
     pub recovery: [u8; 32],
+    /// The websites it allowed to use its login (at most [`MAX_SITES`]).
+    pub sites: Vec<Site>,
     /// Version (1 = created).
     pub version: u32,
     /// Created (ms).
@@ -108,6 +136,12 @@ impl Account {
     #[must_use]
     pub fn device(&self, id: &[u8]) -> Option<&Device> {
         self.devices.iter().find(|device| device.credential.id == id)
+    }
+
+    /// Whether the account allowed the website of `app` to use its login.
+    #[must_use]
+    pub fn allows(&self, app: &Id) -> bool {
+        self.sites.iter().any(|site| &site.app == app)
     }
 }
 
@@ -204,6 +238,34 @@ pub enum Entry {
         /// A passkey of the account signs it.
         approval: Approval,
     },
+    /// A website may use the login (at most [`MAX_SITES`]), approved by a passkey of the account.
+    Allow {
+        /// The account.
+        account: Id,
+        /// Its new version.
+        version: u32,
+        /// The app behind the website.
+        app: Id,
+        /// Its name now (display only, see [`check_site_label`]).
+        label: String,
+        /// When (ms).
+        at: i64,
+        /// A passkey of the account signs it.
+        approval: Approval,
+    },
+    /// A website may no longer use the login, approved by a passkey of the account.
+    Revoke {
+        /// The account.
+        account: Id,
+        /// Its new version.
+        version: u32,
+        /// The app behind the website.
+        app: Id,
+        /// When (ms).
+        at: i64,
+        /// A passkey of the account signs it.
+        approval: Approval,
+    },
 }
 
 /// The label of the first device (create, recover).
@@ -229,6 +291,29 @@ fn exact(object: &Map<String, Value>, fields: &[&str]) -> CoreResult<()> {
         return Err(CoreError::format("entry: exactly the fields of its kind"));
     }
     Ok(())
+}
+
+/// The allowed websites of a stored account (none without the field; at most [`MAX_SITES`], each app once).
+fn sites_of(value: Option<&Value>) -> CoreResult<Vec<Site>> {
+    let Some(value) = value else { return Ok(Vec::new()) };
+    let list = value
+        .as_array()
+        .filter(|list| (1..=MAX_SITES).contains(&list.len()))
+        .ok_or_else(|| CoreError::format("sites: 1-256"))?;
+    let mut sites: Vec<Site> = Vec::with_capacity(list.len());
+    for item in list {
+        let site = item.as_object().ok_or_else(|| CoreError::format("site"))?;
+        exact(site, &["app", "label", "at"])?;
+        let app = Id::parse(site.get("app").and_then(Value::as_str).ok_or_else(|| CoreError::format("site.app"))?)?;
+        let label = site.get("label").and_then(Value::as_str).ok_or_else(|| CoreError::format("site.label"))?;
+        check_site_label(label)?;
+        if sites.iter().any(|known| known.app == app) {
+            return Err(CoreError::format("sites: each website once"));
+        }
+        let at = site.get("at").and_then(Value::as_i64).ok_or_else(|| CoreError::format("site.at"))?;
+        sites.push(Site { app, label: label.to_owned(), at });
+    }
+    Ok(sites)
 }
 
 fn later_version(number: i64) -> CoreResult<u32> {
@@ -290,7 +375,23 @@ impl Entry {
                 let approval = Approval::from_value(object.get("approval"))?;
                 Ok(Self::Remove { account, version, target, at, approval })
             }
-            _ => Err(CoreError::format("entry: op create, recover, add or remove")),
+            "allow" => {
+                exact(object, &["op", "v", "account", "app", "label", "at", "approval"])?;
+                let version = later_version(number("v")?)?;
+                let app = Id::parse(text("app")?)?;
+                let label = text("label")?.to_owned();
+                check_site_label(&label)?;
+                let approval = Approval::from_value(object.get("approval"))?;
+                Ok(Self::Allow { account, version, app, label, at, approval })
+            }
+            "revoke" => {
+                exact(object, &["op", "v", "account", "app", "at", "approval"])?;
+                let version = later_version(number("v")?)?;
+                let app = Id::parse(text("app")?)?;
+                let approval = Approval::from_value(object.get("approval"))?;
+                Ok(Self::Revoke { account, version, app, at, approval })
+            }
+            _ => Err(CoreError::format("entry: op create, recover, add, remove, allow or revoke")),
         }
     }
 
@@ -298,8 +399,13 @@ impl Entry {
     #[must_use]
     pub fn to_value(&self) -> Value {
         let mut value = self.unsigned_value();
-        if let (Self::Add { approval, .. } | Self::Remove { approval, .. }, Some(object)) =
-            (self, value.as_object_mut())
+        if let (
+            Self::Add { approval, .. }
+            | Self::Remove { approval, .. }
+            | Self::Allow { approval, .. }
+            | Self::Revoke { approval, .. },
+            Some(object),
+        ) = (self, value.as_object_mut())
         {
             object.insert("approval".into(), approval.to_value());
         }
@@ -324,6 +430,13 @@ impl Entry {
             Self::Remove { account, version, target, at, .. } => json!({
                 "op": "remove", "v": version, "account": account.as_str(), "target": b64(target), "at": at,
             }),
+            Self::Allow { account, version, app, label, at, .. } => json!({
+                "op": "allow", "v": version, "account": account.as_str(), "app": app.as_str(), "label": label,
+                "at": at,
+            }),
+            Self::Revoke { account, version, app, at, .. } => json!({
+                "op": "revoke", "v": version, "account": account.as_str(), "app": app.as_str(), "at": at,
+            }),
         }
     }
 
@@ -344,7 +457,9 @@ impl Entry {
             Self::Create { account, .. }
             | Self::Recover { account, .. }
             | Self::Add { account, .. }
-            | Self::Remove { account, .. } => account,
+            | Self::Remove { account, .. }
+            | Self::Allow { account, .. }
+            | Self::Revoke { account, .. } => account,
         }
     }
 
@@ -353,7 +468,11 @@ impl Entry {
     pub fn version(&self) -> u32 {
         match self {
             Self::Create { .. } => 1,
-            Self::Recover { version, .. } | Self::Add { version, .. } | Self::Remove { version, .. } => *version,
+            Self::Recover { version, .. }
+            | Self::Add { version, .. }
+            | Self::Remove { version, .. }
+            | Self::Allow { version, .. }
+            | Self::Revoke { version, .. } => *version,
         }
     }
 
@@ -366,7 +485,8 @@ impl Entry {
     /// Applies the entry to the account as it is (`None`: not known yet) - or why not. `create` only for an unknown
     /// account; every other entry only as the next version: `recover` with the code that belongs to the current hash
     /// (every device but the new one is out), `add` and `remove` signed by a passkey of the account (at most
-    /// [`MAX_DEVICES`] devices, at least one stays).
+    /// [`MAX_DEVICES`] devices, at least one stays), `allow` and `revoke` likewise (a website not allowed yet, at most
+    /// [`MAX_SITES`]; an allowed one).
     pub fn apply(&self, current: Option<&Account>) -> CoreResult<Account> {
         let Some(current) = current else {
             return match self {
@@ -375,6 +495,7 @@ impl Entry {
                     name: name.clone(),
                     devices: vec![Device { credential: credential.clone(), label: FIRST_DEVICE.into(), added: *at }],
                     recovery: *recovery,
+                    sites: Vec::new(),
                     version: 1,
                     created: *at,
                     updated: *at,
@@ -425,6 +546,25 @@ impl Entry {
                 next.devices.retain(|device| device.credential.id != *target);
                 next.updated = *at;
             }
+            Self::Allow { app, label, at, approval, .. } => {
+                self.approved(current, approval)?;
+                if current.allows(app) {
+                    return Err(CoreError::format("entry: this website is allowed already"));
+                }
+                if current.sites.len() >= MAX_SITES {
+                    return Err(CoreError::format("entry: at most 256 websites - revoke one first"));
+                }
+                next.sites.push(Site { app: app.clone(), label: label.clone(), at: *at });
+                next.updated = *at;
+            }
+            Self::Revoke { app, at, approval, .. } => {
+                self.approved(current, approval)?;
+                if !current.allows(app) {
+                    return Err(CoreError::format("entry: this website is not allowed"));
+                }
+                next.sites.retain(|site| &site.app != app);
+                next.updated = *at;
+            }
         }
         Ok(next)
     }
@@ -441,16 +581,30 @@ impl Account {
                 json!({"cred": credential_value(&device.credential), "label": device.label, "added": device.added})
             })
             .collect();
-        json!({
+        let mut value = json!({
             "account": self.id.as_str(), "name": self.name, "devices": devices,
             "recovery": b64(&self.recovery), "v": self.version, "created": self.created, "updated": self.updated,
-        })
+        });
+        // Only when there are any: the form of an account without allowed websites stays as it was.
+        if let (false, Some(object)) = (self.sites.is_empty(), value.as_object_mut()) {
+            let sites: Vec<Value> = self
+                .sites
+                .iter()
+                .map(|site| json!({"app": site.app.as_str(), "label": site.label, "at": site.at}))
+                .collect();
+            object.insert("sites".into(), Value::Array(sites));
+        }
+        value
     }
 
     /// From the stored form (checked like an entry). The form before several devices (`cred`, one passkey) is read as
-    /// one device.
+    /// one device; without `sites` the account allowed no website.
     pub fn from_value(value: &Value) -> CoreResult<Self> {
-        let object = value.as_object().ok_or_else(|| CoreError::format("account"))?;
+        let full = value.as_object().ok_or_else(|| CoreError::format("account"))?;
+        let sites = sites_of(full.get("sites"))?;
+        let mut object = full.clone();
+        object.remove("sites");
+        let object = &object;
         let text = |name: &str| object.get(name).and_then(Value::as_str).ok_or_else(|| CoreError::format(name));
         let number = |name: &str| object.get(name).and_then(Value::as_i64).ok_or_else(|| CoreError::format(name));
         let created = number("created")?;
@@ -485,6 +639,7 @@ impl Account {
             name,
             devices,
             recovery: b64_fixed::<32>(text("recovery")?, "recovery")?,
+            sites,
             version: u32::try_from(number("v")?).map_err(|_| CoreError::format("v"))?,
             created,
             updated: number("updated")?,
@@ -729,6 +884,149 @@ mod tests {
             object.insert("cred".into(), cred);
         }
         assert_eq!(Account::from_value(&old)?.devices.len(), 1);
+        Ok(())
+    }
+
+    fn app(seed: u8) -> Id {
+        Id::of_digest(&[seed; 32])
+    }
+
+    /// An `allow` (`label`: Some) or `revoke` (None) of website `site`, signed by the test passkey `signer`.
+    fn consent(account: &Id, version: u32, site: u8, label: Option<&str>, signer: u8) -> CoreResult<Entry> {
+        let entry = |approval| match label {
+            Some(label) => Entry::Allow {
+                account: account.clone(),
+                version,
+                app: app(site),
+                label: label.into(),
+                at: 50,
+                approval,
+            },
+            None => Entry::Revoke { account: account.clone(), version, app: app(site), at: 60, approval },
+        };
+        let signed = approval(signer, &entry(unsigned()), "webauthn.get")?;
+        Ok(entry(signed))
+    }
+
+    #[test]
+    fn websites_are_allowed_and_revoked_by_a_passkey_of_the_account() -> CoreResult<()> {
+        let recovery = recovery_hash(&[5u8; RECOVERY_CODE_BYTES]);
+        let first = credential(1)?;
+        let account = account_id(&first.key, &recovery);
+        let created =
+            Entry::Create { account: account.clone(), name: "Paddy".into(), credential: first, recovery, at: 10 }
+                .apply(None)?;
+        assert!(created.sites.is_empty() && !created.allows(&app(7)));
+        assert!(!created.to_value().as_object().is_some_and(|o| o.contains_key("sites")), "old form without sites");
+        // Attacks: a passkey of another account, the wrong ceremony, a changed entry after signing, a replay.
+        assert_eq!(consent(&account, 2, 7, Some("shop.net"), 9)?.apply(Some(&created)), Err(CoreError::BadSignature));
+        let mut wrong_kind = Entry::Allow {
+            account: account.clone(),
+            version: 2,
+            app: app(7),
+            label: "shop.net".into(),
+            at: 50,
+            approval: unsigned(),
+        };
+        let signed = approval(1, &wrong_kind, "webauthn.create")?;
+        if let Entry::Allow { approval, .. } = &mut wrong_kind {
+            *approval = signed;
+        }
+        assert!(wrong_kind.apply(Some(&created)).is_err(), "only a get ceremony approves");
+        let mut changed = consent(&account, 2, 7, Some("shop.net"), 1)?;
+        if let Entry::Allow { app: target, .. } = &mut changed {
+            *target = app(8);
+        }
+        assert!(changed.apply(Some(&created)).is_err(), "the signature covers the website");
+        assert!(consent(&account, 3, 7, Some("shop.net"), 1)?.apply(Some(&created)).is_err(), "no version skip");
+        assert!(consent(&account, 2, 7, None, 1)?.apply(Some(&created)).is_err(), "nothing to revoke");
+        // Allowed by device 1: in the state, stored and read back, the same entry again is a replay.
+        let allow = consent(&account, 2, 7, Some("shop.net"), 1)?;
+        assert_eq!(Entry::parse(&allow.to_bytes()?)?, allow, "round trip");
+        let state = allow.apply(Some(&created))?;
+        assert!(state.allows(&app(7)) && !state.allows(&app(8)));
+        assert_eq!((state.sites[0].label.as_str(), state.sites[0].at, state.updated), ("shop.net", 50, 50));
+        assert_eq!(Account::from_value(&state.to_value())?, state);
+        assert!(allow.apply(Some(&state)).is_err(), "replayed");
+        assert!(consent(&account, 3, 7, Some("shop.net"), 1)?.apply(Some(&state)).is_err(), "allowed already");
+        // A second device of the account may revoke it.
+        let state = add(&account, 3, 2, 1, "webauthn.get")?.apply(Some(&state))?;
+        assert!(state.allows(&app(7)), "a new device keeps the websites");
+        let revoke = consent(&account, 4, 7, None, 2)?;
+        assert_eq!(Entry::parse(&revoke.to_bytes()?)?, revoke, "round trip");
+        let state = revoke.apply(Some(&state))?;
+        assert!(!state.allows(&app(7)) && state.sites.is_empty());
+        assert!(!state.to_value().as_object().is_some_and(|o| o.contains_key("sites")));
+        // Recovery keeps the websites (the account is the same person).
+        let new_code = [6u8; RECOVERY_CODE_BYTES];
+        let state = consent(&account, 5, 3, Some("blog.net"), 2)?.apply(Some(&state))?;
+        let recovered = Entry::Recover {
+            account: account.clone(),
+            version: 6,
+            credential: credential(4)?,
+            code: [5u8; RECOVERY_CODE_BYTES].to_vec(),
+            recovery: recovery_hash(&new_code),
+            at: 70,
+        }
+        .apply(Some(&state))?;
+        assert!(recovered.allows(&app(3)));
+        // At most 256 websites.
+        let mut full = state.clone();
+        full.sites = (0..MAX_SITES)
+            .map(|n| Site { app: Id::of_digest(&crate::crypto::sha256(&n.to_be_bytes())), label: "x".into(), at: 1 })
+            .collect();
+        assert_eq!(Account::from_value(&full.to_value())?, full);
+        assert!(consent(&account, full.version + 1, 7, Some("one.more"), 2)?.apply(Some(&full)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn odd_consent_entries_and_stored_websites() -> CoreResult<()> {
+        let recovery = recovery_hash(&[5u8; RECOVERY_CODE_BYTES]);
+        let account = account_id(&credential(1)?.key, &recovery);
+        let allow = consent(&account, 2, 7, Some("shop.net"), 1)?.to_value();
+        for (field, bad) in [
+            ("label", json!("")),
+            ("label", json!(" shop")),
+            ("label", json!("a\u{7}b")),
+            ("label", json!("x".repeat(101))),
+            ("app", json!("not an id")),
+            ("v", json!(1)),
+            ("extra", json!(1)),
+        ] {
+            let mut value = allow.clone();
+            value[field] = bad;
+            assert!(Entry::from_value(&value).is_err(), "{field}");
+        }
+        let mut no_approval = allow.clone();
+        if let Some(object) = no_approval.as_object_mut() {
+            object.remove("approval");
+        }
+        assert!(Entry::from_value(&no_approval).is_err(), "unsigned");
+        let mut revoke = consent(&account, 3, 7, None, 1)?.to_value();
+        revoke["label"] = json!("shop.net");
+        assert!(Entry::from_value(&revoke).is_err(), "a revoke has no label");
+        assert_eq!(check_site_label(&"ü".repeat(100)), Ok(()));
+        // Stored accounts: a damaged or oversized list is refused.
+        let state =
+            Entry::Create { account: account.clone(), name: "P".into(), credential: credential(1)?, recovery, at: 1 }
+                .apply(None)?;
+        let site = json!({"app": app(7).as_str(), "label": "shop.net", "at": 5});
+        for bad in [
+            json!([]),
+            json!([site.clone(), site.clone()]),
+            json!([{"app": app(7).as_str(), "label": "", "at": 5}]),
+            json!([{"app": app(7).as_str(), "label": "x", "at": 5, "more": 1}]),
+            json!("shop"),
+            Value::Array(vec![site.clone(); MAX_SITES + 1]),
+        ] {
+            let mut value = state.to_value();
+            value["sites"] = bad;
+            assert!(Account::from_value(&value).is_err());
+        }
+        let mut value = state.to_value();
+        value["sites"] = json!([site]);
+        assert!(Account::from_value(&value)?.allows(&app(7)));
         Ok(())
     }
 

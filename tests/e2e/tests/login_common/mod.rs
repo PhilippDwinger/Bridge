@@ -4,9 +4,13 @@
 use bridge_core::crypto::{es256_test_sign, sha256};
 use bridge_core::encoding::b64;
 use bridge_core::login::recovery_hash;
+use bridge_core::{Id, Identity, Role};
+use bridge_net::{Category, Name, NameKind, Seal, Services};
 use bridge_node::ReaderAccess;
+use bridge_node::admin::YEAR_MS;
 use bridge_tests::apps::get;
 use bridge_tests::net::{TestNet, TestNode, eventually, test_config};
+use bridge_tests::now_ms;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
@@ -113,6 +117,39 @@ impl Entrance {
         self.post("assert", &body).await
     }
 
+    /// A WebAuthn get ceremony of `passkey` over `challenge` (Base64url) here, as the request body fields.
+    pub fn approval(&self, passkey: &Passkey, challenge: &str, counter: u32) -> Value {
+        let (client, auth) = (self.client_data("webauthn.get", challenge), self.auth_data(counter));
+        json!({
+            "credential_id": b64(&passkey.id),
+            "client_data": b64(&client),
+            "auth_data": b64(&auth),
+            "signature": passkey.sign(&auth, &client),
+        })
+    }
+
+    /// "Allow" in the frame (docs/11 §20): the website `name` of `app` may use the login of `session`'s account -
+    /// `allow/prepare`, then `allow` signed by `passkey`. Waits until this node knows the name.
+    pub async fn allow(&self, session: &str, app: &str, name: &str, passkey: &Passkey) -> Result<Value, String> {
+        let ask = json!({"session": session, "app": app, "name": name});
+        let prepared = eventually("the login node knows the website", || async {
+            match self.post("allow/prepare", &ask).await? {
+                (200, answer) => Ok(answer),
+                other => Err(format!("{other:?}")),
+            }
+        })
+        .await?;
+        if prepared["allowed"] == json!(true) {
+            return Ok(prepared);
+        }
+        let mut body = self.approval(passkey, prepared["challenge"].as_str().unwrap_or_default(), 0);
+        body["session"] = json!(session);
+        match self.post("allow", &body).await? {
+            (200, answer) => Ok(answer),
+            other => Err(format!("allow: {other:?}")),
+        }
+    }
+
     pub async fn recover(
         &self,
         account: &str,
@@ -182,6 +219,29 @@ async fn node_with_address(net: &TestNet, host: &str, public: bool) -> Result<(T
     net.synced(&node).await?;
     let entrance = Entrance { url, rp_id: host.to_owned(), origin: format!("https://{host}") };
     Ok((node, entrance))
+}
+
+/// Gives `app` the app name `name` in the network (owner: the member `owner`, sealed at level 2 for it, hosted by
+/// `host`) - a website whose frame can ask for the login (docs/11 §20).
+pub async fn name_app(net: &TestNet, owner: &Identity, app: &Identity, name: &str, host: Id) -> Result<(), String> {
+    let seal = Seal { subject: owner.id().clone(), level: 2, services: Services::NONE, card: None };
+    net.admin.submit(&net.admin.sign(&seal, YEAR_MS)?).await?;
+    let now = now_ms();
+    let body = Name {
+        name: name.into(),
+        kind: NameKind::App,
+        target: app.id().clone(),
+        owner: owner.id().clone(),
+        owner_card: owner.key_card(Role::Client, None, now).map_err(e)?,
+        card: Some(app.key_card(Role::App, None, now).map_err(e)?),
+        description: String::new(),
+        tags: Vec::new(),
+        category: Category::General,
+        hosts: vec![host],
+    };
+    let month = 30 * 24 * 3600 * 1000;
+    net.admin.submit(&body.sign_name(&net.net, now, now + month, owner, Some(app)).map_err(e)?).await?;
+    Ok(())
 }
 
 pub fn code(seed: u8) -> Vec<u8> {

@@ -17,6 +17,10 @@
 //!
 //! Removing: `remove/prepare {session, target}` → the challenge of the `remove` entry; `remove {session,
 //! credential_id, client_data, auth_data, signature}` → the entry goes in (the last device stays).
+//!
+//! Websites (docs/11 §20): `allow/prepare {session, app, name}` (`name` must point to `app` now - it becomes the label)
+//! and `revoke/prepare {session, app}` → the challenge of the `allow`/`revoke` entry; `allow` and `revoke` with the
+//! approval like `remove`. Each finishing call takes only an entry of its own kind.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -25,10 +29,13 @@ use std::sync::Mutex;
 use bridge_core::Id;
 use bridge_core::crypto::sha256_parts;
 use bridge_core::encoding::{b64, b64_fixed, b64_var};
-use bridge_core::login::{Account, Approval, Entry, MAX_DEVICES, Session, check_name, token_statement};
+use bridge_core::login::{
+    Account, Approval, Entry, MAX_DEVICES, MAX_SITES, Session, check_name, check_site_label, token_statement,
+};
 use bridge_core::webauthn::{
     MAX_AUTH_DATA, MAX_CLIENT_DATA, MAX_CREDENTIAL_ID, MAX_SIGNATURE, check_auth_data, check_client_data,
 };
+use bridge_net::NameKind;
 use bridge_transport::Request;
 use qrcodegen::{QrCode, QrCodeEcc};
 use rand_core::{OsRng, RngCore};
@@ -136,10 +143,33 @@ fn check_digits(ticket: &[u8; 16], key: &[u8]) -> String {
 }
 
 fn with_approval(mut entry: Entry, signed: Approval) -> Entry {
-    if let Entry::Add { approval, .. } | Entry::Remove { approval, .. } = &mut entry {
+    if let Entry::Add { approval, .. }
+    | Entry::Remove { approval, .. }
+    | Entry::Allow { approval, .. }
+    | Entry::Revoke { approval, .. } = &mut entry
+    {
         *approval = signed;
     }
     entry
+}
+
+/// The kind of a prepared entry a finishing call takes.
+#[derive(Clone, Copy)]
+enum Prepared {
+    Remove,
+    Allow,
+    Revoke,
+}
+
+impl Prepared {
+    fn fits(self, entry: &Entry) -> bool {
+        matches!(
+            (self, entry),
+            (Self::Remove, Entry::Remove { .. })
+                | (Self::Allow, Entry::Allow { .. })
+                | (Self::Revoke, Entry::Revoke { .. })
+        )
+    }
 }
 
 fn unsigned() -> Approval {
@@ -152,7 +182,12 @@ fn devices_of(account: &Account) -> Value {
         .iter()
         .map(|device| json!({"id": b64(&device.credential.id), "label": device.label, "added": device.added}))
         .collect();
-    json!({"name": account.name, "devices": devices})
+    let sites: Vec<Value> = account
+        .sites
+        .iter()
+        .map(|site| json!({"app": site.app.as_str(), "label": site.label, "at": site.at}))
+        .collect();
+    json!({"name": account.name, "devices": devices, "sites": sites})
 }
 
 /// The QR code of `text` as rows of `0`/`1` (error correction M).
@@ -177,7 +212,11 @@ impl Node {
         let answer = match path {
             "/v4/login/devices" => devices_of(&self.session_account(&body, now).await?),
             "/v4/login/remove/prepare" => self.remove_prepare(&body, now).await?,
-            "/v4/login/remove" => self.remove_device(&body, now).await?,
+            "/v4/login/remove" => self.finish(&body, now, Prepared::Remove).await?,
+            "/v4/login/allow/prepare" => self.allow_prepare(&body, now).await?,
+            "/v4/login/allow" => self.finish(&body, now, Prepared::Allow).await?,
+            "/v4/login/revoke/prepare" => self.revoke_prepare(&body, now).await?,
+            "/v4/login/revoke" => self.finish(&body, now, Prepared::Revoke).await?,
             "/v4/login/pair/start" => self.pair_start(&body, now).await?,
             "/v4/login/pair/join" => self.pair_join(&body, request.peer, now).await?,
             "/v4/login/pair/offer" => self.pair_offer(&body, now).await?,
@@ -228,27 +267,92 @@ impl Node {
             at: now,
             approval: unsigned(),
         };
+        self.prepare(account.id, entry, now)
+    }
+
+    /// Keeps `entry` for its approval (2 minutes) and answers its challenge.
+    fn prepare(&self, account: Id, entry: Entry, now: i64) -> NodeResult<Value> {
         let challenge = entry.approval_challenge()?;
         let mut open = lock(&self.inner.login.devices.open);
         open.prune(now);
         if open.prepared.len() >= MAX_OPEN {
             return Err(NodeError { retry_after: Some(10), ..NodeError::new(429, "RATE_LIMITED", "too many at once") });
         }
-        open.prepared.insert(challenge, (account.id, entry, now.saturating_add(PREPARED_MS)));
+        open.prepared.insert(challenge, (account, entry, now.saturating_add(PREPARED_MS)));
         Ok(json!({"challenge": b64(&challenge)}))
     }
 
-    async fn remove_device(&self, body: &Map<String, Value>, now: i64) -> NodeResult<Value> {
+    /// `remove`, `allow`, `revoke`: the prepared entry of this approval (of this account, of this kind, not expired),
+    /// signed by a passkey of the account, goes in.
+    async fn finish(&self, body: &Map<String, Value>, now: i64, kind: Prepared) -> NodeResult<Value> {
         let account = self.session_account(body, now).await?;
         let client = b64_var(field(body, "client_data")?, "client_data", MAX_CLIENT_DATA)?;
         let challenge = crate::login::challenge_of(&client)?;
-        let prepared = lock(&self.inner.login.devices.open).prepared.remove(&challenge);
-        let Some((_, entry, _)) = prepared.filter(|(owner, _, expires)| *owner == account.id && *expires > now) else {
+        // Taken only by its own account and kind: nobody else can use up someone's prepared entry.
+        let prepared = {
+            let mut open = lock(&self.inner.login.devices.open);
+            let mine = open
+                .prepared
+                .get(&challenge)
+                .is_some_and(|(owner, entry, expires)| *owner == account.id && kind.fits(entry) && *expires > now);
+            if mine { open.prepared.remove(&challenge) } else { None }
+        };
+        let Some((_, entry, _)) = prepared else {
             return Err(NodeError::forbidden("nothing prepared for this approval"));
         };
         let approval = self.approval_of(body, &challenge, now)?;
         let next = self.apply_entry(&with_approval(entry, approval)).await?;
         Ok(devices_of(&next))
+    }
+
+    /// `allow/prepare {session, app, name}`: the website `name` (an app name of this network pointing to `app` now)
+    /// may use the login - or `{"allowed": true}` if it may already.
+    async fn allow_prepare(&self, body: &Map<String, Value>, now: i64) -> NodeResult<Value> {
+        let account = self.session_account(body, now).await?;
+        let app = Id::parse(field(body, "app")?)?;
+        let name = field(body, "name")?;
+        check_site_label(name)?;
+        let found = self.with_core(|core| {
+            core.state.resolve_name(name, now).ok().map(|resolved| {
+                let body = &resolved.info.name;
+                (body.kind == NameKind::App && body.target == app).then(|| body.name.clone())
+            })
+        })?;
+        let Some(Some(label)) = found else {
+            return Err(NodeError::bad_format("this name is not the website of this app"));
+        };
+        if account.allows(&app) {
+            return Ok(json!({"allowed": true}));
+        }
+        if account.sites.len() >= MAX_SITES {
+            return Err(NodeError::forbidden("at most 256 websites - revoke one under Devices first"));
+        }
+        let entry = Entry::Allow {
+            account: account.id.clone(),
+            version: account.version.saturating_add(1),
+            app,
+            label,
+            at: now,
+            approval: unsigned(),
+        };
+        self.prepare(account.id, entry, now)
+    }
+
+    /// `revoke/prepare {session, app}`: an allowed website may no longer use the login.
+    async fn revoke_prepare(&self, body: &Map<String, Value>, now: i64) -> NodeResult<Value> {
+        let account = self.session_account(body, now).await?;
+        let app = Id::parse(field(body, "app")?)?;
+        if !account.allows(&app) {
+            return Err(NodeError::bad_format("this website is not allowed"));
+        }
+        let entry = Entry::Revoke {
+            account: account.id.clone(),
+            version: account.version.saturating_add(1),
+            app,
+            at: now,
+            approval: unsigned(),
+        };
+        self.prepare(account.id, entry, now)
     }
 
     async fn pair_start(&self, body: &Map<String, Value>, now: i64) -> NodeResult<Value> {

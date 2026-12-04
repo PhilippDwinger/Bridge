@@ -11,7 +11,7 @@
 //   import { bridgeLogin } from './login.js';
 //   const login = bridgeLogin({ onChange: (user) => render(user) });
 //   const user = await login.ready;             // null when nobody is logged in (or not inside Bridge)
-//   button.onclick = () => login.ask();         // opens the login dialog of the frame
+//   button.onclick = () => login.ask();         // login dialog of the frame (then: may this website use it?)
 //   const answer = await login.api('api/notes', { text: 'Hallo' }); // POST with the app token
 //
 // A site of several pages takes the pass along to its own pages with `carryPass()` (links and forms of the same app;
@@ -201,7 +201,10 @@ export function bridgeLogin(options = {}) {
     get user() {
       return user;
     },
-    /** Opens the frame's login dialog (without a pass only a hint - the frame tells who is logged in only with it). */
+    /**
+     * Opens the frame's login dialog - or, when logged in, its question whether this website may use the login (once
+     * per account, docs/11 §20). Without a pass only a hint - the frame tells who is logged in only with it.
+     */
     ask() {
       if (!inFrame) return;
       if (pass) question({ bridge: 'login', ask: true });

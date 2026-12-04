@@ -292,6 +292,10 @@ impl Node {
         let session = Session::from_statement(&statement, &self.inner.net, now)?;
         self.verify_issuer(&statement, &session.node, now)?;
         let account = self.account(&session.account).await?.ok_or_else(NodeError::no_session)?;
+        // Only for a website the account allowed (docs/11 §20) - checked here at the issuer, not only in the hull.
+        if !account.allows(&app) {
+            return Err(NodeError::new(403, "CONSENT_NEEDED", "this website is not allowed to use the login yet"));
+        }
         let user = app_user(&account.id, &app);
         let exp = now.saturating_add(APP_TOKEN_LIFETIME_MS);
         let token = Statement::sign(

@@ -68,7 +68,7 @@ word-break:break-all;background:#f0f2f7;padding:.4rem;border-radius:6px;margin:.
 text-align:center;margin:.6rem 0}.bl-qr{display:block;width:180px;height:180px;margin:.4rem auto}.bl-dev{display:flex;\
 gap:.6rem;align-items:center;padding:.45rem 0;border-bottom:1px solid #e3e6ee}.bl-dev span:first-child{flex:1}\
 .bl-danger{color:#b3261e}.bl-check{display:flex;gap:.45rem;align-items:center;margin:.3rem 0 .4rem;font-size:.9rem}.bl-choice .bl-btn{margin-top:.2rem}\
-a.bl-btn{box-sizing:border-box;text-align:center;text-decoration:none}";
+a.bl-btn{box-sizing:border-box;text-align:center;text-decoration:none}.bl-site{display:grid;grid-template-columns:auto 1fr;gap:.2rem .6rem;align-items:baseline;background:#f0f2f7;border-radius:6px;padding:.5rem .6rem;margin:.4rem 0 .6rem}.bl-site .bl-muted{margin:0}";
 
 impl Node {
     /// Whether the app of `owner` may go to this request (docs/11 §4): always for callers on this PC and in the
@@ -249,7 +249,9 @@ impl Node {
         // The login bar always (docs/11 §18): logging in here, the way to the login node, or the warning that the
         // network has none yet - the script asks `info` which.
         let (slot, script) = (
-            format!("<span id=\"bridge-login\" class=\"bl\" data-app=\"{app}\"></span> · "),
+            format!(
+                "<span id=\"bridge-login\" class=\"bl\" data-app=\"{app}\" data-name=\"{name}\" data-net=\"{net}\"></span> · "
+            ),
             "<script src=\"../../login.js\"></script>",
         );
         let content = format!(

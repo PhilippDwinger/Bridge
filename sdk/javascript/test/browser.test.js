@@ -6,6 +6,9 @@
 // Attack tests:
 // 1. App A navigates its own frame to app B (a plain link): B hears only "changed" - no token, no value of A.
 // 2. A multi-page site: page 1 → link → page 2 → form → page 3 of A keep the login; a link to B carries nothing.
+// 3. Consent (docs/11 §20): logged in (remembered), but the account has not allowed A - A gets no token, not after a
+//    reload either, and no question pops up until A asks; "Allow" in the frame's dialog → token; B, navigated into
+//    the frame afterwards, still gets nothing.
 //
 // The frame page below copies the shape of the node's (crates/bridge-node/src/public.rs, checked by
 // tests/e2e/tests/phase7_public.rs): the app's iframe with `#bridge=<pass>`, the sandbox, the frame's CSP.
@@ -55,11 +58,22 @@ function findBrowser() {
 const BROWSER = findBrowser();
 const SKIP = !BROWSER && !process.env.CI ? 'no Chrome or Edge found (set BRIDGE_TEST_BROWSER)' : false;
 
-/** The frame page of the node for app A, with the pass in the iframe's address. */
-const framePage = `<!doctype html><html><head><meta charset="utf-8"><title>A</title></head><body>
-<div class="frame"><div class="bar"><span id="bridge-login" class="bl" data-app="${A}"></span></div>
+/** The frame page of the node for app A, with the pass in the iframe's address (`extra`: a script of the test). */
+const framePage = (extra = '') => `<!doctype html><html><head><meta charset="utf-8"><title>A</title></head><body>
+<div class="frame"><div class="bar"><span id="bridge-login" class="bl" data-app="${A}" data-name="shop" data-net="Testnetz"></span></div>
 <iframe src="../../app/${A}/#bridge=${PASS}" sandbox="${SANDBOX}" referrerpolicy="no-referrer"></iframe></div>
-<script src="../../login.js"></script></body></html>`;
+<script src="../../login.js"></script>${extra}</body></html>`;
+
+/** The user in the frame page: reports the consent question when it shows and clicks "Allow". */
+const USER = `
+const timer = setInterval(() => {
+  const box = document.querySelector('[data-consent]');
+  const allow = box && [...box.querySelectorAll('button')].find((b) => b.textContent === 'Allow' && !b.disabled);
+  if (!allow) return;
+  clearInterval(timer);
+  fetch('/report', { method: 'POST', body: JSON.stringify({ page: 'user', what: 'question', data: box.textContent }) })
+    .then(() => allow.click());
+}, 100);`;
 
 /** Script lines every test page shares: `report(what, data)` and `token()` (the login of this page, or null). */
 const common = (name) => `
@@ -98,11 +112,17 @@ await report('result', out);
 `;
 
 /**
- * Serves the frame and `apps` (`{path: [html, script]}` - the script is served as `<dir>/main.js`), starts the browser
- * on the frame and resolves with the reports once app B has reported (or rejects after a while).
+ * Serves the frame and `apps` (`{path: [html, script]}` - the script is served as `<dir>/<page>.js`; a function gets how
+ * often it was served before), starts the browser on the frame and resolves with the reports once app B has reported
+ * (or rejects after a while). `consent`: whether the account allowed A already (else the node says CONSENT_NEEDED until
+ * `allow/prepare`); `user`: the frame page clicks "Allow". Every report and `allow/prepare` is in `reports.events`.
  */
-async function run(apps) {
+async function run(apps, { consent = true, user = false } = {}) {
   const reports = [];
+  const events = [];
+  reports.events = events;
+  const served = {};
+  let allowed = consent;
   let done;
   const finished = new Promise((resolve) => (done = resolve));
   const appHeaders = { 'content-security-policy': APP_CSP, 'access-control-allow-origin': '*', 'referrer-policy': 'no-referrer' };
@@ -116,16 +136,33 @@ async function run(apps) {
       let body = '';
       req.on('data', (chunk) => (body += chunk));
       req.on('end', () => {
-        reports.push(JSON.parse(body));
+        const report = JSON.parse(body);
+        reports.push(report);
+        events.push(`${report.page}:${report.what}`);
         send(204, 'text/plain', '', { 'access-control-allow-origin': '*' });
         if (reports.some((r) => r.page === 'B')) done();
       });
       return;
     }
     if (url === '/web/a/') {
-      return send(200, 'text/html; charset=utf-8', framePage, { 'content-security-policy': FRAME_CSP, 'cross-origin-opener-policy': 'same-origin' });
+      const page = framePage(user ? '<script src="../../user.js"></script>' : '');
+      return send(200, 'text/html; charset=utf-8', page, { 'content-security-policy': FRAME_CSP, 'cross-origin-opener-policy': 'same-origin' });
     }
     if (url === '/login.js') return send(200, 'text/javascript', SHELL);
+    if (url === '/user.js' && user) return send(200, 'text/javascript', USER);
+    if (url === '/v4/login/allow/prepare' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        events.push(`allow:${body}`);
+        allowed = true; // the account had allowed it meanwhile: no passkey needed (the e2e tests sign for real)
+        send(200, 'application/json', JSON.stringify({ allowed: true }));
+      });
+      return;
+    }
+    if (url === '/v4/login/app' && !allowed) {
+      return send(403, 'application/json', JSON.stringify({ error: 'CONSENT_NEEDED', message: 'this website is not allowed to use the login yet' }));
+    }
     const answers = {
       '/v4/login/info': { enabled: true, login_node: 'here' },
       '/v4/login/resume': { session: 'S'.repeat(40), account: 'acct', name: 'Paddy', credential_id: 'cred' },
@@ -136,7 +173,11 @@ async function run(apps) {
     for (const [page, [, script]] of Object.entries(apps)) {
       const dir = page.replace(/[^/]*$/, '');
       const name = page.slice(dir.length).replace(/\.html$/, '') || 'index';
-      if (url === `${dir}${name}.js`) return send(200, 'text/javascript', script, appHeaders);
+      if (url === `${dir}${name}.js`) {
+        served[url] = (served[url] || 0) + 1;
+        const text = typeof script === 'function' ? script(served[url] - 1) : script;
+        return send(200, 'text/javascript', text, appHeaders);
+      }
       if (url === `${dir}bridge.js`) return send(200, 'text/javascript', BRIDGE, appHeaders);
       if (url === `${dir}login.js`) return send(200, 'text/javascript', SDK_LOGIN, appHeaders);
       if (url === `${dir}store.js`) return send(200, 'text/javascript', SDK_STORE, appHeaders);
@@ -247,4 +288,52 @@ document.getElementById('b').click();`,
   assert.equal(b.hash, '', 'the link to B carried no pass');
   assert.equal(b.token, null);
   assert.ok(!JSON.stringify(b).includes(TOKEN) && !JSON.stringify(b).includes(PASS), all);
+});
+
+test('ATTACK: a website the account has not allowed gets no token - not after a reload, not without asking', { skip: SKIP, timeout: 120000 }, async () => {
+  assert.ok(BROWSER, 'CI needs Chrome or Edge for this test (or BRIDGE_TEST_BROWSER)');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const reports = await run(
+    {
+      [`/app/${A}/`]: [
+        '<!doctype html><script type="module" src="index.js"></script>',
+        (before) =>
+          before === 0
+            ? `
+${common('A1')}
+await report('silent', await token());
+location.reload();`
+            : `
+${common('A2')}
+const login = bridgeLogin({ timeout: 3000 });
+await login.ready;
+await (${sleep.toString()})(1500);
+await report('silent', login.user);
+await report('asking', true);
+login.ask();
+for (let i = 0; i < 150 && !login.user; i++) await new Promise((r) => setTimeout(r, 100));
+await report('allowed', login.user && login.user.token);
+location.href = '../${B}/';`,
+      ],
+      [`/app/${B}/`]: ['<!doctype html><script type="module" src="index.js"></script>', appB],
+    },
+    { consent: false, user: true },
+  );
+  const all = JSON.stringify(reports);
+  const events = reports.events;
+  assert.equal(of(reports, 'A1', 'silent'), null, `logged in, but A is not allowed: ${all}`);
+  assert.equal(of(reports, 'A2', 'silent'), null, `not after a reload either: ${all}`);
+  const asking = events.indexOf('A2:asking');
+  const question = events.indexOf('user:question');
+  const allow = events.findIndex((e) => e.startsWith('allow:'));
+  assert.ok(asking >= 0 && question > asking && allow > question, `the question only after A asked: ${events}`);
+  const shown = of(reports, 'user', 'question');
+  assert.match(shown, /shop wants to use your Bridge Login/, shown);
+  assert.match(shown, /Testnetz/, shown);
+  assert.deepEqual(JSON.parse(events[allow].slice(6)), { session: 'S'.repeat(40), app: A, name: 'shop' });
+  assert.equal(of(reports, 'A2', 'allowed'), TOKEN, `after "Allow" A has its login: ${all}`);
+  const b = of(reports, 'B', 'result');
+  assert.ok(b, all);
+  assert.equal(b.token, null, 'B in the frame afterwards gets nothing');
+  assert.ok(!JSON.stringify(b).includes(TOKEN), all);
 });
