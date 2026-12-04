@@ -137,6 +137,24 @@ impl TestApp {
         template: &str,
         lan: bool,
     ) -> Result<(String, Value, Vec<String>), String> {
+        let (wizard, words) = self.wizard_confirmed(name, template).await?;
+        let lan_port = if lan { json!(free_port()?) } else { Value::Null };
+        let created = self.wizard_create(&wizard, json!({"lan_port": lan_port, "public_url": null})).await?;
+        let node = created["node"].as_str().ok_or("no node")?.to_owned();
+        Ok((node, created, words))
+    }
+
+    /// Step 4 of the assistant with a free port and these fields (`lan_port`, `public_url`, `tailscale` …).
+    pub async fn wizard_create(&self, wizard: &str, fields: Value) -> Result<Value, String> {
+        let mut body = json!({"wizard": wizard, "listen_port": free_port()?, "lan_port": null, "uses": 5});
+        for (name, value) in fields.as_object().into_iter().flatten() {
+            body[name] = value.clone();
+        }
+        self.ok("/api/wizard/create", &body).await
+    }
+
+    /// Steps 1 and 2 of the assistant (the words confirmed); returns its ID and the words.
+    pub async fn wizard_confirmed(&self, name: &str, template: &str) -> Result<(String, Vec<String>), String> {
         let started =
             self.ok("/api/wizard/start", &json!({"name": name, "template": template, "contact": CONTACT})).await?;
         let wizard = started["wizard"].as_str().ok_or("no wizard")?.to_owned();
@@ -156,16 +174,7 @@ impl TestApp {
             })
             .collect();
         self.ok("/api/wizard/confirm", &json!({"wizard": wizard, "answers": answers, "written": true})).await?;
-        let port = free_port()?;
-        let lan_port = if lan { json!(free_port()?) } else { Value::Null };
-        let created = self
-            .ok(
-                "/api/wizard/create",
-                &json!({"wizard": wizard, "listen_port": port, "lan_port": lan_port, "public_url": null, "uses": 5}),
-            )
-            .await?;
-        let node = created["node"].as_str().ok_or("no node")?.to_owned();
-        Ok((node, created, words))
+        Ok((wizard, words))
     }
 
     /// Joins the network of `link` with a new node; returns its local ID.
@@ -185,6 +194,16 @@ impl TestApp {
             )
             .await?;
         Ok(joined["node"].as_str().ok_or("no node")?.to_owned())
+    }
+
+    /// Joins with a free port and these fields (`lan_port`, `public_url`, `tailscale` …); returns the answer.
+    pub async fn join_with(&self, link: &str, name: &str, fields: Value) -> Result<Value, String> {
+        let mut body = json!({"link": link, "name": name, "listen_port": free_port()?, "lan_port": null,
+                              "offer_gateway": true, "host_apps": false, "autostart_login": false});
+        for (name, value) in fields.as_object().into_iter().flatten() {
+            body[name] = value.clone();
+        }
+        self.ok("/api/join", &body).await
     }
 
     pub async fn shutdown(self) {

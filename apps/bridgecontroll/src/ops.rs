@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use bridge_core::encoding::{b64, b64_var};
 use bridge_core::{Id, JoinLink, KeyCard, Role};
-use bridge_net::{JoinMode, NetState, RevokeTarget, Service, Services};
+use bridge_net::{AdultPolicy, JoinMode, NetState, RevokeTarget, Service, Services};
 use bridge_node::admin::{self, AdminClient};
 use bridge_transport::HttpClient;
 use rand_core::{OsRng, RngCore};
 use serde_json::{Value, json};
 
 use crate::config::{self, AppConfig, NodeEntry, NodeRole};
+use crate::public::{self, NetFacts};
 use crate::status::{NodeCache, card_name};
 use crate::supervisor::RunState;
 use crate::wizard::Wizard;
@@ -130,16 +131,16 @@ impl Reach {
     /// From a JSON body: `listen_port`, `lan_port` (number or null), `public_url` (text, empty or null).
     pub fn from_json(body: &serde_json::Map<String, Value>) -> Result<Self, String> {
         let port = |name: &str| body.get(name).and_then(Value::as_u64).and_then(|port| u16::try_from(port).ok());
-        let listen_port = port("listen_port").ok_or("Port: eine Zahl")?;
+        let listen_port = port("listen_port").ok_or("Port: a number")?;
         let lan_port = match body.get("lan_port") {
             None | Some(Value::Null) => None,
-            Some(_) => Some(port("lan_port").ok_or("LAN-Port: eine Zahl")?),
+            Some(_) => Some(port("lan_port").ok_or("LAN port: a number")?),
         };
         let public_url = match body.get("public_url") {
             None | Some(Value::Null) => None,
             Some(Value::String(text)) if text.trim().is_empty() => None,
             Some(Value::String(text)) => Some(text.trim().to_owned()),
-            Some(_) => return Err("Adresse: ein Text".into()),
+            Some(_) => return Err("Address: a text".into()),
         };
         Ok(Self { listen_port, lan_port, public_url })
     }
@@ -152,7 +153,7 @@ impl Reach {
         }
         if let Some(lan) = self.lan_port {
             if lan == self.listen_port {
-                errors.push(("lan_port", "Der LAN-Port muss ein anderer sein".into()));
+                errors.push(("lan_port", "The LAN port must be a different one".into()));
             } else if let Err(error) = check_port(config, lan, except, true, running_self) {
                 errors.push(("lan_port", error));
             }
@@ -161,7 +162,7 @@ impl Reach {
             if bridge_core::keys::check_url(url).is_err() {
                 errors.push((
                     "public_url",
-                    "Eine Adresse wie https://pc.tail1234.ts.net:8443/knoten1 (höchstens 200 Zeichen)".into(),
+                    "An address like https://bridge.example.org/node1 (at most 200 characters)".into(),
                 ));
             }
         }
@@ -179,16 +180,16 @@ fn check_port(
     running_self: bool,
 ) -> Result<(), String> {
     if port < config::MIN_PORT {
-        return Err(format!("Ports ab {}", config::MIN_PORT));
+        return Err(format!("Ports from {}", config::MIN_PORT));
     }
     if config.port_taken(port, except) {
-        return Err(format!("Port {port} nutzt schon ein anderer Knoten"));
+        return Err(format!("Port {port} is used by another node already"));
     }
     let own = except
         .and_then(|id| config.node(id))
         .is_some_and(|entry| running_self && (entry.listen_port == port || entry.lan_port == Some(port)));
     if !own && !port_free(port, lan) {
-        return Err(format!("Port {port} ist auf diesem PC belegt"));
+        return Err(format!("Port {port} is in use on this PC"));
     }
     Ok(())
 }
@@ -204,6 +205,13 @@ pub fn free_port(config: &AppConfig, start: u16, lan: bool, avoid: &[u16]) -> u1
     (start..u16::MAX)
         .find(|port| !config.port_taken(*port, None) && !avoid.contains(port) && port_free(*port, lan))
         .unwrap_or(start)
+}
+
+/// A free LAN port for a node listening on `listen` - the fallback when a node meant for Tailscale only is made without
+/// it (docs/11 §19.3).
+#[must_use]
+pub fn lan_fallback(config: &AppConfig, listen: u16) -> u16 {
+    free_port(config, FIRST_LAN_PORT, true, &[listen])
 }
 
 /// Suggested ports for a new node.
@@ -345,14 +353,26 @@ impl From<String> for CreateError {
 }
 
 /// Step 4 of the assistant: creates the network in a new node folder (genesis with the short name, Meldeweg and 18+
-/// policy of step 1, delegation, owner seal - with the words shown in step 2), starts the owner node, waits until it serves, and returns its join link (with a code in
-/// an invite network) and the QR code. Once the network exists the answer is a success; if the node is slow to
-/// start, it says so (`warning`) and the link comes from the dashboard later.
-pub async fn create_net(app: &App, wizard: &Wizard, reach: &Reach, uses: u32) -> Result<Value, CreateError> {
-    let (entry, dir) = {
+/// policy of step 1, delegation, owner seal - with the words shown in step 2), starts the owner node, waits until it
+/// serves, and returns its join link (with a code in an invite network) and the QR code. Once the network exists the
+/// answer is a success; if the node is slow to start, it says so (`warning`) and the link comes from the dashboard
+/// later.
+///
+/// `tailscale` (docs/11 §19.2, the switch "Make reachable from the internet"): the public address is worked out and
+/// made real ([`public::plan`], [`public::apply`]) after the genesis and before the node starts - it starts with it and
+/// is sealed again, and the link names it. If Tailscale is not ready the network is made anyway, reachable in the LAN
+/// (`public_error` says why). An address given by hand (`reach.public_url`, "Advanced") wins over the switch.
+pub async fn create_net(
+    app: &App,
+    wizard: &Wizard,
+    reach: &Reach,
+    tailscale: bool,
+    uses: u32,
+) -> Result<Value, CreateError> {
+    let (mut entry, dir) = {
         let config = app.config.lock().await;
         if config.nodes.len() >= config::MAX_NODES {
-            return Err(format!("Höchstens {} Knoten pro PC", config::MAX_NODES).into());
+            return Err(format!("At most {} nodes per PC", config::MAX_NODES).into());
         }
         if let Some((_, error)) = reach.check(&config, None, false).into_iter().next() {
             return Err(error.into());
@@ -385,8 +405,9 @@ pub async fn create_net(app: &App, wizard: &Wizard, reach: &Reach, uses: u32) ->
     let (name, mode, options) = (wizard.name.clone(), wizard.mode, wizard.options.clone());
     let words = bridge_core::Mnemonic::parse(&wizard.words.words()).map_err(|e| e.to_string())?;
     let target = dir.clone();
+    let genesis = options.clone();
     let created = tokio::task::spawn_blocking(move || {
-        admin::create_network_with_options(&target, &name, &url, mode, now_ms(), &words, &options)
+        admin::create_network_with_options(&target, &name, &url, mode, now_ms(), &words, &genesis)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -399,6 +420,17 @@ pub async fn create_net(app: &App, wizard: &Wizard, reach: &Reach, uses: u32) ->
     };
     let net = created.net.as_str().to_owned();
     drop(created);
+    let mut public_error = None;
+    let plan = if tailscale && reach.public_url.is_none() {
+        let adult = if options.adult { AdultPolicy::Allowed } else { AdultPolicy::Forbidden };
+        let facts = NetFacts { net: Some(net.clone()), short: options.short.clone(), adult: Some(adult) };
+        public::plan(app, &facts, None, &entry.name, None).await.map_err(|error| public_error = Some(error)).ok()
+    } else {
+        None
+    };
+    if public_error.is_some() && entry.lan_port.is_none() {
+        entry.lan_port = Some(lan_fallback(&*app.config.lock().await, entry.listen_port));
+    }
     let saved = save(app, |config| {
         config.nodes.push(entry.clone());
         Ok(())
@@ -407,20 +439,54 @@ pub async fn create_net(app: &App, wizard: &Wizard, reach: &Reach, uses: u32) ->
     if let Err(error) = saved {
         return Err(CreateError {
             retry: false,
-            message: format!("Netz erstellt in {}, aber nicht eingetragen: {error}", dir.display()),
+            message: format!("Network created in {}, but not added: {error}", dir.display()),
         });
     }
+    if let Some(plan) = &plan {
+        if let Err(error) = public::apply(app, &entry.id, plan).await {
+            public_error = Some(error);
+            ensure_lan(app, &entry.id).await;
+        }
+    }
+    let entry = entry_of(app, &entry.id).await.unwrap_or(entry);
     app.start_node(&entry);
     let mut answer = match wait_ready(&entry).await {
-        Ok(()) => match invite_link(app, &entry, mode, uses, 30).await {
-            Ok(answer) => answer,
-            Err(error) => json!({"link": Value::Null, "warning": error}),
-        },
+        Ok(()) => {
+            // Public from the start: the genesis named the local address, the network learns the public one now.
+            if entry.public_key.is_some() && !public::reseal_with(app, Some(&entry), &entry).await {
+                tracing::warn!(node = %entry.id, "new network: not sealed again with its public address");
+            }
+            match invite_link(app, &entry, mode, uses, 30).await {
+                Ok(answer) => answer,
+                Err(error) => json!({"link": Value::Null, "warning": error}),
+            }
+        }
         Err(error) => json!({"link": Value::Null, "warning": error}),
     };
     answer["node"] = json!(entry.id);
     answer["net"] = json!(net);
+    answer["public"] = json!(entry.public_url.as_ref().filter(|_| entry.public_key.is_some()));
+    answer["public_error"] = json!(public_error);
+    answer["lan_port"] = json!(entry.lan_port);
     Ok(answer)
+}
+
+/// Switches the LAN on for a node that has neither (Tailscale failed after all, docs/11 §19.2).
+async fn ensure_lan(app: &App, id: &str) {
+    let result = save(app, |config| {
+        let Some(listen) = config.node(id).filter(|node| node.lan_port.is_none()).map(|node| node.listen_port) else {
+            return Ok(());
+        };
+        let lan = lan_fallback(config, listen);
+        if let Some(node) = config.node_mut(id) {
+            node.lan_port = Some(lan);
+        }
+        Ok(())
+    })
+    .await;
+    if let Err(error) = result {
+        tracing::warn!(%error, node = %id, "LAN as fallback");
+    }
 }
 
 /// Waits until a new owner node serves its network as log operator (or gives up after [`READY_WAIT`]).
@@ -495,7 +561,7 @@ pub async fn invite(app: &App, id: &str, uses: u32, days: u32) -> Result<Value, 
 pub async fn join_check(link: &str) -> Value {
     let link = match JoinLink::parse(link.trim()) {
         Ok(link) => link,
-        Err(error) => return json!({"ok": false, "error": format!("Kein gültiger Einladungslink: {error}")}),
+        Err(error) => return json!({"ok": false, "error": format!("Not a valid invite link: {error}")}),
     };
     let mut answer = json!({
         "ok": true,
@@ -505,6 +571,8 @@ pub async fn join_check(link: &str) -> Value {
         "lan": link.tls.is_some(),
         "reachable": false,
         "name": Value::Null,
+        "short": Value::Null,
+        "adult": Value::Null,
     });
     let Ok(http) = HttpClient::new(&link.gateway, Duration::from_secs(5)) else { return answer };
     if let Some(expected) = &link.node {
@@ -517,7 +585,7 @@ pub async fn join_check(link: &str) -> Value {
                     .map(|card| card.id().clone());
                 if id.as_ref() != Some(expected) {
                     answer["ok"] = json!(false);
-                    answer["error"] = json!("Unter der Adresse im Link antwortet ein anderer Knoten - Link prüfen.");
+                    answer["error"] = json!("Another node answers at the link's address – check the link.");
                     return answer;
                 }
             }
@@ -526,15 +594,28 @@ pub async fn join_check(link: &str) -> Value {
     }
     if let Ok(entries) = crate::status::fetch_log(&http, &link.net, 0, 1).await {
         if let Some(Ok(state)) = entries.first().map(|entry| NetState::genesis(&link.net, entry)) {
+            let manifest = state.manifest();
             answer["reachable"] = json!(true);
-            answer["name"] = json!(state.manifest().name);
-            answer["mode"] = json!(mode_name(state.manifest().join.mode));
+            answer["name"] = json!(manifest.name);
+            answer["mode"] = json!(mode_english(manifest.join.mode));
+            answer["short"] = json!(manifest.short);
+            answer["adult"] = json!(manifest.adult_policy().as_str());
         }
     }
     answer
 }
 
-/// What "Netz beitreten" was asked for.
+/// English name of a join mode (the join dialog).
+#[must_use]
+pub fn mode_english(mode: JoinMode) -> &'static str {
+    match mode {
+        JoinMode::Open => "open",
+        JoinMode::Invite => "invite only",
+        JoinMode::Closed => "closed",
+    }
+}
+
+/// What "Join network" was asked for.
 pub struct JoinRequest {
     /// The join link.
     pub link: String,
@@ -542,6 +623,9 @@ pub struct JoinRequest {
     pub name: String,
     /// Where it is reachable.
     pub reach: Reach,
+    /// Reachable from the internet through Tailscale, the address worked out here (docs/11 §19.3; an address in
+    /// `reach.public_url` wins).
+    pub tailscale: bool,
     /// It offers to be a gateway (the owner must seal it).
     pub offer_gateway: bool,
     /// It hosts apps (`--probe web`: the watchers probe it and give it level 1 with `web`).
@@ -550,18 +634,25 @@ pub struct JoinRequest {
     pub autostart_login: bool,
 }
 
-/// Creates a node for a network from a link and starts it (`--join-net`).
+/// Creates a node for a network from a link and starts it (`--join-net`). With `tailscale` (docs/11 §19.3) the public
+/// address is worked out like "Make reachable" - short name and 18+ policy from the genesis `join_check` read and
+/// checked up to the network ID (not known: not public) - and made real before the node starts: its card names it
+/// from the start. If Tailscale is not ready the node is made anyway, reachable in the LAN (`public_error`).
 pub async fn join(app: &App, request: JoinRequest) -> Result<Value, String> {
-    let link = JoinLink::parse(request.link.trim()).map_err(|e| format!("Kein gültiger Einladungslink: {e}"))?;
-    config::check_name(&request.name, "Name des Knotens")?;
-    let net_name = match join_check(&request.link).await.get("name").and_then(Value::as_str) {
-        Some(name) if config::check_name(name, "x").is_ok() => name.to_owned(),
-        _ => String::new(),
+    let link = JoinLink::parse(request.link.trim()).map_err(|e| format!("Not a valid invite link: {e}"))?;
+    config::check_name(&request.name, "Name of the node")?;
+    let checked = join_check(&request.link).await;
+    let text = |name: &str| checked.get(name).and_then(Value::as_str).map(str::to_owned);
+    let net_name = text("name").filter(|name| config::check_name(name, "x").is_ok()).unwrap_or_default();
+    let facts = NetFacts {
+        net: Some(link.net.as_str().to_owned()),
+        short: text("short"),
+        adult: public::adult_of(text("adult").as_deref()),
     };
-    let entry = {
+    let mut entry = {
         let config = app.config.lock().await;
         if config.nodes.len() >= config::MAX_NODES {
-            return Err(format!("Höchstens {} Knoten pro PC", config::MAX_NODES));
+            return Err(format!("At most {} nodes per PC", config::MAX_NODES));
         }
         if let Some((_, error)) = request.reach.check(&config, None, false).into_iter().next() {
             return Err(error);
@@ -587,18 +678,39 @@ pub async fn join(app: &App, request: JoinRequest) -> Result<Value, String> {
             created: now_ms(),
         }
     };
+    let mut public_error = None;
+    let plan = if request.tailscale && request.reach.public_url.is_none() {
+        public::plan(app, &facts, None, &entry.name, None).await.map_err(|error| public_error = Some(error)).ok()
+    } else {
+        None
+    };
+    if public_error.is_some() && entry.lan_port.is_none() {
+        entry.lan_port = Some(lan_fallback(&*app.config.lock().await, entry.listen_port));
+    }
     entry.check()?;
-    std::fs::create_dir_all(app.node_dir(&entry)).map_err(|e| format!("Daten-Ordner: {e}"))?;
+    std::fs::create_dir_all(app.node_dir(&entry)).map_err(|e| format!("Data folder: {e}"))?;
     save(app, |config| {
         config.nodes.push(entry.clone());
         Ok(())
     })
     .await?;
+    if let Some(plan) = &plan {
+        if let Err(error) = public::apply(app, &entry.id, plan).await {
+            public_error = Some(error);
+            ensure_lan(app, &entry.id).await;
+        }
+    }
     if request.autostart_login {
         set_login_autostart(app, true)?;
     }
+    let entry = entry_of(app, &entry.id).await?;
     app.start_node(&entry);
-    Ok(json!({"node": entry.id}))
+    Ok(json!({
+        "node": entry.id,
+        "public": entry.public_url.as_ref().filter(|_| entry.public_key.is_some()),
+        "public_error": public_error,
+        "lan_port": entry.lan_port,
+    }))
 }
 
 // --- seal, revoke, ban --------------------------------------------------------------------------------------------
@@ -643,19 +755,19 @@ pub async fn seal(app: &App, id: &str, request: SealRequest) -> Result<Value, St
     }
     let node_id = card.id().clone();
     if request.services.has(Service::Login) {
-        // The one login node (docs/11 §18): level 3, and not while another node is it - said in German here instead
-        // of a log entry the network skips.
+        // The one login node (docs/11 §18): level 3, and not while another node is it - said here instead of a log
+        // entry the network skips.
         if request.level != 3 {
-            return Err("„Anmeldung (Bridge Login)“ gibt es nur mit Stufe 3 (vertraut).".into());
+            return Err("“Sign-in (Bridge Login)” needs level 3 (trusted).".into());
         }
         if !card
             .urls()
             .iter()
             .any(|url| url.starts_with("https://") && bridge_core::webauthn::relying_party(url).is_some())
         {
-            return Err("Der Anmelde-Knoten braucht eine öffentliche https-Adresse – dort legen die Nutzer ihre Passkeys an. \
-                        Dieser Knoten hat keine: erst „Öffentlich machen“ (dieser PC) bzw. „Erreichbar machen“ (anderer \
-                        PC), oder nimm den Owner-Knoten."
+            return Err("The login node needs a public https address – the users create their passkeys there. This \
+                        node has none: “Make reachable now” (a node of this PC) or “Make reachable” on its PC, or \
+                        take the owner node."
                 .into());
         }
         let cache = app.poller.cache(id);
@@ -664,7 +776,7 @@ pub async fn seal(app: &App, id: &str, request: SealRequest) -> Result<Value, St
         if let Some(other) = other.filter(|other| other != &node_id) {
             let name = cache.net.as_ref().and_then(|view| view.state.card_of(&other)).map(card_name);
             return Err(format!(
-                "Anmelde-Knoten ist schon „{}“ – es gibt nur einen. Wechseln geht bei „Was kann mein Netz?“ → Bridge Login.",
+                "The login node is “{}” already – there is only one. Switch it under “Was kann mein Netz?” → Bridge Login.",
                 name.filter(|name| !name.is_empty()).unwrap_or_else(|| other.as_str().chars().take(12).collect())
             ));
         }
@@ -764,18 +876,18 @@ pub async fn settings(app: &App, id: &str, body: &serde_json::Map<String, Value>
         Some(value) => value
             .as_str()
             .and_then(bridge_transport::PeerAddresses::parse)
-            .ok_or("Adressen anderer Knoten: public, tailnet oder any")?,
+            .ok_or("Addresses of other nodes: public, tailnet or any")?,
     };
     let reader = match body.get("reader") {
         None => entry.reader,
         Some(value) => {
-            value.as_str().and_then(bridge_node::ReaderAccess::parse).ok_or("Leser: off, local, lan oder tailnet")?
+            value.as_str().and_then(bridge_node::ReaderAccess::parse).ok_or("Reader: off, local, lan or tailnet")?
         }
     };
     let name = body.get("name").and_then(Value::as_str).map_or_else(|| entry.name.clone(), |n| n.trim().to_owned());
     config::check_name(&name, "Name des Knotens")?;
     if entry.public_key.is_some() && reach.public_url != entry.public_url {
-        return Err("Die öffentliche Adresse kommt von „Öffentlich machen“ – erst „Nicht mehr öffentlich“.".into());
+        return Err("The public address comes from “Make public” – first “Not public any more”.".into());
     }
     let running = app.supervisor.status(id).state == RunState::Running;
     {

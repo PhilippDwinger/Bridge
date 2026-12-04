@@ -268,11 +268,11 @@ impl NodeEntry {
             return Err(format!("Speicher: {MIN_STORAGE_GIB}-{MAX_STORAGE_GIB} GB"));
         }
         if self.reader == ReaderAccess::Public {
-            return Err("Leser public gibt es nur über „Öffentlich machen“".into());
+            return Err("Leser public gibt es nur über „Make public“".into());
         }
         if let Some(key) = &self.public_key {
             if !bridge_gate::route::valid_key(key) {
-                return Err("Netz-Schlüssel: a-z, 0-9, - (höchstens 64), nicht bridge3/bridge4".into());
+                return Err("Netz-Schlüssel: <netz> oder <netz>/<knoten> aus a-z, 0-9, - (je höchstens 64), nicht bridge3/bridge4, kein reservierter Knoten-Name".into());
             }
             if self.public_url.is_none() {
                 return Err("öffentlich ohne Adresse".into());
@@ -1035,7 +1035,8 @@ mod tests {
         let mut bad = config.clone();
         bad.nodes[0].public_url = None;
         assert!(bad.check().is_err());
-        for key in ["Testnetz", "bridge4", "bridge3", "", "a/b"] {
+        // `<network>/<node>` is fine (docs/11 §19.4), but never a reserved node name or more parts.
+        for key in ["Testnetz", "bridge4", "bridge3", "", "a/web", "a/v4", "a/b/c", "/b", "a/"] {
             let mut bad = config.clone();
             bad.nodes[0].public_key = Some(key.into());
             assert!(bad.check().is_err(), "{key:?}");

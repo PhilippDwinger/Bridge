@@ -45,7 +45,8 @@ Alles auf **einem** Funnel-Port (Standard 443, wählbar 8443 oder 10000 – mehr
   die Netz-ID in Kleinbuchstaben. Er bleibt danach fest (Adressen sollen sich nicht ändern, auch wenn der Kurzname
   später wechselt), ist auf dem PC eindeutig und nie `bridge3` oder `bridge4`.
 - Die öffentliche Adresse eines Knotens ist `https://<gerät>.<tailnet>.ts.net[:<port>]/bridge4/<netz>` (ohne `:443`).
-- Pro Netz und PC ist **ein** Knoten öffentlich.
+- Der **erste** öffentliche Knoten eines Netzes auf einem PC bekommt `/bridge4/<netz>`, **jeder weitere**
+  `/bridge4/<netz>/<knoten>` (*Teil 38*, §19.4). Bis Teil 38 war pro Netz und PC nur ein Knoten öffentlich.
 
 ## 3. Das Tor (Schritt 1, ADR 0025)
 
@@ -63,6 +64,9 @@ den Knoten-Ports dieses PCs auf `127.0.0.1`.
   Ein führendes `/bridge4` wird entfernt, falls Tailscale es nicht schon abgeschnitten hat (beides funktioniert).
   - `/` → kleine Seite „Bridge 4“ ohne Liste (fremde Netze dieses PCs werden nicht verraten).
   - `/<netz>` → `308` auf `<netz>/` (relativ – funktioniert mit und ohne abgeschnittenes `/bridge4`).
+  - *Teil 38* (§19.4): Eine Route darf auch `<netz>/<knoten>` heißen (weitere Knoten desselben Netzes). `/<netz>/<seg>/…`
+    geht an die Route `<netz>/<seg>`, wenn es sie gibt, sonst an `<netz>`; `/<netz>/<seg>` → `308` auf `<seg>/`.
+    `<knoten>` ist nie ein Pfad des Knotens oder des Tors (reservierte Namen, `bridge_gate::route::RESERVED`).
   - `/<netz>/<rest>` → an `http://127.0.0.1:<port>/<rest>` (Abfrage `?…` bleibt). Unbekanntes Netz → `404`.
   - **Not-Aus** (`"web": false`): `/<netz>/`, `/<netz>/web/…`, `/<netz>/app/…` → `503` „Websites dieses Netzes sind
     gerade nicht öffentlich“; `/<netz>/v4/…` bleibt (das Protokoll ist signiert und verschlüsselt, Mitglieder
@@ -107,10 +111,12 @@ den Knoten-Ports dieses PCs auf `127.0.0.1`.
 - **„Öffentlich machen“** (im Owner-Dashboard – **nur der Owner** entscheidet, ob die Websites seines Netzes ins
   Internet gehen; ein Mitglieds-PC kann das in BridgeControll nicht):
   1. Prüfen: Owner-Knoten, läuft und kennt sein Netz; das Netz **verbietet 18+** (`adult: "forbidden"`) – Netze, die 18+
-     erlauben, werden nie öffentlich (ADR 0018, JMStV); kein anderer Knoten dieses Netzes auf dem PC ist öffentlich.
+     erlauben, werden nie öffentlich (ADR 0018, JMStV). *(Bis Teil 38 auch: kein anderer Knoten dieses Netzes auf dem PC
+     ist öffentlich – jetzt bekommt ein weiterer einen eigenen Pfad, §19.4.)*
   2. Tailscale fragen (`tailscale status --json`): läuft und angemeldet, `Self.DNSName` (ohne Punkt am Ende).
   3. Tor-Port vergeben (ab 7390), Routen schreiben, Tor (neu) starten.
-  4. Falls noch nicht: `tailscale funnel --bg --https=<port> --set-path=/bridge4 http://127.0.0.1:<tor-port>`.
+  4. Falls noch nicht: `tailscale funnel --bg --https=<port> --set-path=/bridge4 http://127.0.0.1:<tor-port>`. Den Port
+     wählt BridgeControll seit *Teil 38* selbst (§19.1); wählbar bleibt er unter „Advanced“.
   5. Knoten: Netz-Schlüssel festhalten, öffentliche Adresse setzen, Leser `public`, Loopback-Leser-Port; neu starten.
   6. **Eigener Owner-Knoten**: automatisch **neu siegeln** (gleiche Stufe und Dienste), damit das Netz die neue
      Adresse kennt.
@@ -124,7 +130,8 @@ den Knoten-Ports dieses PCs auf `127.0.0.1`.
 - **Nur eigene Tailscale-Einträge**: nie `tailscale serve reset`, nie ein anderer Pfad als `/bridge4` – Einträge von
   BridgeControll 3 oder von Hand bleiben unberührt. Programm: `BRIDGECONTROLL_TAILSCALE` (für Tests), sonst
   `C:\Program Files\Tailscale\tailscale.exe` (Windows, wenn vorhanden), sonst `tailscale` im Pfad; feste Argumente,
-  keine Shell, Zeitgrenze 40 s; Fehlertexte (z. B. „Funnel ist im Tailnet nicht erlaubt“ mit Link) werden angezeigt.
+  keine Shell, Zeitgrenze 40 s; Fehlertexte (z. B. „Funnel ist im Tailnet nicht erlaubt“ mit Link) werden angezeigt –
+  seit *Teil 38* auf Englisch mit dem Schritt, der hilft (§19.1).
 - **Aufräumen** (jede Statusrunde): erlaubt das Netz inzwischen 18+ → Websites automatisch aus (Not-Aus) und Hinweis.
 - **Einstellungen**: `public` in `bridgecontroll.json`: `{"gate_port":7390,"funnel_port":443,"funnel_on":true,
   "host":"pc.tail1234.ts.net"}`; pro Knoten `public_key` (Netz-Schlüssel) und `public_web`. Eine öffentliche Adresse
@@ -528,3 +535,101 @@ laufen und ein angemeldetes Gerät am neuen Knoten einen Passkey anlegt, bestät
 - Hülle: Warnung ohne Anmelde-Knoten, Weiterleitung von einem anderen Eingang.
 - BridgeControll: festlegen (Owner), Übernehmen-Banner, Siegel mit `login` für einen zweiten abgelehnt, Wechsel, UI-Test.
 
+
+## 19. Adresse automatisch, mehrere Knoten je Netz, Gründe für Ausgegrautes (Teil 38, 04.12.2026)
+Paddy (03.12.): Die öffentliche Adresse von Hand einzutragen (`https://pc.tail1234.ts.net:8443/netz1`) nervt – beim
+Anlegen und beim Beitreten soll sie automatisch kommen. Ein zweiter Knoten desselben Netzes auf einem PC soll auch
+öffentlich werden können. Und wo ein Knoten in einer Auswahl ausgegraut ist, soll man sehen, warum – mit einem Knopf,
+der es behebt. Die Dialoge, die das betrifft, sind englisch.
+
+### 19.1 Eine Funktion für Adresse und Funnel
+- **Eine** Funktion in BridgeControll (`public::plan` + `public::apply`) – genutzt von „Make public“/„Make
+  reachable“ im Dashboard (§5, §13), Schritt 3 des Assistenten (§19.2), „Join network“ (§19.3) und „Make reachable
+  now“ in Auswahlen (§19.5). Keine zweite Variante.
+- `plan`: 18+ verboten? (sonst nie öffentlich) → `tailscale status --json` → Port wählen → Netz- und Knoten-Schlüssel
+  (§19.4) → Adresse `https://<gerät>[:<port>]/bridge4/<schlüssel>`. Ändert nichts.
+- `apply`: Schlüssel und Adresse in den Einstellungen, Route ins Tor, Funnel `/bridge4` (falls noch nicht an); bei
+  einem Fehler alles zurück wie vorher.
+- **Klare Meldungen mit dem nächsten Schritt** (englisch): Tailscale nicht installiert („Install Tailscale from
+  https://tailscale.com/download, sign in, then try again“), nicht angemeldet/verbunden, kein Name (MagicDNS),
+  Funnel nicht erlaubt (Statusfeld `Self.CapMap` ohne `funnel`, wenn das Feld da ist – oder die Meldung von
+  `tailscale funnel`: Link zur Freigabe), alle Ports belegt (s. u.).
+- **Port-Wahl** (443, 8443, 10000): `tailscale serve status --json` sagt je Port, ob dort schon `/bridge4` liegt, ob
+  Funnel an ist und ob es andere Einträge gibt. Funnel gilt immer für den ganzen Port – ein Port mit anderen Einträgen
+  **ohne** Funnel (nur im Tailnet) wird darum **nie** genommen, sonst würden sie öffentlich. Reihenfolge: der Port, den
+  BridgeControll schon gesetzt hat → ein Port mit `/bridge4` → ein Port mit Funnel an → ein leerer Port (443 zuerst).
+  Kein Port frei → Meldung, nichts geändert. Ist der Status nicht lesbar (alte Tailscale-Version), gilt 443 wie bisher.
+  Unter „Advanced“ lässt sich der Port selbst wählen (dieselbe Prüfung).
+- Weiter wie §5: feste Argumente, keine Shell, 40 s, nur `--set-path=/bridge4`, **nie** `tailscale serve reset`.
+- `POST /api/public/preview` (`{"node"}`, `{"wizard"}` oder `{"net","short","adult","name"}`): dieselbe Planung ohne
+  Änderung – der Dialog zeigt die Adresse zur Kontrolle (`{"ok":true,"url","port","host","key","shared"}`, `shared`: der Port
+  dient schon anderen öffentlichen Knoten) oder die Meldung
+  (`{"ok":false,"error"}`).
+
+### 19.2 Assistent „Create network“ (Schritt 3)
+- Statt des Freitext-Felds: Schalter **„Make reachable from the internet (Tailscale)“**, Standard **aus** (nichts
+  wird ohne Zutun öffentlich). An → die ermittelte Adresse zur Kontrolle (oder die Meldung). **„Advanced“** klappt das
+  Freitext-Feld auf (eigene Domain, ersetzt Tailscale – wie bisher eine Adresse von Hand, ohne Tor).
+- Netze, die 18+ erlauben: Schalter gesperrt mit Grund.
+- Ablauf: Gründung wie bisher (Karte mit lokaler Adresse) → `plan` + `apply` **bevor** der Owner-Knoten startet → er
+  startet gleich mit der öffentlichen Adresse und wird neu gesiegelt (wie §5) → erst dann der Einladungslink: Er nennt
+  die öffentliche Adresse.
+- Klappt Tailscale nicht: Das Netz entsteht trotzdem, **nur LAN** (war LAN aus, wird es eingeschaltet). Schritt 4
+  zeigt die Meldung; später „Make public“ im Dashboard.
+
+### 19.3 „Join network“
+- „LAN + Tailscale“ / „Tailscale only“: BridgeControll ermittelt die Adresse selbst (wie „Erreichbar machen“), zeigt
+  sie zur Kontrolle; Freitext nur unter „Advanced“.
+- Kurzname und 18+-Regel stammen aus dem Gründungs-Eintrag, den BridgeControll vom Empfänger im Link holt und bis zur
+  Netz-ID prüft (`join/check`). Ist er nicht zu bekommen, wird der Knoten **nicht** öffentlich (fail closed) – Meldung,
+  „Make reachable“ geht später im Dashboard.
+- Route und Funnel entstehen **vor** dem ersten Start: Die Karte des Knotens nennt die öffentliche Adresse von Anfang
+  an, der Owner siegelt ihn gleich damit.
+- Klappt Tailscale nicht: Knoten trotzdem angelegt, **nur LAN** (bei „Tailscale only“ wird LAN eingeschaltet), Meldung.
+
+### 19.4 Mehrere öffentliche Knoten eines Netzes auf einem PC
+- **Ursache bis Teil 38**: eine ausdrückliche Prüfung in „Öffentlich machen“ („Ein anderer Knoten dieses Netzes ist auf
+  diesem PC schon öffentlich“), weil der Netz-Schlüssel die einzige Route je Netz war (`/bridge4/<netz>`).
+- **Jetzt**: Der erste öffentliche Knoten behält `/bridge4/<netz>` (bestehende Links und Siegel bleiben gültig), jeder
+  weitere bekommt `/bridge4/<netz>/<knoten>`. Wird der erste später privat, bekommt der nächste, der öffentlich wird,
+  wieder `/bridge4/<netz>`; vergebene Schlüssel bleiben fest.
+- `<knoten>`: aus dem Namen des Knotens – Kleinbuchstaben, Ziffern, `-` (ä/ö/ü/ß → ae/oe/ue/ss, alles andere `-`, keine
+  doppelten oder äußeren `-`), höchstens 24 Zeichen, leer → `node`. Ist er schon vergeben **oder reserviert**, wird eine
+  Zahl angehängt (`-2`, `-3` …).
+- **Reserviert** (`bridge_gate::route::RESERVED`, eine Liste): `api`, `app`, `apps`, `bridge3`, `bridge4`, `login`,
+  `logout`, `site`, `sites`, `status`, `web` und `v<Ziffern>` – die Pfade des Knotens (`/v4/`, `/app/`, `/web/`,
+  `/login.js`, `/status`) und des Tors. Das Tor nimmt keine Route mit einem solchen `<knoten>` an.
+- Ob ein öffentlicher Knoten zum selben Netz gehört, weiß BridgeControll aus seinem Status. Unbekannt (lief noch
+  nicht) → er gilt als **anderes** Netz: Ein Knoten kommt nie unter das Präfix eines fremden Netzes.
+- Das Tor routet je Knoten (§3): Protokoll, Websites (`/web/`), Apps, Not-Aus und Bridge-3-Server je Route getrennt.
+  Der Knoten baut seine Links relativ, braucht also nichts zu wissen.
+- **Neu siegeln** wie §5. Neu: Ist der **Owner-Knoten** des Netzes auf demselben PC, siegelt BridgeControll auch einen
+  Mitglieds-Knoten nach „Make reachable“ gleich neu (gleiche Stufe und Dienste, nur wenn er schon ein Siegel hat) –
+  keine „Karte veraltet“, kein Knoten-Ausweis nötig.
+- Restrisiko (bewusst): Das Cookie `bl_remember` des ersten Knotens (Pfad `/bridge4/<netz>/`) geht auch an die
+  weiteren Knoten desselben PCs. Derselbe PC, derselbe Betreiber, dieselbe Herkunft ohnehin (§6); ein fremdes Cookie
+  findet der Knoten in seiner Datenbank nicht.
+- **Für später (Lens, LENA, Zeugen)**: Knoten auf **demselben PC** zählen nicht als unabhängige Besitzer – für
+  Mehr-Augen, Zeugen-Mehrheiten (docs/02) und Kopien zählt ein PC einmal (erkennbar am selben Gerätenamen in der
+  Adresse; ein Betreiber kann das umgehen, deshalb nur als Zusatz-Regel).
+
+### 19.5 Ausgegraute Optionen erklären
+- **Set login node / Switch login node** (§18.4): Alle Knoten des Netzes, die infrage kämen, stehen da – auch ohne `https`-Adresse,
+  dann ausgegraut mit „Needs a public https address“. Knoten **dieses PCs** haben daneben **„Make reachable now“**
+  (§19.1, danach gleich wählbar); bei Knoten anderer PCs steht, was dort zu tun ist („Make reachable“ + Knoten-Ausweis).
+- **Seal dialog**: Häkchen „Sign-in (Bridge Login)“ ohne Adresse → Grund + „Make reachable now“ (Knoten dieses PCs).
+- **Hosts (Mithosten)**: Knoten ohne Siegel mit „Apps (web)“ → Grund + **„Seal now“** (Siegel-Dialog mit „Apps
+  (web)“ angehakt).
+- Der Owner-Knoten kann selbst Anmelde-Knoten sein (§18.4) – er braucht nur die öffentliche Adresse; genau das sagt die
+  Auswahl jetzt.
+
+### 19.6 Abnahme
+- Tor: Routen `<netz>/<knoten>` mit und ohne Haupt-Route, getrennt geroutet (Protokoll, Websites, Not-Aus,
+  Bridge 3), `308` ohne `/`, reservierte und kaputte Schlüssel abgelehnt (Unit-Tests `bridge-gate`).
+- BridgeControll mit Fake-Tailscale: Assistent mit Schalter → Adresse, Funnel, Siegel, Link mit öffentlicher Adresse;
+  Port-Wahl (privater Port übersprungen, vorhandenes `/bridge4`, alles belegt, Status unlesbar); Fehler (nicht
+  installiert, nicht angemeldet, Funnel nicht erlaubt) → Netz bzw. Knoten trotzdem angelegt, nur LAN; „Advanced“
+  überschreibt; zweiter Knoten desselben Netzes öffentlich unter `/bridge4/<netz>/<knoten>`, beide erreichbar, erster
+  unverändert; Mitglieds-Knoten neben dem Owner-Knoten wird neu gesiegelt; Vorschau.
+- UI-Rauchtest (`tests/ui/smoke.py`): Schalter im Assistenten, Beitreten mit „LAN + Tailscale“, „Make reachable now“ in
+  der Anmelde-Knoten-Auswahl.

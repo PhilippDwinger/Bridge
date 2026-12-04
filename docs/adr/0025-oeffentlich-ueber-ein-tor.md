@@ -22,3 +22,10 @@
   **Websites** zeigt aber nur ein Knoten mit Siegel **Stufe 3** (der Knoten prüft das selbst). Statt einer neuen
   Manifest-Regel genügt die Stufe: Stufe 3 vergibt nur der Owner (bzw. Mehr-Augen), sie heißt im Netz ohnehin
   „vertraut“. Das Tor lädt geänderte Routen ohne Neustart (docs/11 §13).
+- **Nachtrag 2 (Teil 38, 04.12.2026)**: Mehrere öffentliche Knoten **desselben** Netzes auf einem PC. Eine Route darf
+  `<netz>/<knoten>` heißen; das Tor nimmt für `/<netz>/<seg>/…` die Route `<netz>/<seg>`, wenn es sie gibt, sonst
+  `<netz>`. Damit sich die Pfade nicht überschneiden, ist `<knoten>` nie einer der reservierten Namen (Pfade des
+  Knotens und des Tors, eine Liste in `bridge_gate::route::RESERVED`). Der erste Knoten behält `/bridge4/<netz>` –
+  vorhandene Links und Siegel bleiben gültig. Alternative (verworfen): ein eigener Netz-Schlüssel je Knoten
+  (`/bridge4/<netz-id>`) – Adressen desselben Netzes sähen fremd aus. Port-Wahl und Adresse beim Anlegen/Beitreten
+  automatisch (docs/11 §19); Funnel nie auf einem Port, der Einträge nur fürs Tailnet hat.

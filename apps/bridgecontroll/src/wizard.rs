@@ -124,6 +124,16 @@ impl Wizards {
         }
     }
 
+    /// The network options of an open, confirmed assistant (step 3 shows the public address they give, docs/11 §19.2).
+    pub fn options(&self, id: &str, now: i64) -> Result<NetOptions, String> {
+        let mut open = self.lock();
+        let wizard = live(&mut open, id, now)?;
+        if !wizard.confirmed {
+            return Err("Confirm the words first (step 2).".into());
+        }
+        Ok(wizard.options.clone())
+    }
+
     /// Whether an assistant is open and confirmed.
     #[must_use]
     pub fn is_confirmed(&self, id: &str, now: i64) -> bool {

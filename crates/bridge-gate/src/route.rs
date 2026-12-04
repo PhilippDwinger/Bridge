@@ -6,7 +6,7 @@ use serde_json::Value;
 pub const MAX_ROUTES: usize = 64;
 /// Longest request target (path and query).
 pub const MAX_TARGET: usize = 2048;
-/// Longest network key.
+/// Longest part of a key (the network's, the node's).
 pub const MAX_KEY: usize = 64;
 /// The prefix Tailscale Funnel mounts the gate at; removed if Tailscale did not cut it off.
 pub const PREFIX: &str = "bridge4";
@@ -24,10 +24,17 @@ pub struct Bridge3Route {
     pub port: u16,
 }
 
-/// One public network on this PC.
+/// Names the node part of a key may never have (docs/11 §19.4): the paths of a node (`/v4/`, `/app/`, `/web/`,
+/// `/login.js`, `/status`) and of the gate, and a few kept for later - besides `v<digits>` (protocol versions). A node
+/// key of this list would hide those paths of the network's first node.
+pub const RESERVED: [&str; 11] =
+    ["api", "app", "apps", "bridge3", "bridge4", "login", "logout", "site", "sites", "status", "web"];
+
+/// One public node on this PC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
-    /// The network key in the path (`/bridge4/<key>/…`): lower case letters, digits, `-`.
+    /// The key in the path (`/bridge4/<key>/…`): the network's key, or `<network>/<node>` for a further node of the
+    /// same network (docs/11 §19.4) - lower case letters, digits, `-` (see [`valid_key`]).
     pub key: String,
     /// The port of the network's node on `127.0.0.1`.
     pub port: u16,
@@ -43,14 +50,34 @@ pub struct Routes {
     routes: Vec<Route>,
 }
 
-/// Whether `key` may be a network key: 1-64 of `a-z 0-9 -`, not the gate's own prefix or Bridge 3's.
+/// Whether `key` may be a route key: a network key ([`valid_net_key`]), or `<network>/<node>` with a node key
+/// ([`valid_node_key`]) - nothing else.
 #[must_use]
 pub fn valid_key(key: &str) -> bool {
-    !key.is_empty()
-        && key.len() <= MAX_KEY
-        && key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && key != PREFIX
-        && key != "bridge3"
+    match key.split_once('/') {
+        None => valid_net_key(key),
+        Some((net, node)) => valid_net_key(net) && valid_node_key(node),
+    }
+}
+
+/// Whether `key` may be a network key: 1-64 of `a-z 0-9 -`, not the gate's own prefix or Bridge 3's.
+#[must_use]
+pub fn valid_net_key(key: &str) -> bool {
+    valid_part(key) && key != PREFIX && key != "bridge3"
+}
+
+/// Whether `key` may be the node part of a key: 1-64 of `a-z 0-9 -`, none of [`RESERVED`], not `v<digits>`.
+#[must_use]
+pub fn valid_node_key(key: &str) -> bool {
+    let version =
+        key.strip_prefix('v').is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()));
+    valid_part(key) && !RESERVED.contains(&key) && !version
+}
+
+fn valid_part(part: &str) -> bool {
+    !part.is_empty()
+        && part.len() <= MAX_KEY
+        && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// Whether `id` may be a Bridge 3 server ID in a path: 1-40 of `a-z 0-9 -`.
@@ -96,7 +123,7 @@ impl Routes {
     }
 
     /// `{"routes":[{"key":"testnetz","port":7401,"web":true,"bridge3":[{"id":"spiel","port":7801}]}, …]}` - nothing
-    /// else; `bridge3` may be left out (none).
+    /// else; `bridge3` may be left out (none). A further node of a network: `"key":"testnetz/laptop"`.
     ///
     /// # Errors
     /// Not this form, or [`Routes::new`] refuses it.
@@ -208,11 +235,30 @@ pub fn decide(routes: &Routes, target: &str) -> Decision {
         Some((key, tail)) => (key, Some(tail)),
         None => (inner, None),
     };
-    if !valid_key(key) {
+    if !valid_net_key(key) {
         return Decision::NotFound;
+    }
+    // A further node of this network (docs/11 §19.4): `/<key>/<node>/…` goes to the route `<key>/<node>` if there is
+    // one. Node keys are never paths of a node (`RESERVED`), so this hides nothing of the network's first node.
+    if let Some(tail) = tail {
+        let (node, after) = match tail.split_once('/') {
+            Some((node, after)) => (node, Some(after)),
+            None => (tail, None),
+        };
+        if valid_node_key(node) {
+            if let Some(route) = routes.get(&format!("{key}/{node}")) {
+                let Some(after) = after else { return Decision::Redirect(format!("{node}/")) };
+                return forward_in(route, after, query);
+            }
+        }
     }
     let Some(route) = routes.get(key) else { return Decision::NotFound };
     let Some(tail) = tail else { return Decision::Redirect(format!("{key}/")) };
+    forward_in(route, tail, query)
+}
+
+/// `<tail>` (the path after the route's key, without its `/`) to the route's node - or its Bridge 3 server, or `Off`.
+fn forward_in(route: &Route, tail: &str, query: Option<&str>) -> Decision {
     if let Some(rest) = tail.strip_prefix("bridge3/").or_else(|| (tail == "bridge3").then_some("")) {
         return bridge3(route, rest, query);
     }
@@ -379,6 +425,82 @@ mod tests {
         assert_eq!(decide(&r, "/bridge4/bridge4/testnetz/v4/info"), Decision::NotFound);
     }
 
+    /// Two nodes of one network on this PC (docs/11 §19.4): the first at `/testnetz/`, a further one at
+    /// `/testnetz/laptop/` - each with its own protocol, websites, Not-Aus and Bridge 3 servers.
+    #[test]
+    fn further_nodes_of_a_network() -> Result<(), String> {
+        let route = |key: &str, port: u16, web: bool| Route { key: key.into(), port, web, bridge3: Vec::new() };
+        let mut laptop = route("testnetz/laptop", 7403, false);
+        laptop.bridge3.push(Bridge3Route { id: "spiel".into(), port: 7803 });
+        let r = Routes::new(vec![
+            route("testnetz", 7401, true),
+            laptop,
+            route("testnetz/pc-2", 7404, true),
+            route("anderes/nur-ich", 7405, true),
+        ])?;
+        for prefix in ["", "/bridge4"] {
+            let d = |rest: &str| decide(&r, &format!("{prefix}{rest}"));
+            // The first node is unchanged.
+            assert_eq!(d("/testnetz/v4/info"), forward(7401, "/v4/info"), "{prefix}");
+            assert_eq!(d("/testnetz/"), forward(7401, "/"));
+            assert_eq!(d("/testnetz/web/shop/"), forward(7401, "/web/shop/"));
+            assert_eq!(d("/testnetz/status"), forward(7401, "/status"));
+            assert_eq!(d("/testnetz/nix/v4/info"), forward(7401, "/nix/v4/info"), "no such node: the first one's path");
+            // The further nodes at their own path.
+            assert_eq!(d("/testnetz/laptop/v4/info?a=1"), forward(7403, "/v4/info?a=1"));
+            assert_eq!(d("/testnetz/pc-2/web/shop/"), forward(7404, "/web/shop/"));
+            assert_eq!(d("/testnetz/pc-2/"), forward(7404, "/"));
+            assert_eq!(d("/testnetz/laptop"), Decision::Redirect("laptop/".into()));
+            // Not-Aus and Bridge 3 per node.
+            assert_eq!(d("/testnetz/laptop/web/shop/"), Decision::Off);
+            assert_eq!(d("/testnetz/laptop/"), Decision::Off);
+            assert_eq!(d("/testnetz/laptop/bridge3/spiel/x"), forward(7803, "/x"));
+            assert_eq!(d("/testnetz/bridge3/spiel/x"), Decision::NotFound, "the server belongs to the laptop");
+            // A further node without the first one: only its own path.
+            assert_eq!(d("/anderes/nur-ich/v4/info"), forward(7405, "/v4/info"));
+            assert_eq!(d("/anderes/v4/info"), Decision::NotFound);
+            assert_eq!(d("/anderes/"), Decision::NotFound);
+            assert_eq!(d("/anderes"), Decision::NotFound);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reserved_node_keys_are_refused() {
+        for good in ["testnetz", "testnetz/laptop", "a/b", "testnetz/v", "testnetz/v4a", "testnetz/web-2", "x/vx1"] {
+            assert!(valid_key(good), "{good}");
+        }
+        let mut bad: Vec<String> = RESERVED.iter().map(|name| format!("testnetz/{name}")).collect();
+        bad.extend(
+            [
+                "testnetz/v4",
+                "testnetz/v1",
+                "testnetz/v12",
+                "testnetz/",
+                "/laptop",
+                "testnetz/laptop/x",
+                "testnetz//laptop",
+                "testnetz/Laptop",
+                "testnetz/lap top",
+                "bridge4/laptop",
+                "bridge3/laptop",
+                "",
+            ]
+            .map(str::to_owned),
+        );
+        bad.push(format!("testnetz/{}", "a".repeat(MAX_KEY + 1)));
+        for key in &bad {
+            assert!(!valid_key(key), "{key}");
+            let route = Route { key: key.clone(), port: 7401, web: true, bridge3: Vec::new() };
+            assert!(Routes::new(vec![route]).is_err(), "{key}");
+        }
+        assert!(valid_key(&format!("{}/{}", "a".repeat(MAX_KEY), "b".repeat(MAX_KEY))));
+        // Such a route cannot exist, so the paths of a node always reach the network's first node.
+        let r = routes();
+        assert_eq!(decide(&r, "/testnetz/v4/info"), forward(7401, "/v4/info"));
+        assert_eq!(decide(&r, "/testnetz/web/x/"), forward(7401, "/web/x/"));
+    }
+
     #[test]
     fn odd_targets_are_refused() {
         let r = routes();
@@ -435,6 +557,17 @@ mod tests {
             assert!(Routes::parse(bad.as_bytes()).is_err(), "{bad}");
         }
         assert!(Routes::parse(br#"{"routes":[{"key":"a","port":7401,"web":true}]}"#)?.all()[0].bridge3.is_empty());
+        let further =
+            Routes::parse(br#"{"routes":[{"key":"a","port":7401,"web":true},{"key":"a/b","port":7402,"web":true}]}"#)?;
+        assert_eq!(further.get("a/b").map(|route| route.port), Some(7402));
+        assert_eq!(Routes::parse(further.to_json().as_bytes())?, further);
+        for bad in [
+            r#"{"routes":[{"key":"a/web","port":7401,"web":true}]}"#,
+            r#"{"routes":[{"key":"a/b/c","port":7401,"web":true}]}"#,
+            r#"{"routes":[{"key":"a/b","port":7401,"web":true},{"key":"a/b","port":7402,"web":true}]}"#,
+        ] {
+            assert!(Routes::parse(bad.as_bytes()).is_err(), "{bad}");
+        }
         let many: Vec<Route> = (0..=MAX_ROUTES)
             .map(|n| Route { key: format!("n{n}"), port: 7401, web: true, bridge3: Vec::new() })
             .collect();

@@ -69,19 +69,19 @@ async fn one_login_node_set_refused_twice_and_switched() -> TestResult {
     .ok_or("no node id")?
     .to_owned();
 
-    // Attack/mistake (Paddy, 15.11.): the seal dialog gives `login` to a node without a public address - refused in
-    // German (the network would skip it anyway).
+    // Attack/mistake (Paddy, 15.11.): the seal dialog gives `login` to a node without a public address - refused with
+    // a message (the network would skip it anyway).
     let (status, answer) = app
         .post(
             &format!("/api/nodes/{owner}/seal"),
             &json!({"local": second, "confirm": second_id, "level": 3, "services": ["gateway", "login"]}),
         )
         .await?;
-    assert!(status == 400 && answer.to_string().contains("öffentliche https-Adresse"), "{status} {answer}");
+    assert!(status == 400 && answer.to_string().contains("public https address"), "{status} {answer}");
 
     // Without a public address the owner node can not be the login node (the passkeys live at that address).
     let (status, answer) = app.post(&path, &json!({"node": owner_id})).await?;
-    assert!(status == 400 && answer.to_string().contains("öffentliche https-Adresse"), "{status} {answer}");
+    assert!(status == 400 && answer.to_string().contains("public https address"), "{status} {answer}");
     let dash = dashboard(&app, &owner).await?;
     assert_eq!((dash["login"]["node"].clone(), light(&dash)), (Value::Null, "red".to_owned()), "{}", dash["login"]);
 
@@ -151,21 +151,21 @@ async fn one_login_node_set_refused_twice_and_switched() -> TestResult {
     let (status, answer) = app
         .post(&seal, &json!({"local": second, "confirm": second_id, "level": 3, "services": ["storage", "login"]}))
         .await?;
-    assert!(status == 400 && answer.to_string().contains("es gibt nur einen"), "{status} {answer}");
+    assert!(status == 400 && answer.to_string().contains("there is only one"), "{status} {answer}");
     let (status, answer) =
         app.post(&seal, &json!({"local": owner, "confirm": owner_id, "level": 2, "services": ["login"]})).await?;
-    assert!(status == 400 && answer.to_string().contains("Stufe 3"), "{status} {answer}");
+    assert!(status == 400 && answer.to_string().contains("level 3"), "{status} {answer}");
     for (bad, says) in [
-        (json!({}), "Knoten-ID"),
-        (json!({"node": "../x"}), "Knoten-ID"),
-        (json!({"node": 7}), "Knoten-ID"),
+        (json!({}), "node ID"),
+        (json!({"node": "../x"}), "node ID"),
+        (json!({"node": 7}), "node ID"),
         (json!({"node": "a".repeat(52)}), ""),
     ] {
         let (status, answer) = app.post(&path, &bad).await?;
         assert!(status == 400 && answer.to_string().contains(says), "{bad}: {status} {answer}");
     }
     let (status, answer) = app.post(&format!("/api/nodes/{second}/login-node"), &json!({"node": second_id})).await?;
-    assert!(status == 400 && answer.to_string().contains("Owner"), "a member's node: {status} {answer}");
+    assert!(status == 400 && answer.to_string().contains("owner chooses"), "a member's node: {status} {answer}");
     assert_eq!(dashboard(&app, &owner).await?["login"]["node"], json!(owner_id), "nothing refused changed it");
 
     // The switch: the second node becomes the login node (level 3), the owner node keeps a copy (storage, no login).

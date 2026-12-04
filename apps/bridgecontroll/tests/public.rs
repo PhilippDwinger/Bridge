@@ -186,7 +186,7 @@ async fn make_a_network_public_switch_websites_off_and_back() -> TestResult {
                     "autostart": true}),
         )
         .await?;
-    assert!(status == 400 && refused.to_string().contains("Öffentlich machen"), "{status} {refused}");
+    assert!(status == 400 && refused.to_string().contains("Make public"), "{status} {refused}");
 
     // Not-Aus: websites off at once, the protocol stays.
     app.ok(&format!("/api/nodes/{owner}/public-web"), &json!({"on": false})).await?;
@@ -254,11 +254,11 @@ async fn refusals_leave_the_node_as_it_was() -> TestResult {
     let (status, _) = app.post(&format!("/api/nodes/{owner}/public"), &json!({"funnel_port": 80})).await?;
     assert_eq!(status, 400);
     let (status, answer) = app.post(&format!("/api/nodes/{owner}/public-web"), &json!({"on": false})).await?;
-    assert!(status == 400 && answer.to_string().contains("nicht öffentlich"), "{answer}");
+    assert!(status == 400 && answer.to_string().contains("not public"), "{answer}");
     let (status, _) = app.post(&format!("/api/nodes/{owner}/public-off"), &json!({})).await?;
     assert_eq!(status, 400);
     let (status, answer) = app.post(&format!("/api/nodes/{owner}/login-on"), &json!({})).await?;
-    assert!(status == 400 && answer.to_string().contains("öffentliche Adresse"), "{status} {answer}");
+    assert!(status == 400 && answer.to_string().contains("public address"), "{status} {answer}");
     // A member's node: Funnel refused for it as well; login only at the owner node.
     let invite = app.ok(&format!("/api/nodes/{owner}/invite"), &json!({"uses": 5, "days": 30})).await?;
     let link = invite["link"].as_str().ok_or("no link")?.to_owned();
@@ -271,7 +271,7 @@ async fn refusals_leave_the_node_as_it_was() -> TestResult {
     let (status, answer) = app.post(&format!("/api/nodes/{member}/public"), &json!({})).await?;
     assert!(status == 400 && answer.to_string().contains("Funnel is not enabled"), "{status} {answer}");
     let (status, answer) = app.post(&format!("/api/nodes/{member}/login-on"), &json!({})).await?;
-    assert!(status == 400 && answer.to_string().contains("Owner-Knoten"), "{status} {answer}");
+    assert!(status == 400 && answer.to_string().contains("owner node"), "{status} {answer}");
     app.shutdown().await;
 
     // Tailscale not signed in: a clear message, nothing changed.
@@ -280,7 +280,7 @@ async fn refusals_leave_the_node_as_it_was() -> TestResult {
     let app = start_with(move |options| options.tailscale = shared).await?;
     let owner = net_with_site(&app).await?;
     let (status, answer) = app.post(&format!("/api/nodes/{owner}/public"), &json!({})).await?;
-    assert!(status == 400 && answer.to_string().contains("nicht angemeldet"), "{status} {answer}");
+    assert!(status == 400 && answer.to_string().contains("not signed in"), "{status} {answer}");
     assert_eq!(app.row(&owner).await?["public"], Value::Null);
     assert!(calls(&logged_out).iter().all(|call| call.first().map(String::as_str) == Some("status")));
     app.shutdown().await;

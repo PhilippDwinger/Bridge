@@ -655,28 +655,104 @@
       h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--ghost', type: 'button', text: 'Schließen', onclick: () => close() }))));
   }
 
+  // "Make reachable from the internet" (docs/11 §19): the address BridgeControll works out with Tailscale - shown
+  // before anything changes - and "Advanced" for an own address, which wins over Tailscale. One block for the
+  // assistant, "Join network" and "Make public"/"Make reachable"; the server side is one function too.
+  //   label    the switch (none: the caller turns the block on and off with setActive)
+  //   body     () => the request of /api/public/preview, or null while something is missing (then `waiting`)
+  //   blocked  a reason the switch stays off (18+ networks are never public)
+  //   ownUrl   false: no own address under "Advanced"; advanced: more fields there (e.g. the port)
+  //   port     () => a Funnel port chosen under "Advanced", or null (automatic)
+  function tailscaleBlock(prefix, opts) {
+    const o = opts || {};
+    const input = o.label ? h('input', { type: 'checkbox', checked: !!o.on && !o.blocked, disabled: !!o.blocked }) : null;
+    const toggle = input ? h('label', { class: 'b-switch' }, input, h('span', { class: 'b-switch__track' }, h('span', { class: 'b-switch__knob' })), o.label) : null;
+    const line = h('div', { class: 'bc-stack--tight', id: prefix + '-ts', 'aria-live': 'polite', 'data-tailscale': prefix });
+    const own = h('input', { class: 'b-input b-input--mono', placeholder: 'https://bridge.example.org/mynet', value: o.url || '', autocomplete: 'off', spellcheck: 'false' });
+    const ownField = o.ownUrl === false ? null
+      : field(prefix + '-url', 'Own public address', own, 'Your own domain or proxy (https). It wins over Tailscale – leave it empty to use Tailscale.');
+    const extra = h('div', { class: 'bc-stack--tight', hidden: !o.url }, ownField, o.advanced || null);
+    const more = h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', 'aria-expanded': o.url ? 'true' : 'false', text: o.url ? 'Hide advanced' : 'Advanced' });
+    let active = !!o.on;
+    let gen = 0;
+    let lastKey = null;
+    const on = () => !o.blocked && (input ? input.checked : active);
+    const ownValue = () => (ownField ? own.value.trim() : '') || null;
+    const note = (kind, children) => h('div', { class: 'b-banner b-banner--' + kind, role: 'status' }, icon(kind === 'warn' ? 'warn' : 'globe'),
+      h('span', { class: 'b-banner__text' }, children));
+    const show = async (force) => {
+      const mine = ++gen;
+      if (o.blocked) { line.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: o.blocked })); return; }
+      if (ownValue()) {
+        lastKey = null;
+        line.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: 'Your own address is used – Tailscale is not asked.' }));
+        return;
+      }
+      if (!on()) { lastKey = null; line.replaceChildren(); return; }
+      const body = o.body ? o.body() : null;
+      if (!body) { lastKey = null; line.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: o.waiting || '' })); return; }
+      const port = o.port ? o.port() : null;
+      if (port) body.funnel_port = port;
+      const key = JSON.stringify(body);
+      if (!force && key === lastKey) return;
+      lastKey = key;
+      line.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: 'Asking Tailscale for the address …' }));
+      let result;
+      try { result = await api('POST', '/api/public/preview', body); } catch (error) { result = { ok: false, error: error.message }; }
+      if (mine !== gen) return;
+      if (result.ok) {
+        line.replaceChildren(note('info', [h('b', { text: 'Public address: ' }), h('span', { class: 'bc-mono', 'data-public-url': result.url, text: result.url + '/' }),
+          h('br'), 'Tailscale Funnel on port ' + result.port + (result.shared ? ' (shared with your other public nodes)' : '') + '. Nothing changes before you confirm.']));
+      } else {
+        lastKey = null;
+        line.replaceChildren(note('warn', [h('b', { text: 'Not reachable from the internet yet. ' }), result.error || '',
+          o.fallback ? h('br') : null, o.fallback || null]));
+      }
+    };
+    more.addEventListener('click', () => {
+      extra.hidden = !extra.hidden;
+      more.setAttribute('aria-expanded', String(!extra.hidden));
+      more.textContent = extra.hidden ? 'Advanced' : 'Hide advanced';
+    });
+    if (input) input.addEventListener('change', () => show());
+    let ownTimer = null;
+    own.addEventListener('input', () => { clearTimeout(ownTimer); ownTimer = setTimeout(() => show(), 300); });
+    setTimeout(() => show(), 0);
+    const hasMore = ownField || o.advanced;
+    return {
+      nodes: [toggle, line, hasMore ? h('div', { class: 'bc-row' }, more) : null, hasMore ? extra : null],
+      // What the server is asked for: `tailscale` (work the address out) unless an own address is given.
+      value: () => ({ tailscale: on() && !ownValue(), public_url: ownValue() }),
+      setActive: (value) => { active = value; show(); },
+      refresh: (force) => show(force),
+    };
+  }
+
   function reachFields(prefix, values, options) {
     const opts = options || {};
     const listen = h('input', { class: 'b-input b-input--mono', inputmode: 'numeric', value: String(values.listen_port) });
     const lanOn = h('input', { type: 'checkbox', checked: values.lan_port !== null && values.lan_port !== undefined });
     const lan = h('input', { class: 'b-input b-input--mono', inputmode: 'numeric', value: String(values.lan_port || values.suggested_lan || 7443) });
-    const url = h('input', { class: 'b-input b-input--mono', placeholder: 'https://pc.tail1234.ts.net:8443/netz1', value: values.public_url || '', autocomplete: 'off', spellcheck: 'false' });
-    const lanField = field(prefix + '-lan', 'LAN-Port (TLS, mDNS)', lan, opts.compact ? null : 'Im selben WLAN finden sich die Knoten ohne Internet.');
+    const url = h('input', { class: 'b-input b-input--mono', placeholder: 'https://bridge.example.org/node1', value: values.public_url || '', autocomplete: 'off', spellcheck: 'false', disabled: !!opts.urlLocked });
+    const lanField = field(prefix + '-lan', 'LAN port (TLS, mDNS)', lan, opts.compact ? null : 'In the same Wi-Fi the nodes find each other without the internet.');
     const sync = () => { lanField.hidden = !lanOn.checked; };
     lanOn.addEventListener('change', sync);
     sync();
-    const lanSwitch = h('label', { class: 'b-switch' }, lanOn, h('span', { class: 'b-switch__track' }, h('span', { class: 'b-switch__knob' })), 'Im LAN erreichbar');
-    const urlField = field(prefix + '-url', opts.compact ? 'Tailscale-Adresse' : 'Öffentliche Adresse (optional)', url,
-      opts.compact ? 'Die Funnel-Adresse dieses Knotens, z. B. https://pc.tail1234.ts.net:8443/laptop' : 'Leer lassen: nur dieser PC und das LAN. Mit Tailscale Funnel z. B. https://pc.tail1234.ts.net:8443/netz1');
+    const lanSwitch = h('label', { class: 'b-switch' }, lanOn, h('span', { class: 'b-switch__track' }, h('span', { class: 'b-switch__knob' })), 'Reachable in the LAN');
+    // With `tailscale` the address is worked out (the block above); otherwise a field, e.g. in the settings.
+    const block = opts.tailscale ? tailscaleBlock(prefix, Object.assign({ url: values.public_url }, opts.tailscale)) : null;
+    const urlField = block ? null : field(prefix + '-url', 'Public address (optional)', url,
+      opts.urlLocked || 'Empty: only this PC and the LAN. For your own domain or proxy, e.g. https://bridge.example.org/node1');
     return {
-      nodes: [lanSwitch, h('div', { class: 'bc-fieldrow' }, field(prefix + '-listen', 'Port auf diesem PC', listen, opts.compact ? null : 'Nur 127.0.0.1 – nach außen über LAN oder die Adresse.'), lanField), urlField],
-      urlField,
+      nodes: [lanSwitch, h('div', { class: 'bc-fieldrow' }, field(prefix + '-listen', 'Port on this PC', listen, opts.compact ? null : 'Only 127.0.0.1 – from outside through the LAN or the public address.'), lanField),
+        block ? block.nodes : urlField],
+      block,
       lanSwitchInput: lanOn,
-      value: () => ({
+      value: () => Object.assign({
         listen_port: Number(listen.value.trim()),
         lan_port: lanOn.checked ? Number(lan.value.trim()) : null,
-        public_url: url.value.trim() || null,
-      }),
+        public_url: opts.urlLocked ? (values.public_url || null) : (url.value.trim() || null),
+      }, block ? block.value() : {}),
       setLan: (on) => { lanOn.checked = on; sync(); },
       showErrors: (errors) => {
         setFieldError(prefix + '-listen', errors.listen_port);
@@ -688,33 +764,33 @@
 
   function settingsDialog(node) {
     const name = h('input', { class: 'b-input', value: node.name, maxlength: '64', autocomplete: 'off' });
-    const reach = reachFields('set', node);
-    const autostart = switchBox('Mit BridgeControll starten', { checked: node.autostart });
+    const reach = reachFields('set', node, { urlLocked: node.public ? 'Comes from “Make public” – first “Not public any more”.' : null });
+    const autostart = switchBox('Start with BridgeControll', { checked: node.autostart });
     // Which addresses other nodes chose this node calls (docs/06 §2 "Adress-Schutz").
-    const rules = [['public', 'Öffentlich'], ['tailnet', 'Öffentlich + Tailnet'], ['any', 'Alle (unsicher)']];
+    const rules = [['public', 'Public'], ['tailnet', 'Public + tailnet'], ['any', 'All (unsafe)']];
     let rule = node.peer_addresses || 'tailnet';
     const peers = h('div', { class: 'b-field' },
-      h('span', { class: 'b-flabel', id: 'set-peers-label', text: 'Adressen anderer Knoten' }),
+      h('span', { class: 'b-flabel', id: 'set-peers-label', text: 'Addresses of other nodes' }),
       h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-labelledby': 'set-peers-label' },
         rules.map(([value, label]) => h('label', {}, h('input', { type: 'radio', name: 'set-peers', value, checked: value === rule,
           onchange: () => { rule = value; } }), h('span', { text: label })))),
-      h('span', { class: 'b-hint', text: 'Welche Adressen der Knoten anruft, die ein anderer Knoten selbst gewählt hat. „Alle“ erlaubt auch Adressen in deinem Heimnetz und auf diesem PC.' }));
+      h('span', { class: 'b-hint', text: 'Which addresses the node calls that another node chose itself. “All” also allows addresses in your home network and on this PC.' }));
     // The reader serves the Bridge-Browser (docs/08 §8).
-    const readers = [['off', 'Aus'], ['local', 'Nur dieser PC'], ['lan', 'Heimnetz (LAN)'], ['tailnet', 'Tailnet']];
+    const readers = [['off', 'Off'], ['local', 'This PC only'], ['lan', 'Home network (LAN)'], ['tailnet', 'Tailnet']];
     let reader = node.reader || 'local';
     const readerField = h('div', { class: 'b-field' },
-      h('span', { class: 'b-flabel', id: 'set-reader-label', text: 'Leser für den Bridge-Browser' }),
+      h('span', { class: 'b-flabel', id: 'set-reader-label', text: 'Reader for the Bridge-Browser' }),
       h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-labelledby': 'set-reader-label' },
         readers.map(([value, label]) => h('label', {}, h('input', { type: 'radio', name: 'set-reader', value, checked: value === reader,
           onchange: () => { reader = value; } }), h('span', { text: label })))),
-      h('span', { class: 'b-hint', text: 'Der Leser lädt Apps anderer PCs für deinen Bridge-Browser und prüft jede Datei selbst. „Nur dieser PC“ ist der Standard; „Heimnetz“ lässt auch Geräte im LAN zu, „Tailnet“ deine Geräte im Tailscale-Netz. Mit öffentlicher Adresse bekommt der Knoten dafür einen eigenen Zugang nur für diesen PC.' }));
-    const body = [field('set-name', 'Name des Knotens', name), reach.nodes, peers, readerField, autostart,
-      h('p', { class: 'bc-muted bc-p0', text: 'Ein laufender Knoten startet mit den neuen Werten neu. Neue Adresse oder LAN: Der Owner siegelt den Knoten danach neu (Dashboard zeigt „Karte veraltet“).' })];
-    formDialog('Einstellungen von ' + node.name, null, body, 'Speichern', async () => {
+      h('span', { class: 'b-hint', text: 'The reader loads apps of other PCs for your Bridge-Browser and checks every file itself. “This PC only” is the default; “Home network” also lets devices in the LAN in, “Tailnet” your devices in the Tailscale network. With a public address the node gets its own entrance for this PC only.' }));
+    const body = [field('set-name', 'Name of the node', name), reach.nodes, peers, readerField, autostart,
+      h('p', { class: 'bc-muted bc-p0', text: 'A running node restarts with the new values. A new address or LAN: the owner seals the node again (the dashboard shows “Karte veraltet”).' })];
+    formDialog('Settings of ' + node.name, null, body, 'Save', async () => {
       const values = Object.assign({ name: name.value.trim(), autostart: autostart.querySelector('input').checked, peer_addresses: rule, reader }, reach.value());
       const result = await api('POST', '/api/nodes/' + node.id + '/settings', values);
       framesStale = true;
-      toast('ok', 'Gespeichert', result.restarted ? 'Der Knoten startet neu.' : null);
+      toast('ok', 'Saved', result.restarted ? 'The node restarts.' : null);
       refresh();
       return true;
     });
@@ -834,33 +910,46 @@
   function joinDialog() {
     const suggested = (overviewData && overviewData.suggested) || { listen_port: 7401, lan_port: 7443 };
     const link = h('input', { class: 'b-input b-input--mono', placeholder: 'bridge4://join?net=…', autocomplete: 'off', spellcheck: 'false' });
-    const name = h('input', { class: 'b-input', value: (overviewData && overviewData.host) || 'dieser-pc', maxlength: '64', autocomplete: 'off' });
-    const reach = reachFields('join', { listen_port: suggested.listen_port, lan_port: suggested.lan_port, suggested_lan: suggested.lan_port }, { compact: true });
-    const modes = [['lan', 'Nur LAN'], ['both', 'LAN + Tailscale'], ['public', 'Nur Tailscale']];
+    const name = h('input', { class: 'b-input', value: (overviewData && overviewData.host) || 'this-pc', maxlength: '64', autocomplete: 'off' });
+    // What the link's network says about itself (read from its genesis, checked up to the network ID).
+    let found = null;
+    const reach = reachFields('join', { listen_port: suggested.listen_port, lan_port: suggested.lan_port, suggested_lan: suggested.lan_port }, {
+      compact: true,
+      tailscale: {
+        body: () => (found ? { net: found.net, short: found.short, adult: found.adult, name: name.value.trim() || 'node' } : null),
+        waiting: 'Paste the invite link – the address shows here.',
+        fallback: 'The node is made anyway, reachable in your LAN; “Make reachable” in its dashboard tries again.',
+      },
+    });
+    const modes = [['lan', 'LAN only'], ['both', 'LAN + Tailscale'], ['public', 'Tailscale only']];
     let mode = 'lan';
-    const seg = h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-label': 'Erreichbarkeit' },
+    const seg = h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-label': 'Reachability' },
       modes.map(([value, label]) => h('label', {}, h('input', { type: 'radio', name: 'join-reach', value, checked: value === mode,
         onchange: () => { mode = value; syncMode(); } }), h('span', { text: label }))));
+    const tailscaleNodes = h('div', { class: 'bc-stack--tight' }, reach.nodes[2]);
     const syncMode = () => {
       reach.setLan(mode !== 'public');
-      reach.urlField.hidden = mode === 'lan';
+      tailscaleNodes.hidden = mode === 'lan';
+      reach.block.setActive(mode !== 'lan');
       reach.lanSwitchInput.closest('label').hidden = true;
     };
-    const offer = switchBox('Als Empfänger anbieten (Owner muss siegeln)', { checked: true });
-    const host = switchBox('Apps mit-hosten (Dienst „web“) – die Wächter des Netzes prüfen den Knoten', {});
+    const offer = switchBox('Offer as receiver (the owner must seal)', { checked: true });
+    const host = switchBox('Co-host apps (service “web”) – the network’s watchers check the node', {});
     const auto = overviewData && overviewData.autostart.supported
-      ? switchBox(overviewData.autostart.windows ? 'Mit Windows starten' : 'Mit dem PC starten', { checked: overviewData.autostart.enabled }) : null;
-    const linkField = field('join-link', 'Einladungslink', link, 'Den Link bekommst du vom Owner des Netzes.');
+      ? switchBox(overviewData.autostart.windows ? 'Start with Windows' : 'Start with the PC', { checked: overviewData.autostart.enabled }) : null;
+    const linkField = field('join-link', 'Invite link', link, 'You get the link from the network’s owner.');
     let checkTimer = null;
     let lastLink = '';
     const check = async () => {
       const value = link.value.trim();
       if (!value || value === lastLink) return;
       lastLink = value;
+      found = null;
+      reach.block.refresh();
       const hint = document.getElementById('join-link-hint');
       hint.hidden = false;
       hint.className = 'b-hint';
-      hint.replaceChildren('Prüfe den Link …');
+      hint.replaceChildren('Checking the link …');
       try {
         const result = await api('POST', '/api/join/check', { link: value });
         if (!result.ok) { setFieldError('join-link', result.error); return; }
@@ -868,19 +957,23 @@
         hint.hidden = false;
         hint.className = 'b-hint';
         const parts = [];
-        parts.push(result.name ? 'Gefunden: „' + result.name + '“' + (result.mode ? ' (' + result.mode + ')' : '') : 'Netz ' + short(result.net));
-        parts.push(result.reachable ? 'Empfänger über die Adresse erreichbar' : (result.lan ? 'Adresse nicht erreichbar – im selben LAN klappt es trotzdem (Fingerabdruck im Link)' : 'Empfänger gerade nicht erreichbar'));
-        if (result.code) parts.push('mit Einladungscode');
+        parts.push(result.name ? 'Found: “' + result.name + '”' + (result.mode ? ' (' + result.mode + ')' : '') : 'Network ' + short(result.net));
+        parts.push(result.reachable ? 'the receiver answers at its address' : (result.lan ? 'address not reachable – in the same LAN it works anyway (fingerprint in the link)' : 'receiver not reachable right now'));
+        if (result.code) parts.push('with invite code');
         hint.replaceChildren(parts.join(' · '));
+        // Short name and 18+ policy only from a network that answered (not known: the server keeps the node private).
+        found = { net: result.net, short: result.short || null, adult: result.adult || null };
+        reach.block.refresh();
       } catch (error) { setFieldError('join-link', error.message); }
     };
     link.addEventListener('input', () => { clearTimeout(checkTimer); checkTimer = setTimeout(check, 400); });
-    const body = [linkField, field('join-name', 'Name des Knotens', name),
-      h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Erreichbarkeit' }), seg), reach.nodes, offer, host, auto];
-    const dlg = formDialog('Netz beitreten', 'Füg den Einladungslink ein. Dieser PC bekommt dafür einen eigenen Knoten.', body, 'Beitreten', async () => {
+    let nameTimer = null;
+    name.addEventListener('input', () => { clearTimeout(nameTimer); nameTimer = setTimeout(() => reach.block.refresh(), 400); });
+    const body = [linkField, field('join-name', 'Name of the node', name),
+      h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Reachability' }), seg), reach.nodes[0], reach.nodes[1], tailscaleNodes, offer, host, auto];
+    const dlg = formDialog('Join network', 'Paste the invite link. This PC gets its own node for it.', body, 'Join', async () => {
       const values = reach.value();
-      if (mode === 'lan') values.public_url = null;
-      if (mode !== 'lan' && !values.public_url) { setFieldError('join-url', 'Für Tailscale die Adresse eintragen'); return false; }
+      if (mode === 'lan') { values.public_url = null; values.tailscale = false; }
       const request = Object.assign({
         link: link.value.trim(), name: name.value.trim(),
         offer_gateway: offer.querySelector('input').checked, host_apps: host.querySelector('input').checked,
@@ -888,7 +981,11 @@
       }, values);
       const result = await api('POST', '/api/join', request);
       framesStale = true;
-      toast('ok', 'Knoten angelegt', 'Er lädt jetzt das Log des Netzes.');
+      if (result.public_error) {
+        toast('warn', 'Node created – LAN only', result.public_error);
+      } else {
+        toast('ok', 'Node created', (result.public ? 'Public address: ' + result.public + '/ · ' : '') + 'It is loading the network’s log now.');
+      }
       joined = result.node;
       return true;
     }, {
@@ -920,7 +1017,7 @@
   }
 
   function steps(now) {
-    const labels = ['Name und Art', 'Wiederherstellungs-Wörter', 'Erreichbarkeit', 'Einladen'];
+    const labels = ['Name and kind', 'Recovery words', 'Reachability', 'Invite'];
     return h('div', { class: 'b-steps' }, labels.map((label, index) => {
       const n = index + 1;
       const state = n < now ? ' is-done' : (n === now ? ' is-now' : '');
@@ -946,7 +1043,7 @@
   function renderWizard() {
     const s = wizardState;
     const top = h('div', { class: 'bc-top' },
-      h('button', { class: 'b-btn b-btn--ghost', type: 'button', onclick: cancelWizard }, icon('back'), s.step === 4 ? 'Alle Netze' : 'Abbrechen'),
+      h('button', { class: 'b-btn b-btn--ghost', type: 'button', onclick: cancelWizard }, icon('back'), s.step === 4 ? 'All networks' : 'Cancel'),
       steps(s.step));
     let content;
     if (s.step === 1) content = wizardStep1();
@@ -1084,15 +1181,23 @@
   function wizardStep3() {
     const s = wizardState;
     const suggested = (overviewData && overviewData.suggested) || { listen_port: 7401, lan_port: 7443 };
-    const values = s.reach || { listen_port: suggested.listen_port, lan_port: suggested.lan_port, suggested_lan: suggested.lan_port, public_url: null };
-    const reach = reachFields('wiz', values);
+    const values = s.reach || { listen_port: suggested.listen_port, lan_port: suggested.lan_port, suggested_lan: suggested.lan_port, public_url: null, tailscale: false };
+    const reach = reachFields('wiz', values, {
+      tailscale: {
+        label: 'Make reachable from the internet (Tailscale)',
+        on: values.tailscale,
+        blocked: s.adult === 'allowed' ? 'This network allows 18+ content – such networks are never public.' : null,
+        body: () => (s.id ? { wizard: s.id } : null),
+        fallback: 'The network is made anyway, reachable in your LAN; “Make public” in the dashboard tries again.',
+      },
+    });
     const uses = h('input', { class: 'b-input b-input--mono', inputmode: 'numeric', value: String(s.uses) });
-    const create = h('button', { class: 'b-btn b-btn--primary', type: 'submit', text: 'Netz erstellen' });
+    const create = h('button', { class: 'b-btn b-btn--primary', type: 'submit', text: 'Create network' });
     const form = h('form', { class: 'bc-stack', novalidate: true },
-      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: 'Wie ist dein Netz erreichbar?' }),
-        h('p', { class: 'bc-lead', text: 'Der Knoten lauscht nur auf diesem PC. Andere erreichen ihn im LAN (verschlüsselt, mit Fingerabdruck) oder über eine öffentliche Adresse, z. B. Tailscale Funnel.' })),
+      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: 'How is your network reachable?' }),
+        h('p', { class: 'bc-lead', text: 'The node listens on this PC only. Others reach it in the LAN (encrypted, with a fingerprint) or from the internet – BridgeControll sets up Tailscale Funnel for you.' })),
       h('div', { class: 'bc-card' }, reach.nodes,
-        s.template === 'invite' ? field('wiz-uses', 'Einladung: wie oft nutzbar', uses, '1–1000 Beitritte, 30 Tage gültig. Weitere Links gibt es im Dashboard.') : null),
+        s.template === 'invite' ? field('wiz-uses', 'Invite: how often it can be used', uses, '1–1000 joins, valid for 30 days. More links in the dashboard.') : null),
       h('div', { class: 'bc-row bc-row--end' }, create));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -1111,7 +1216,7 @@
         s.step = 4;
         renderWizard();
       } catch (error) {
-        toast('err', 'Netz nicht erstellt', error.message);
+        toast('err', 'Network not created', error.message);
       } finally {
         busy(create, false);
       }
@@ -1123,26 +1228,35 @@
     const s = wizardState;
     const r = s.result || {};
     const modeText = {
-      invite: 'Der Link enthält einen Einladungscode für ' + (r.uses || 1) + ' Beitritte (30 Tage). Clients und Knoten treten damit bei.',
-      open: 'Offenes Netz: Jeder mit diesem Link kann beitreten.',
-      closed: 'Geschlossenes Netz: Mit dem Link folgen Knoten dem Netz; Mitglieder nimmt ein Admin auf.',
+      invite: 'The link holds an invite code for ' + (r.uses || 1) + ' joins (30 days). Clients and nodes join with it.',
+      open: 'Open network: anyone with this link can join.',
+      closed: 'Closed network: with the link, nodes follow the network; an admin admits members.',
     }[s.template];
     const text = [h('p', { class: 'bc-lead', text: modeText })];
-    if (r.lan) text.push(h('p', { class: 'bc-text', text: 'Der Link trägt den LAN-Fingerabdruck: Im selben WLAN geht der Beitritt auch ohne Internet.' }));
-    if (r.link && r.link.includes('gw=http%3A%2F%2F127.0.0.1')) {
-      text.push(h('p', { class: 'bc-muted bc-p0', text: 'Ohne öffentliche Adresse nennt der Link 127.0.0.1: Andere PCs finden den Knoten dann nur im selben LAN. Eine Tailscale-Adresse trägst du später in den Einstellungen des Knotens ein.' }));
+    if (r.public) {
+      text.push(h('div', { class: 'b-banner b-banner--info', role: 'status', 'data-public': r.public }, icon('globe'), h('span', { class: 'b-banner__text' },
+        h('b', { text: 'Reachable from the internet: ' }), h('span', { class: 'bc-mono', text: r.public + '/' }), ' – the link names this address.')));
     }
-    if (s.short) text.push(h('p', { class: 'bc-text', text: 'Adressen in deinem Netz: <name>.' + s.short + ' – Namen meldest du im Dashboard unter „Namen“ an. Meldeweg: ' + s.contact }));
+    if (r.public_error) {
+      text.push(h('div', { class: 'b-banner b-banner--warn', role: 'status', 'data-public-error': '' }, icon('warn'), h('span', { class: 'b-banner__text' },
+        h('b', { text: 'Not reachable from the internet yet. ' }), r.public_error, h('br'),
+        'The network works in your LAN' + (r.lan_port ? ' (switched on, port ' + r.lan_port + ')' : '') + '; “Make public” in the dashboard tries again.')));
+    }
+    if (r.lan) text.push(h('p', { class: 'bc-text', text: 'The link carries the LAN fingerprint: in the same Wi-Fi, joining works without the internet too.' }));
+    if (r.link && r.link.includes('gw=http%3A%2F%2F127.0.0.1')) {
+      text.push(h('p', { class: 'bc-muted bc-p0', text: 'Without a public address the link names 127.0.0.1: other PCs find the node in the same LAN only. “Make public” in the dashboard makes it reachable from the internet.' }));
+    }
+    if (s.short) text.push(h('p', { class: 'bc-text', text: 'Addresses in your network: <name>.' + s.short + ' – register names in the dashboard under “Namen”. Report channel: ' + s.contact }));
     if (r.warning) text.push(h('div', { class: 'b-banner b-banner--warn', role: 'status' }, icon('warn'), h('span', { class: 'b-banner__text', text: r.warning })));
     return h('div', { class: 'bc-stack' },
-      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: '„' + s.name + '“ ist bereit' }),
-        h('p', { class: 'bc-lead', text: 'Der Owner-Knoten läuft. Schick diesen Link an die PCs und Clients, die beitreten sollen.' })),
+      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: '“' + s.name + '” is ready' }),
+        h('p', { class: 'bc-lead', text: 'The owner node is running. Send this link to the PCs and clients that should join.' })),
       h('div', { class: 'bc-result' },
-        h('div', { class: 'bc-result__text' }, r.link ? copyField(r.link, 'Einladungslink') : null, text),
+        h('div', { class: 'bc-result__text' }, r.link ? copyField(r.link, 'Invite link') : null, text),
         r.qr ? qrBox(r.qr) : null),
       h('div', { class: 'bc-row bc-row--end' },
-        h('a', { class: 'b-btn b-btn--secondary', href: '#/', text: 'Fertig' }),
-        r.node ? h('a', { class: 'b-btn b-btn--primary', href: '#/netz/' + r.node }, 'Zum Dashboard', icon('arrow')) : null));
+        h('a', { class: 'b-btn b-btn--secondary', href: '#/', text: 'Done' }),
+        r.node ? h('a', { class: 'b-btn b-btn--primary', href: '#/netz/' + r.node }, 'To the dashboard', icon('arrow')) : null));
   }
 
   // ---------- N03 Dashboard ----------
@@ -1511,42 +1625,57 @@
     const pub = node.public;
     const summary = data.public || {};
     const owner = node.role === 'owner';
-    const title = h('h2', { class: 'bc-h2', text: owner ? 'Öffentlich' : 'Übers Internet' });
+    const title = h('h2', { class: 'bc-h2', text: owner ? 'Public' : 'Over the internet' });
     if (!pub) {
       const adult = node.net && node.net.adult === 'allowed';
       return h('div', { class: 'bc-stack--tight' }, title,
         h('p', { class: 'bc-text', text: owner
-          ? 'Websites und Apps dieses Netzes für alle im Internet erreichbar machen – über Tailscale Funnel, kostenlos. Mehrere Netze teilen sich einen Port.'
-          : 'Diesen Knoten aus dem Internet erreichbar machen – über Tailscale Funnel auf diesem PC, kostenlos. Dann kann er dem Netz auch außerhalb deines Heimnetzes helfen, z. B. als Speicher-Knoten. Websites zeigt er erst, wenn der Owner ihm Stufe 3 gibt.' }),
-        adult ? h('p', { class: 'bc-muted bc-p0', text: 'Dieses Netz erlaubt 18+-Inhalte – solche Netze werden nie öffentlich.' })
-          : h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: owner ? 'Öffentlich machen' : 'Erreichbar machen', onclick: () => publicDialog(id, summary, owner) })));
+          ? 'Make the websites and apps of this network reachable for everyone on the internet – through Tailscale Funnel, free of charge. BridgeControll works the address out itself; several networks and nodes share one port.'
+          : 'Make this node reachable from the internet – through Tailscale Funnel on this PC, free of charge. Then it helps the network outside your home network too, e.g. as a storage node. It shows websites only once the owner gives it level 3.' }),
+        adult ? h('p', { class: 'bc-muted bc-p0', text: 'This network allows 18+ content – such networks are never public.' })
+          : h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: owner ? 'Make public' : 'Make reachable', onclick: () => publicDialog(id, summary, owner) })));
     }
     const base = pub.url + '/';
+    const stop = (question, text) => confirmDialog(question, text, 'Stop',
+      () => api('POST', '/api/nodes/' + id + '/public-off', {}).then((r) => { if (r && r.warning) toast('warn', 'Note', r.warning); refresh(); }));
     if (!owner) {
       return h('div', { class: 'bc-stack--tight' }, title,
-        h('div', { class: 'bc-row' }, pill('ok', 'Erreichbar', 'live')),
-        copyField(base, 'Öffentliche Adresse'),
-        h('p', { class: 'bc-muted bc-p0', text: 'Damit das Netz diese Adresse kennt, schick dem Owner deinen Knoten-Ausweis (er enthält sie jetzt). Er siegelt den Knoten damit neu – z. B. mit „Speicher“, dann hält er auch Bridge-Login-Konten.' }),
-        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Nicht mehr erreichbar',
-          onclick: () => confirmDialog('Nicht mehr erreichbar?', 'Der Knoten ist dann nur noch auf diesem PC und im Heimnetz erreichbar. Er startet kurz neu.', 'Beenden',
-            () => api('POST', '/api/nodes/' + id + '/public-off', {}).then((r) => { if (r && r.warning) toast('warn', 'Hinweis', r.warning); refresh(); })) })));
+        h('div', { class: 'bc-row' }, pill('ok', 'Reachable', 'live')),
+        copyField(base, 'Public address'),
+        h('p', { class: 'bc-muted bc-p0', text: 'If the owner node is on this PC, it has sealed the node with this address already. Otherwise send the owner your node card (Knoten-Ausweis – it holds the address now); they seal the node again with it, e.g. with “Storage” – then it also holds Bridge Login accounts.' }),
+        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Not reachable any more',
+          onclick: () => stop('Not reachable any more?', 'The node is then reachable on this PC and in your home network only. It restarts briefly.') })));
     }
     const parts = [title,
-      h('div', { class: 'bc-row' }, pub.web ? pill('ok', 'Websites öffentlich', 'live') : pill('warn', 'Websites aus (Not-Aus)')),
-      copyField(base, 'Öffentliche Adresse'),
-      h('p', { class: 'bc-muted bc-p0' }, h('a', { href: base, target: '_blank', rel: 'noopener noreferrer', text: 'Startseite öffnen' }), ' · ',
+      h('div', { class: 'bc-row' }, pub.web ? pill('ok', 'Websites public', 'live') : pill('warn', 'Websites off (emergency stop)')),
+      copyField(base, 'Public address'),
+      h('p', { class: 'bc-muted bc-p0' }, h('a', { href: base, target: '_blank', rel: 'noopener noreferrer', text: 'Open start page' }), ' · ',
         h('a', { href: base.replace(/\/$/, '') + '/status', target: '_blank', rel: 'noopener noreferrer', text: 'Status' }),
         summary.funnel_port && summary.funnel_port !== 443 ? ' · Port ' + summary.funnel_port : '')];
     parts.push(h('div', { class: 'bc-row' },
       pub.web
-        ? h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: 'Websites aus',
-          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/public-web', { on: false }), 'Websites sind aus').then(refresh) })
-        : h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Websites an',
-          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/public-web', { on: true }), 'Websites sind wieder öffentlich').then(refresh) }),
-      h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Nicht mehr öffentlich',
-        onclick: () => confirmDialog('Nicht mehr öffentlich?', 'Das Netz ist dann nur noch auf diesem PC und im Netz selbst erreichbar. Der Knoten startet kurz neu.', 'Beenden',
-          () => api('POST', '/api/nodes/' + id + '/public-off', {}).then((r) => { if (r && r.warning) toast('warn', 'Hinweis', r.warning); refresh(); })) })));
+        ? h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: 'Websites off',
+          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/public-web', { on: false }), 'Websites are off').then(refresh) })
+        : h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Websites on',
+          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/public-web', { on: true }), 'Websites are public again').then(refresh) }),
+      h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Not public any more',
+        onclick: () => stop('Not public any more?', 'The network is then reachable on this PC and inside the network only. The node restarts briefly.') })));
     return h('div', { class: 'bc-stack--tight' }, parts);
+  }
+
+  // "Make reachable now" next to an option that needs a public https address (docs/11 §19.5): the same function as
+  // "Make public"/"Make reachable" (address worked out, Funnel, sealed again). `done(url)` once it worked.
+  function reachNowButton(localId, done) {
+    const button = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Make reachable now', 'data-reach-now': localId });
+    button.addEventListener('click', async () => {
+      const result = await act(button, () => api('POST', '/api/nodes/' + localId + '/public', {}));
+      if (!result) return;
+      toast('ok', 'Reachable', result.url + '/');
+      button.remove();
+      done(result.url);
+      refresh();
+    });
+    return button;
   }
 
   // ---------- Was kann mein Netz? (docs/11 §9) ----------
@@ -1594,50 +1723,60 @@
   // The login node as the last owner dashboard showed it (for the seal dialog: only one, docs/11 §18).
   let dashLogin = { node: null, name: '' };
 
-  // Anmelde-Knoten festlegen / wechseln (docs/11 §18.4): one node takes every login, at its public address.
+  // Anmelde-Knoten festlegen / wechseln (docs/11 §18.4): one node takes every login, at its public address. A node
+  // without one stays in the list, greyed, with the reason and - on this PC - "Make reachable now" (docs/11 §19.5).
   function loginNodeDialog(data, ownerId, current) {
     const plain = (url) => typeof url === 'string' && /^https:\/\/[^\s"'<>\\`]+$/.test(url);
-    // The owner node's public address also right after "Öffentlich machen", while it restarts with its new card.
+    // The owner node's public address also right after "Make public", while it restarts with its new card.
     const https = (n) => (n.urls || []).find(plain) || (n.self && data.login && data.login.public && plain(data.node.public_url) ? data.node.public_url : null);
-    const choices = data.nodes.filter((n) => (n.self || (n.standing && typeof n.standing.level === 'number' && n.standing.level >= 1)) && !(n.standing && n.standing.banned) && https(n))
-      .sort((a, b) => (b.self ? 1 : 0) - (a.self ? 1 : 0));
-    if (!choices.length) {
-      const dialog = h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlg-title' },
-        h('h3', { id: 'dlg-title', text: 'Anmelde-Knoten festlegen' }),
-        h('p', { text: 'Der Anmelde-Knoten braucht eine öffentliche Adresse – dort legen die Nutzer ihre Passkeys an. Mach erst diesen PC öffentlich („Öffentlich machen“) oder einen anderen PC „Erreichbar machen“.' }),
-        h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Schließen', onclick: () => close() })));
-      const close = openDialog(dialog);
-      return;
-    }
+    const choices = data.nodes.filter((n) => (n.self || (n.standing && typeof n.standing.level === 'number' && n.standing.level >= 1)) && !(n.standing && n.standing.banned))
+      .sort((a, b) => (b.self ? 1 : 0) - (a.self ? 1 : 0) || (https(b) ? 1 : 0) - (https(a) ? 1 : 0));
     let chosen = null;
     const radios = choices.map((n) => {
       const now = current && current.id === n.id;
-      const hint = now ? 'jetzt Anmelde-Knoten' : (n.self ? 'dieser PC – gut, wenn er meistens läuft' : 'Stufe ' + n.standing.level + ' → wird Stufe 3');
-      const input = h('input', { type: 'radio', name: 'login-node', value: n.id, disabled: now, onchange: () => { chosen = n.id; } });
-      return h('label', { class: 'b-radio', 'data-login-choice': n.id }, input, h('span', { class: 'b-radio__dot' }),
-        h('span', { class: 'bc-stack--tight' }, h('b', { text: n.name || short(n.id) }), h('span', { class: 'bc-muted bc-mono', text: https(n) + ' · ' + hint })));
+      const address = https(n);
+      const hint = now ? 'login node now' : (n.self ? 'this PC – good if it runs most of the time' : 'level ' + n.standing.level + ' → becomes level 3');
+      const input = h('input', { type: 'radio', name: 'login-node', value: n.id, disabled: now || !address, onchange: () => { chosen = n.id; } });
+      const detail = h('span', { class: 'bc-muted bc-mono', text: address ? address + ' · ' + hint : 'Needs a public https address' });
+      const local = n.local || (n.self ? ownerId : null);
+      const fix = address ? null
+        : local ? reachNowButton(local, (url) => {
+          input.disabled = false;
+          input.checked = true;
+          chosen = n.id;
+          detail.textContent = url + ' · ' + hint;
+          row.classList.remove('is-disabled');
+        })
+          : h('span', { class: 'bc-muted', text: 'On its PC: “Make reachable”, then seal it again with its node card.' });
+      const row = h('div', { class: 'bc-stack--tight' + (address ? '' : ' is-disabled'), 'data-login-choice': n.id },
+        h('label', { class: 'b-radio' }, input, h('span', { class: 'b-radio__dot' }),
+          h('span', { class: 'bc-stack--tight' }, h('b', { text: n.name || short(n.id) }), detail)),
+        fix ? h('div', { class: 'bc-row' }, fix, n.self && local ? h('span', { class: 'bc-muted', text: 'also makes this network’s websites public' }) : null) : null);
+      return row;
     });
-    const understood = checkBox('Verstanden: Jeder Nutzer legt am neuen Anmelde-Knoten einen neuen Passkey an (mit seinem Wiederherstellungs-Code).', { value: 'ok' });
+    const understood = checkBox('Understood: every user creates a new passkey at the new login node (with their recovery code).', { value: 'ok' });
     const body = [
-      h('p', { class: 'bc-muted bc-p0', text: 'Alle Anmeldungen laufen über diesen einen Knoten, an seiner Adresse hängen die Passkeys der Nutzer. Nimm ein Gerät, das immer läuft. Er wird mit Stufe 3 (vertraut) gesiegelt; Speicher-Knoten behalten eine Kopie der Konten.' }),
-      h('div', { class: 'bc-stack--tight', role: 'radiogroup', 'aria-label': 'Anmelde-Knoten' }, radios),
+      h('p', { class: 'bc-muted bc-p0', text: 'Every sign-in goes through this one node; the users’ passkeys belong to its address. Take a device that always runs. It is sealed with level 3 (trusted); storage nodes keep a copy of the accounts.' }),
+      h('div', { class: 'bc-stack--tight', role: 'radiogroup', 'aria-label': 'Login node' }, radios),
       current ? h('div', { class: 'b-banner b-banner--warn', role: 'note' }, icon('warn'), h('span', { class: 'b-banner__text' },
-        h('b', { text: 'Beim Wechsel ziehen die Konten mit' }), ' (der bisherige Anmelde-Knoten behält eine Kopie) – die Passkeys nicht: Sie gehören zur alten Adresse.')) : null,
+        h('b', { text: 'When switching, the accounts move along' }), ' (the previous login node keeps a copy) – the passkeys do not: they belong to the old address.')) : null,
       current ? understood : null];
-    formDialog(current ? 'Anmelde-Knoten wechseln' : 'Anmelde-Knoten festlegen', null, body, current ? 'Wechseln' : 'Festlegen', async () => {
-      if (!chosen) throw new Error('Bitte einen Knoten wählen.');
-      if (current && !understood.querySelector('input').checked) throw new Error('Bitte bestätigen, dass die Nutzer neue Passkeys brauchen.');
+    formDialog(current ? 'Switch login node' : 'Set login node', null, body, current ? 'Switch' : 'Set', async () => {
+      if (!chosen) throw new Error('Please choose a node.');
+      if (current && !understood.querySelector('input').checked) throw new Error('Please confirm that the users need new passkeys.');
       const result = await api('POST', '/api/nodes/' + ownerId + '/login-node', { node: chosen });
-      toast('ok', 'Anmelde-Knoten festgelegt', result.address);
+      toast('ok', 'Login node set', result.address);
       refresh();
       return true;
     }, { wide: true });
   }
 
-  // Mithosten (docs/07 §8a): which nodes of the network serve this website; the owner node always stays a host.
+  // Mithosten (docs/07 §8a): which nodes of the network serve this website; the owner node always stays a host. A node
+  // that cannot (no seal with "Apps (web)") says why and offers "Seal now" (docs/11 §19.5).
   function hostsDialog(ownerId, data, a) {
     const current = a.host_ids || [];
     const boxes = [];
+    let dlg = null;
     const order = (n) => (n.self ? 0 : current.includes(n.id) ? 1 : 2);
     const rows = data.nodes.slice().sort((x, y) => order(x) - order(y) || (x.name || x.id).localeCompare(y.name || y.id)).map((n) => {
       const st = n.standing || {};
@@ -1645,18 +1784,24 @@
       const now = n.self || current.includes(n.id);
       const box = checkBox(n.name || short(n.id), { value: n.id, checked: now, disabled: n.self || (!web && !now) });
       boxes.push(box);
-      const hint = n.self ? 'Owner-Knoten – bleibt immer Host'
-        : !web ? (now ? 'Siegel ohne „Apps (web)“ – abwählen' : 'braucht ein Siegel mit „Apps (web)“')
-          : (now ? 'Host' : 'kann mithosten');
-      return h('div', { class: 'bc-row bc-row--between', 'data-host': n.id }, box, h('span', { class: 'bc-muted', text: hint }));
+      const hint = n.self ? 'Owner node – always stays a host'
+        : !web ? (now ? 'Seal without “Apps (web)” – deselect' : 'Needs a seal with “Apps (web)”')
+          : (now ? 'Host' : 'can co-host');
+      const seal = !n.self && !web && !st.banned
+        ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Seal now', 'data-seal-now': n.id, onclick: () => {
+          if (dlg) dlg.close();
+          const services = Array.from(new Set((st.services && st.services.length ? st.services : ['gateway']).concat(['web'])));
+          sealDialog(ownerId, { local: n.local, id: n.id, name: n.name, level: typeof st.level === 'number' && st.level >= 1 ? st.level : 2, services, urls: n.urls });
+        } }) : null;
+      return h('div', { class: 'bc-row bc-row--between', 'data-host': n.id }, box, h('span', { class: 'bc-row' }, h('span', { class: 'bc-muted', text: hint }), seal));
     });
     const body = [h('div', { class: 'bc-stack--tight' }, rows),
-      h('p', { class: 'bc-muted bc-p0', text: 'Ein Knoten kann mithosten, wenn du ihn mit dem Dienst „Apps (web)“ gesiegelt hast (bei „Knoten“ → „Neu siegeln“). Er holt sich die Dateien selbst; danach bleibt die Website erreichbar, auch wenn ein PC aus ist.' })];
-    formDialog('Hosts von „' + (a.name || short(a.id)) + '“', 'Diese Knoten liefern die Website aus – für den Bridge-Browser jedes Mitglieds und, bei Vorlagen, mit allen Einträgen.', body, 'Speichern', async () => {
+      h('p', { class: 'bc-muted bc-p0', text: 'A node can co-host once you sealed it with the service “Apps (web)”. It fetches the files itself; then the website stays reachable when a PC is off.' })];
+    dlg = formDialog('Hosts of “' + (a.name || short(a.id)) + '”', 'These nodes serve the website – for every member’s Bridge-Browser and, for templates, with all entries.', body, 'Save', async () => {
       const hosts = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
       const result = await api('POST', '/api/nodes/' + ownerId + '/app-hosts', { app: a.id, hosts });
-      toast('ok', result.changed ? 'Hosts gespeichert' : 'Nichts geändert',
-        result.changed ? 'Version ' + result.version + ' – neue Hosts holen die Dateien in den nächsten Sekunden.' : null);
+      toast('ok', result.changed ? 'Hosts saved' : 'Nothing changed',
+        result.changed ? 'Version ' + result.version + ' – new hosts fetch the files in the next seconds.' : null);
       refresh();
       return true;
     }, { wide: true });
@@ -1705,22 +1850,34 @@
       () => api('POST', '/api/nodes/' + ownerId + '/site-delete', { app: a.id }).then(() => { toast('ok', 'Gelöscht', what + ' ist im ganzen Netz weg.'); refresh(); }));
   }
 
+  // "Make public" (owner node) / "Make reachable" (a member's node): the address shown first (docs/11 §19.1); the port
+  // is chosen by itself, "Advanced" lets you pick one while no network of this PC is public yet.
   function publicDialog(id, summary, owner) {
     const ports = summary.ports || [443, 8443, 10000];
     const select = h('select', { class: 'b-input', id: 'pub-port', 'aria-label': 'Port' },
-      ports.map((port) => h('option', { value: String(port), text: port === 443 ? '443 (ohne Port in der Adresse)' : String(port), selected: port === summary.funnel_port })));
+      h('option', { value: '', text: 'Automatic', selected: true }),
+      ports.map((port) => h('option', { value: String(port), text: port === 443 ? '443 (no port in the address)' : String(port) })));
+    const portField = summary.funnel_on ? null : field('pub-port', 'Tailscale Funnel port', h('div', { class: 'b-selectwrap' }, select, icon('chevron')),
+      'Automatic: the port this app set before, else one with /bridge4 or Funnel on, else a free one – never one with entries only for your tailnet.');
+    const block = tailscaleBlock('pub', {
+      on: true,
+      ownUrl: false,
+      advanced: portField,
+      body: () => ({ node: id }),
+      port: () => (summary.funnel_on || !select.value ? null : Number(select.value)),
+    });
+    select.addEventListener('change', () => block.refresh());
     const body = [
       h('p', { class: 'bc-text', text: owner
-        ? 'Jeder im Internet kann dann die Websites und Apps dieses Netzes öffnen (Inhaber ab Stufe 2). Du bist für das verantwortlich, was dein PC zeigt (Nutzungsregeln). Mit „Websites aus“ schaltest du jederzeit sofort ab.'
-        : 'Die anderen Knoten des Netzes erreichen deinen Knoten dann über das Internet (nur das Bridge-Protokoll). Websites zeigt er erst, wenn der Owner ihm Stufe 3 gibt.' }),
-      h('p', { class: 'bc-muted bc-p0', text: 'Voraussetzung: Tailscale ist installiert und angemeldet, Funnel ist im Tailnet erlaubt. BridgeControll setzt nur den Pfad /bridge4 – Einträge von BridgeControll 3 bleiben unberührt.' }),
-      summary.funnel_on ? h('p', { class: 'bc-muted bc-p0', text: 'Port ' + summary.funnel_port + ' (wie die anderen öffentlichen Netze).' })
-        : field('pub-port', 'Tailscale-Port', h('div', { class: 'b-selectwrap' }, select, icon('chevron')))];
-    const label = owner ? 'Öffentlich machen' : 'Erreichbar machen';
+        ? 'Everyone on the internet can then open the websites and apps of this network (owners from level 2). You are responsible for what your PC shows (terms of use). “Websites off” switches it off at once, at any time.'
+        : 'The other nodes of the network then reach your node over the internet (the Bridge protocol only). It shows websites only once the owner gives it level 3.' }),
+      h('p', { class: 'bc-muted bc-p0', text: 'Needs Tailscale, installed and signed in, with Funnel allowed in the tailnet. BridgeControll sets the path /bridge4 only – entries of BridgeControll 3 and your other Tailscale entries stay as they are.' }),
+      block.nodes];
+    const label = owner ? 'Make public' : 'Make reachable';
     formDialog(label, null, body, label, async () => {
-      const port = summary.funnel_on ? null : Number(select.value);
+      const port = summary.funnel_on || !select.value ? null : Number(select.value);
       const result = await api('POST', '/api/nodes/' + id + '/public', { funnel_port: port });
-      toast('ok', owner ? 'Öffentlich' : 'Erreichbar', result.url + '/' + (result.sealed ? '' : ' – schick dem Owner deinen Knoten-Ausweis, er siegelt neu'));
+      toast('ok', owner ? 'Public' : 'Reachable', result.url + '/' + (result.sealed ? '' : ' – send the owner your node card (Knoten-Ausweis); they seal the node again'));
       refresh();
       return true;
     });
@@ -1731,44 +1888,55 @@
     const ausweis = h('textarea', { class: 'b-input bc-textarea', placeholder: 'bridge4://node?card=…', autocomplete: 'off', spellcheck: 'false' });
     const confirm = h('input', { class: 'b-input b-input--mono', autocomplete: 'off', spellcheck: 'false', value: local ? target.id : '' });
     let level = target && target.level ? target.level : 2;
-    const levels = h('div', { class: 'b-seg b-seg--sm', role: 'radiogroup', 'aria-label': 'Stufe' },
-      [1, 2, 3].map((n) => h('label', {}, h('input', { type: 'radio', name: 'seal-level', value: String(n), checked: n === level, onchange: () => { level = n; } }), h('span', { text: 'Stufe ' + n }))));
+    const levels = h('div', { class: 'b-seg b-seg--sm', role: 'radiogroup', 'aria-label': 'Level' },
+      [1, 2, 3].map((n) => h('label', {}, h('input', { type: 'radio', name: 'seal-level', value: String(n), checked: n === level, onchange: () => { level = n; } }), h('span', { text: 'Level ' + n }))));
     const given = target && target.services ? target.services : ['gateway'];
-    const serviceList = [['gateway', 'Empfänger'], ['web', 'Apps (web)'], ['storage', 'Speicher (Dateien, Kopie der Konten)'], ['login', 'Anmeldung (Bridge Login)'], ['compute', 'Rechnen'], ['watch', 'Wächter'], ['witness', 'Zeuge'], ['log', 'Log-Führer']];
+    const serviceList = [['gateway', 'Receiver'], ['web', 'Apps (web)'], ['storage', 'Storage (files, copy of the accounts)'], ['login', 'Sign-in (Bridge Login)'], ['compute', 'Compute'], ['watch', 'Watcher'], ['witness', 'Witness'], ['log', 'Log keeper']];
     // The one login node (docs/11 §18): while another node is it, the box is off.
     const loginElsewhere = dashLogin.node && !(target && target.id === dashLogin.node);
     // ... and it needs a public https address (the passkeys live there) - known for nodes of the dashboard.
     const noAddress = target && Array.isArray(target.urls) && !target.urls.some((url) => /^https:\/\//.test(url));
+    let why = null;
     const boxes = serviceList.map(([value, label]) => {
       const taken = value === 'login' && (loginElsewhere || noAddress);
-      const why = loginElsewhere ? ' – ist schon „' + dashLogin.name + '“' : ' – braucht eine öffentliche Adresse („Öffentlich machen“)';
-      const box = checkBox(taken ? label + why : label, { value, checked: !taken && given.includes(value), disabled: taken });
+      const box = checkBox(label, { value, checked: !taken && given.includes(value), disabled: taken });
       if (value === 'login') {
         box.querySelector('input').addEventListener('change', (event) => {
           if (!event.target.checked) return;
           level = 3; // only trusted nodes
           levels.querySelectorAll('input').forEach((input) => { input.checked = input.value === '3'; });
         });
+        if (taken) {
+          // Why it is greyed - and, for a node of this PC without an address, the fix right here (docs/11 §19.5).
+          const text = loginElsewhere ? 'The login node is “' + dashLogin.name + '” already – switch it under “Was kann mein Netz?”.'
+            : 'Needs a public https address – the passkeys live there.';
+          why = h('div', { class: 'bc-row', 'data-login-why': '' }, h('span', { class: 'bc-muted', text }),
+            !loginElsewhere && local ? reachNowButton(local, () => {
+              box.querySelector('input').disabled = false;
+              why.remove();
+            }) : null,
+            !loginElsewhere && !local ? h('span', { class: 'bc-muted', text: 'On its PC: “Make reachable”, then paste its new node card here.' }) : null);
+        }
       }
       return box;
     });
     const body = [];
     if (local) {
-      body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Knoten von diesem PC' }), h('span', { class: 'bc-text', text: target.name || 'Knoten' })));
-      body.push(field('seal-confirm', 'Knoten-ID (vom Knoten selbst gelesen)', confirm, 'Ein Knoten von diesem PC: die ID stammt aus seinem eigenen Ordner.'));
+      body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Node of this PC' }), h('span', { class: 'bc-text', text: target.name || 'Node' })));
+      body.push(field('seal-confirm', 'Node ID (read from the node itself)', confirm, 'A node of this PC: the ID comes from its own folder.'));
     } else {
-      body.push(field('seal-ausweis', 'Knoten-Ausweis', ausweis, 'Der andere PC zeigt ihn im Dashboard seines Knotens.'));
-      body.push(field('seal-confirm', 'Die ersten 12 Zeichen der Knoten-ID', confirm, 'Lies sie auf dem anderen PC ab (nicht aus derselben Nachricht wie den Ausweis).'));
+      body.push(field('seal-ausweis', 'Node card (Knoten-Ausweis)', ausweis, 'The other PC shows it in the dashboard of its node.'));
+      body.push(field('seal-confirm', 'The first 12 characters of the node ID', confirm, 'Read them on the other PC (not from the same message as the node card).'));
     }
-    body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Stufe' }), levels));
-    body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Dienste' }), h('div', { class: 'bc-checks' }, boxes)));
-    formDialog(target && target.level ? 'Neu siegeln' : 'Knoten siegeln', 'Das Siegel steht im Transparenz-Log und gilt ein Jahr. Es wirkt im ganzen Netz in wenigen Sekunden.', body, 'Siegeln', async () => {
+    body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Level' }), levels));
+    body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Services' }), h('div', { class: 'bc-checks' }, boxes), why));
+    formDialog(target && target.level ? 'Seal again' : 'Seal node', 'The seal is in the transparency log and lasts a year. It takes effect in the whole network within seconds.', body, 'Seal', async () => {
       const services = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
       const request = { confirm: confirm.value.trim(), level, services };
       if (local) request.local = target.local; else request.ausweis = ausweis.value.trim();
-      if (services.includes('login') && level !== 3) throw new Error('„Anmeldung (Bridge Login)“ gibt es nur mit Stufe 3 (vertraut).');
+      if (services.includes('login') && level !== 3) throw new Error('“Sign-in (Bridge Login)” needs level 3 (trusted).');
       await api('POST', '/api/nodes/' + ownerId + '/seal', request);
-      toast('ok', 'Gesiegelt', 'Stufe ' + level + (services.length ? ' · ' + services.join(', ') : ''));
+      toast('ok', 'Sealed', 'Level ' + level + (services.length ? ' · ' + services.join(', ') : ''));
       refresh();
       return true;
     }, { wide: true });

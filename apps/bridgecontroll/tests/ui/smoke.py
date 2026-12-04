@@ -77,9 +77,10 @@ class Bridge:
 """
 
 FAKE_TAILSCALE = """#!/bin/sh
-# Stand-in for tailscale (docs/11 §5): the PC's name, Funnel always works.
+# Stand-in for tailscale (docs/11 §5, §19): the PC's name, nothing served yet, Funnel always works.
 case "$1" in
   status) echo '{"BackendState":"Running","Self":{"DNSName":"pc.tail1234.ts.net."}}' ;;
+  serve) echo '{}' ;;
   funnel) exit 0 ;;
   *) exit 1 ;;
 esac
@@ -256,20 +257,29 @@ def main():
             page.click("button:has-text('Weiter zu Erreichbarkeit')")
 
             # step 3: reachability; the words are gone from the page
-            page.wait_for_selector("text=Wie ist dein Netz erreichbar?")
+            page.wait_for_selector("text=How is your network reachable?")
             # Single words can be part of any text ("tail", "label" …): check the list and the phrase.
             assert page.query_selector(".bc-word") is None, "Wortliste noch im DOM"
             assert " ".join(words) not in page.content() and "".join(words) not in page.content(), "Wörter noch im DOM"
             shot("04-assistent-3-erreichbarkeit")
-            page.click("button:has-text('Netz erstellen')")
+            # The switch (docs/11 §19.2, off by default) shows the address BridgeControll works out - and changes
+            # nothing yet. Off again here: the owner node goes public further down, with "Make public".
+            assert not page.is_checked("label.b-switch:has-text('Make reachable from the internet') input")
+            page.click("label.b-switch:has-text('Make reachable from the internet')")
+            page.wait_for_selector("[data-tailscale='wiz'] [data-public-url='https://pc.tail1234.ts.net/bridge4/testnetz']", timeout=15000)
+            page.click("[data-tailscale='wiz'] ~ .bc-row button:has-text('Advanced')")
+            page.wait_for_selector("#wiz-url")
+            shot("04b-assistent-3-tailscale")
+            page.click("label.b-switch:has-text('Make reachable from the internet')")
+            page.click("button:has-text('Create network')")
 
             # step 4: link + QR
-            page.wait_for_selector("text=ist bereit", timeout=40000)
+            page.wait_for_selector("text=is ready", timeout=40000)
             link = page.text_content(".b-copy__val")
             assert link.startswith("bridge4://join?net=") and "&code=" in link and "&tls=" in link, link
             assert page.query_selector(".bc-qr svg path") is not None, "QR-Code fehlt"
             shot("05-assistent-4-einladen")
-            page.click("a:has-text('Zum Dashboard')")
+            page.click("a:has-text('To the dashboard')")
             page.wait_for_selector(".bc-dash .srv")
             owner_hash = page.evaluate("location.hash")
             page.wait_for_selector("text=Log bezeugt", timeout=20000)
@@ -281,10 +291,15 @@ def main():
             page.click("text=Netz beitreten (Link)")
             page.wait_for_selector("#join-link")
             page.fill("#join-link", link)
-            page.wait_for_selector("#join-link-hint:has-text('Gefunden: „Testnetz“')", timeout=15000)
+            page.wait_for_selector("#join-link-hint:has-text('Found: “Testnetz”')", timeout=15000)
             page.fill("#join-name", "laptop")
+            # "LAN + Tailscale" shows the address the node would get (docs/11 §19.3) - joined in the LAN only here.
+            page.click(".b-form label:has-text('LAN + Tailscale')")
+            page.wait_for_selector("[data-tailscale='join'] [data-public-url]", timeout=15000)
+            shot("07b-beitreten-tailscale", dialog=True)
+            page.click(".b-form label:has-text('LAN only')")
             shot("07-beitreten", dialog=True)
-            page.click("button:has-text('Beitreten')")
+            page.click(".b-form button[type=submit]")
             page.wait_for_selector("text=Knoten-Ausweis", timeout=15000)
             page.wait_for_selector("#node-id", timeout=20000)
             shot("08-knoten-wartet")
@@ -566,14 +581,15 @@ def main():
                 other.screenshot(path=os.path.join(args.shots, f"{number}-vorlage-{template}.png"), full_page=True)
                 other.close()
 
-            # "Öffentlich machen" (docs/11 §5): the gate on one Tailscale port, the website public in the frame.
+            # "Make public" (docs/11 §5, §19.1): the address shown first, the gate on one Tailscale port, the website
+            # public in the frame.
             page.goto(base + "/" + owner_hash)
-            page.wait_for_selector("button:has-text('Öffentlich machen')")
-            page.click("button:has-text('Öffentlich machen')")
-            page.wait_for_selector("#pub-port")
+            page.wait_for_selector("button:has-text('Make public')")
+            page.click("button:has-text('Make public')")
+            page.wait_for_selector("[data-tailscale='pub'] [data-public-url='https://pc.tail1234.ts.net/bridge4/testnetz']", timeout=15000)
             shot("26-oeffentlich-machen", dialog=True)
             page.click(".b-form button[type=submit]")
-            page.wait_for_selector("text=Websites öffentlich", timeout=90000)
+            page.wait_for_selector("text=Websites public", timeout=90000)
             page.wait_for_selector("text=https://pc.tail1234.ts.net/bridge4/testnetz/")
             shot("27-dashboard-oeffentlich")
             gate = page.evaluate("fetch('/api/overview').then((r) => r.json()).then((o) => o.public.gate_port)")
@@ -601,7 +617,14 @@ def main():
             page.locator("#abilities").scroll_into_view_if_needed()
             page.click("#abilities button:has-text('Anmelde-Knoten festlegen')")
             page.wait_for_selector(".b-form [data-login-choice]")
-            page.locator(".b-form [data-login-choice]").first.click()
+            # The laptop has no public address: greyed, with the reason and "Make reachable now" (docs/11 §19.5) - it
+            # gets /bridge4/testnetz/laptop (a second public node of the network on this PC) and is sealed again.
+            laptop = ".b-form [data-login-choice]:has-text('laptop')"
+            page.wait_for_selector(laptop + ":has-text('Needs a public https address') input[disabled]")
+            shot("69a-anmelde-knoten-ausgegraut", dialog=True)
+            page.click(laptop + " button:has-text('Make reachable now')")
+            page.wait_for_selector(laptop + ":has-text('https://pc.tail1234.ts.net/bridge4/testnetz/laptop') input:not([disabled])", timeout=90000)
+            page.locator(".b-form [data-login-choice] label").first.click()
             shot("69-anmelde-knoten-festlegen", dialog=True)
             page.click(".b-form button[type=submit]")
             page.wait_for_selector("text=Anmelde-Knoten: dieser Owner-Knoten", timeout=30000)
@@ -632,17 +655,17 @@ def main():
             shot("66-browser-login-oeffentlich", dialog=True)
             page.click("[data-login-elsewhere] button:has-text('Abbrechen')")
             page.goto(base + "/" + owner_hash)
-            page.wait_for_selector("button:has-text('Websites aus')", timeout=30000)
+            page.wait_for_selector("button:has-text('Websites off')", timeout=30000)
             # Mithosten (docs/07 §8a): the second node (sealed with "Apps (web)") hosts the website too.
             page.click(".srv:has-text('Meine Testseite') button:has-text('Hosts')")
-            page.wait_for_selector(".b-form [data-host]:has-text('bleibt immer Host')")
-            page.locator(".b-form [data-host]:has-text('kann mithosten') label").first.click()
+            page.wait_for_selector(".b-form [data-host]:has-text('always stays a host')")
+            page.locator(".b-form [data-host]:has-text('can co-host') label").first.click()
             shot("67-hosts", dialog=True)
             page.click(".b-form button[type=submit]")
-            page.wait_for_selector(".b-toast:has-text('Hosts gespeichert')", timeout=30000)
+            page.wait_for_selector(".b-toast:has-text('Hosts saved')", timeout=30000)
             page.wait_for_selector(".srv:has-text('Meine Testseite') :text('2 Hosts')", timeout=30000)
-            page.click("button:has-text('Websites aus')")
-            page.wait_for_selector("text=Websites aus (Not-Aus)", timeout=30000)
+            page.click("button:has-text('Websites off')")
+            page.wait_for_selector("text=Websites off (emergency stop)", timeout=30000)
             shot("30-dashboard-not-aus")
             deadline = time.time() + 20
             while True:

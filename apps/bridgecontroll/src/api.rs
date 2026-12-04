@@ -73,6 +73,7 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
         ["browser", "resolve"] => result(browser::resolve(app, &body).await),
         ["browser", "search"] => result(browser::search(app, &body).await),
         ["join", "check"] => Answer::json(200, &ops::join_check(text(&body, "link")).await),
+        ["public", "preview"] => Answer::json(200, &crate::public::preview(app, &body).await),
         ["join"] => result(join(app, &body).await),
         ["qr"] => match qr::svg(text(&body, "text")) {
             Ok(svg) => Answer::json(200, &json!({"svg": svg})),
@@ -242,6 +243,7 @@ async fn join(app: &App, body: &Map<String, Value>) -> Result<Value, String> {
         link: text(body, "link").to_owned(),
         name: text(body, "name").to_owned(),
         reach: Reach::from_json(body)?,
+        tailscale: flag("tailscale"),
         offer_gateway: flag("offer_gateway"),
         host_apps: flag("host_apps"),
         autostart_login: flag("autostart_login"),
@@ -336,7 +338,8 @@ async fn wizard(app: &App, step: &str, body: &Map<String, Value>) -> Answer {
                 Ok(wizard) => wizard,
                 Err(error) => return Answer::error(400, &error),
             };
-            match ops::create_net(app, &wizard, &reach, uses).await {
+            let tailscale = body.get("tailscale").and_then(Value::as_bool).unwrap_or(false);
+            match ops::create_net(app, &wizard, &reach, tailscale, uses).await {
                 Ok(value) => Answer::json(200, &value),
                 Err(error) => {
                     // Nothing created (e.g. a port taken meanwhile): keep the words for another try.

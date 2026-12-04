@@ -132,7 +132,8 @@ Log-Versionen** zeigen (Split-View). Deshalb:
   seinem zuletzt gesehenen Kopf.
 - **Zeugen (Witnesses)**: mehrere unabhängige Stufe-3-Knoten **verschiedener Besitzer** prüfen jeden neuen Kopf
   (Konsistenz) und **mit-signieren** ihn. Ein Kopf gilt erst als vertrauenswürdig mit **k von n Zeugen-Unterschriften**
-  (Manifest, Standard: 2 von 3; kleine Netze: Owner-Knoten zählt als Zeuge).
+  (Manifest, Standard: 2 von 3; kleine Netze: Owner-Knoten zählt als Zeuge). *Für später (Lens, LENA, Zeugen;
+  docs/11 §19.4)*: Mehrere Knoten auf **demselben PC** zählen nicht als verschiedene Besitzer – ein PC zählt einmal.
 - **Gossip gegen Split-View**: Clients und Knoten tauschen beim Kontakt die zuletzt gesehenen Köpfe aus. Zwei
   gültig signierte, aber unvereinbare Köpfe sind ein **Beweis** für Betrug: automatischer Widerruf des Log-Führers,
   Alarm an Owner und Admins, Umschalten auf einen anderen Log-Führer.
