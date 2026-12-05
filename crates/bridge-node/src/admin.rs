@@ -266,6 +266,22 @@ pub struct Submitted {
     pub hash: String,
 }
 
+/// How often the admin client sends a request the owner node turned down as too many at once (`429`) - e.g. while
+/// the other nodes of the same PC catch up from the same address.
+const BUSY_TRIES: u32 = 4;
+/// The longest wait taken from a node's `retry_after` (a node can not park the client).
+const BUSY_WAIT_MAX_S: u64 = 10;
+
+/// The wait a `429` answer asks for: its `retry_after`, at least 1 s, at most [`BUSY_WAIT_MAX_S`]; `None` for any
+/// other answer.
+fn busy_wait(status: u16, body: &[u8]) -> Option<Duration> {
+    if status != 429 {
+        return None;
+    }
+    let asked = parse_strict(body, 4096).ok().and_then(|value| value.get("retry_after").and_then(Value::as_u64));
+    Some(Duration::from_secs(asked.unwrap_or(1).clamp(1, BUSY_WAIT_MAX_S)))
+}
+
 /// The admin key of a data folder, talking to the owner node.
 pub struct AdminClient {
     identity: Identity,
@@ -373,23 +389,45 @@ impl AdminClient {
         Ok((manifest.version, submitted.index))
     }
 
+    /// `POST path` at the owner node. A `429` is sent again after the wait it asks for ([`busy_wait`]), at most
+    /// [`BUSY_TRIES`] times in all; `body` makes the body of every try anew (a signed request: new time and nonce).
+    async fn post_patiently(
+        &self,
+        path: &str,
+        body: impl Fn() -> Result<Vec<u8>, String>,
+    ) -> Result<bridge_transport::TransportResult<bridge_transport::ClientResponse>, String> {
+        let mut tries = 1;
+        loop {
+            let answer = self.http.post(path, None, body()?).await;
+            match answer.as_ref().ok().and_then(|answer| busy_wait(answer.status, &answer.body)) {
+                Some(wait) if tries < BUSY_TRIES => {
+                    tries += 1;
+                    tokio::time::sleep(wait).await;
+                }
+                _ => return Ok(answer),
+            }
+        }
+    }
+
     /// Hands a signed statement to the owner node in a request signed by `signer` (the admin key, or the net key
     /// for the rescue).
     async fn submit_as(&self, signer: &Identity, statement: &Statement) -> Result<Submitted, String> {
-        let request = SignedRequest::sign(
-            signer,
-            &self.node,
-            "submit",
-            json!({"statement": statement.to_value()}),
-            Self::now(),
-            &mut OsRng,
-        )
-        .map_err(|e| e.to_string())?;
         let path = format!("/v4/net/{}/submit", self.net);
+        let request = || {
+            SignedRequest::sign(
+                signer,
+                &self.node,
+                "submit",
+                json!({"statement": statement.to_value()}),
+                Self::now(),
+                &mut OsRng,
+            )
+            .and_then(|request| request.to_bytes())
+            .map_err(|e| e.to_string())
+        };
         let answer = self
-            .http
-            .post(&path, None, request.to_bytes().map_err(|e| e.to_string())?)
-            .await
+            .post_patiently(&path, request)
+            .await?
             .map_err(|e| fill("admin.node_unreachable", &[("url", &self.url), ("error", &e.to_string())]))?;
         let Ok(Value::Object(object)) = parse_strict(&answer.body, 64 * 1024) else {
             return Err(fill(
@@ -597,7 +635,7 @@ impl AdminClient {
                 return Ok(entries);
             }
             let body = json!({"from": next, "max": bridge_net::log::MAX_PAGE_ENTRIES}).to_string().into_bytes();
-            let page = self.answer(self.http.post(&path, None, body).await, &self.url)?;
+            let page = self.answer(self.post_patiently(&path, || Ok(body.clone())).await?, &self.url)?;
             let size = page.get("size").and_then(Value::as_u64).ok_or(t("admin.log_no_size"))?;
             let target = *target.get_or_insert(size);
             if target > MAX_LOADED_ENTRIES || target > size {
@@ -1285,5 +1323,105 @@ mod tests {
             assert!(create_network(dir.path(), "x", "ftp://x", JoinMode::Open, 0).is_err(), "bad address");
             assert!(create_network(dir.path(), "", "http://x", JoinMode::Open, 0).is_err(), "empty name");
         }
+    }
+
+    /// Only a `429` waits - as long as it asks, at least 1 s and never longer than [`BUSY_WAIT_MAX_S`] (attack: a
+    /// node that asks for a day, or sends garbage).
+    #[test]
+    fn only_a_busy_answer_waits_and_never_long() {
+        let busy = |body: &[u8]| busy_wait(429, body);
+        assert_eq!(busy(br#"{"error":"RATE_LIMITED","retry_after":2}"#), Some(Duration::from_secs(2)));
+        assert_eq!(busy(br#"{"retry_after":86400}"#), Some(Duration::from_secs(BUSY_WAIT_MAX_S)));
+        assert_eq!(busy(br#"{"retry_after":0}"#), Some(Duration::from_secs(1)));
+        assert_eq!(busy(br#"{"retry_after":-5}"#), Some(Duration::from_secs(1)));
+        assert_eq!(busy(b"not json"), Some(Duration::from_secs(1)));
+        assert_eq!(busy_wait(400, br#"{"retry_after":2}"#), None);
+        assert_eq!(busy_wait(200, b"{}"), None);
+    }
+
+    /// A node on 127.0.0.1 that answers the first `busy` requests with `429` (`retry_after` 1), then `200`; counts
+    /// the requests.
+    async fn busy_node(busy: usize) -> Result<(String, std::sync::Arc<std::sync::atomic::AtomicUsize>), String> {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let url = format!("http://{}", listener.local_addr().map_err(|e| e.to_string())?);
+        let seen = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let count = Arc::clone(&count);
+                tokio::spawn(async move {
+                    let (mut request, mut chunk) = (Vec::new(), [0u8; 4096]);
+                    loop {
+                        match stream.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => request.extend_from_slice(&chunk[..n]),
+                        }
+                        let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                        let head = String::from_utf8_lossy(&request[..end]).to_lowercase();
+                        let length = head
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if request.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                    let (status, body) = if count.fetch_add(1, Ordering::SeqCst) < busy {
+                        ("429 Too Many Requests", r#"{"error":"RATE_LIMITED","message":"too many","retry_after":1}"#)
+                    } else {
+                        ("200 OK", r#"{"index":7}"#)
+                    };
+                    let answer = format!(
+                        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: \
+                         close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(answer.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        Ok((url, seen))
+    }
+
+    fn client_of(url: &str) -> Result<AdminClient, String> {
+        let identity = Identity::generate(&mut OsRng);
+        let id = identity.id().clone();
+        let http = HttpClient::new(url, Duration::from_secs(5)).map_err(|e| e.to_string())?;
+        Ok(AdminClient { identity, net: id.clone(), node: id, url: url.to_owned(), http })
+    }
+
+    /// Busy for a moment (e.g. the PC's other nodes catching up): sent again, with a new body each time - and it
+    /// gets through.
+    #[tokio::test]
+    async fn a_busy_node_is_asked_again_with_a_fresh_body() -> Result<(), String> {
+        let (url, seen) = busy_node(1).await?;
+        let client = client_of(&url)?;
+        let made = std::sync::atomic::AtomicUsize::new(0);
+        let answer = client
+            .post_patiently("/v4/x", || {
+                made.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(b"{}".to_vec())
+            })
+            .await?
+            .map_err(|e| e.to_string())?;
+        assert_eq!(answer.status, 200);
+        assert_eq!((seen.load(std::sync::atomic::Ordering::SeqCst), made.into_inner()), (2, 2));
+        Ok(())
+    }
+
+    /// Attack: a node that is always busy does not keep the client forever - [`BUSY_TRIES`] tries, then its `429`.
+    #[tokio::test]
+    async fn an_always_busy_node_is_given_up_on() -> Result<(), String> {
+        let (url, seen) = busy_node(usize::MAX).await?;
+        let client = client_of(&url)?;
+        let answer = client.post_patiently("/v4/x", || Ok(b"{}".to_vec())).await?.map_err(|e| e.to_string())?;
+        assert_eq!(answer.status, 429);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), BUSY_TRIES as usize);
+        Ok(())
     }
 }

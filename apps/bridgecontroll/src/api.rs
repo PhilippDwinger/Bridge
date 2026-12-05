@@ -228,7 +228,7 @@ fn optional_port(body: &Map<String, Value>) -> Result<Option<u16>, String> {
 }
 
 async fn seal(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
-    let level = u8::try_from(number(body, "level", 2)?).map_err(|_| "Stufe 1-3")?;
+    let level = u8::try_from(number(body, "level", 2)?).map_err(|_| texts::t("seal.level_range"))?;
     let services = ops::parse_services(body.get("services").and_then(Value::as_array).map_or(&[][..], Vec::as_slice))?;
     let optional = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
     let request = SealRequest {

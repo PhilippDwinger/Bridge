@@ -731,7 +731,7 @@ pub struct SealRequest {
 /// (like `--node-id` of `bridge-node net seal`), signed with the admin key.
 pub async fn seal(app: &App, id: &str, request: SealRequest) -> Result<Value, String> {
     if !(1..=3).contains(&request.level) {
-        return Err("Stufe 1-3".into());
+        return Err(texts::t("seal.level_range").into());
     }
     let owner = entry_of(app, id).await?;
     let admin = admin_client(app, &owner)?;

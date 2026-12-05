@@ -619,6 +619,11 @@ Fehler wie 04 §9 (z. B. falsches `aud` → 401 `BAD_SIGNATURE`, Weiterleitung v
 `FORBIDDEN`, Empfänger wohnt nicht hier → 404 `UNKNOWN_IDENTITY`, wiederholte Anfrage → 409 `REPLAY`). Ein Knoten
 ohne Netz kennt keinen dieser Endpunkte (404); ein Knoten, der sein Log noch lädt, antwortet `UNAVAILABLE`.
 
+*Seit 06.12.2026*: Der Admin-Client (`bridge-node net …`, BridgeControll) schickt `submit` und `log` bei `429
+RATE_LIMITED` noch einmal – nach dem `retry_after` der Antwort (mindestens 1 s, höchstens 10 s), höchstens 4 Versuche,
+eine signierte Anfrage jedes Mal neu signiert. Grund: Alle Knoten eines PCs und BridgeControll kommen beim Owner-Knoten
+von derselben Adresse (127.0.0.1); holt ein frisch beigetretener Knoten gerade das Log, ist deren Eimer kurz leer.
+
 ## 10. Grenzen und offene Punkte von Phase 3
 - **LAN** (mDNS + TLS-Pinning über die Karte) ist gebaut (§2 „LAN im Knoten und im SDK“, §7). Offen:
   - Knoten nehmen den Pin anderer Knoten nur aus dem Log. Wer LAN nach seinem Siegel einschaltet, muss neu gesiegelt

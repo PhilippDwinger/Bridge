@@ -4,3 +4,11 @@
 *.yml text eol=lf
 *.md text eol=lf
 *.sh text eol=lf
+# Built into the programs (include_str!/include_bytes!): the same bytes on every platform, so a Windows build
+# equals a Linux build and tests of the built-in texts hold everywhere.
+*.json text eol=lf
+*.js text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.svg text eol=lf
+*.py text eol=lf

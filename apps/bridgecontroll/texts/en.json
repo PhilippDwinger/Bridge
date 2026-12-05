@@ -797,6 +797,7 @@
   "seal.fix_other": "On its PC: “Make reachable”, then paste its new node card here.",
   "seal.lead": "The seal is in the transparency log and lasts a year. It takes effect in the whole network within seconds.",
   "seal.level": "Level",
+  "seal.level_range": "The level is 1, 2 or 3.",
   "seal.local": "Node of this PC",
   "seal.local_id": "Node ID (read from the node itself)",
   "seal.local_id_hint": "A node of this PC: the ID comes from its own folder.",
