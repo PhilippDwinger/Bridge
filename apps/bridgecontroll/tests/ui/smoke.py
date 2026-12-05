@@ -135,7 +135,7 @@ def start_app(exe, data, port, update=None):
         if process.poll() is not None:
             break
     process.kill()
-    raise SystemExit("App startet nicht")
+    raise SystemExit("the app does not start")
 
 
 def check_design(page, name, problems):
@@ -166,7 +166,7 @@ def check_design(page, name, problems):
         };
     }""")
     if not (result["sora"] and result["plex"] and result["mono"]):
-        problems.append(f"{name}: Schriften nicht geladen {result}")
+        problems.append(f"{name}: fonts not loaded {result}")
     if "IBM Plex Sans" not in result["body"]:
         problems.append(f"{name}: Textschrift {result['body']}")
     if result["bg"] != "rgb(247, 248, 251)" or result["tokenBg"].upper() != "#F7F8FB":
@@ -212,7 +212,7 @@ def main():
 
             # Without the login link: nothing but the "not logged in" page.
             page.goto(base + "/")
-            assert "Nicht angemeldet" in page.content(), "ohne Sitzung muss die Anmelde-Seite kommen"
+            assert "Not logged in" in page.content(), "without a session the login page must come"
 
             console.clear()  # the 401 above is on purpose
             # Like the real start: the browser opens the owner-only file page, which forwards to the login link
@@ -343,7 +343,7 @@ def main():
             node_exe = os.path.abspath(args.node_exe)
             made = subprocess.run([node_exe, "app", "create", "--data", owner_dir, "--name", "Laden"],
                                   capture_output=True, text=True, timeout=60, check=True).stdout
-            app_id = re.search(r"App-ID:\s+([a-z0-9]{32})", made).group(1)
+            app_id = re.search(r"App ID:\s+([a-z0-9]{32})", made).group(1)
             site = tempfile.mkdtemp(prefix="bc-ui-app-")
             with open(os.path.join(site, "index.html"), "w", encoding="utf-8") as page_file:
                 page_file.write(APP_PAGE)

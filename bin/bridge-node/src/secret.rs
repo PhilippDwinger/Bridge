@@ -57,15 +57,15 @@ pub(crate) async fn read_secret_line(prompt: &str) -> Result<Zeroizing<Vec<u8>>,
     if io::stdin().is_terminal() {
         eprintln!("{prompt}");
     }
-    let input = duplicate_stdin().map_err(|e| format!("Standard-Eingabe nicht lesbar: {e}"))?;
+    let input = duplicate_stdin().map_err(|e| format!("standard input not readable: {e}"))?;
     blocking_read(input).await
 }
 
 async fn blocking_read(source: std::fs::File) -> Result<Zeroizing<Vec<u8>>, String> {
     tokio::task::spawn_blocking(move || read_line(source))
         .await
-        .map_err(|_| "Lesen abgebrochen".to_owned())?
-        .map_err(|e| format!("Wörter nicht lesbar: {e}"))
+        .map_err(|_| "reading cancelled".to_owned())?
+        .map_err(|e| format!("words not readable: {e}"))
 }
 
 /// A private handle to standard input: reads from it never go through std's global buffer.
@@ -137,10 +137,10 @@ mod terminal {
     /// Switches the echo of `/dev/tty` off, shows `prompt` and reads the line; the terminal is restored on every way
     /// out.
     pub(super) async fn read(prompt: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-        let unreadable = |e: std::io::Error| format!("Terminal nicht lesbar: {e}");
+        let unreadable = |e: std::io::Error| format!("terminal not readable: {e}");
         let tty = OpenOptions::new().read(true).write(true).open("/dev/tty").map_err(unreadable)?;
         // The handlers first: from the moment the echo is off, a signal can no longer end the program unrestored.
-        let mut signals = Signals::new().map_err(|e| format!("Signale: {e}"))?;
+        let mut signals = Signals::new().map_err(|e| format!("signals: {e}"))?;
         let saved = tcgetattr(&tty).map_err(|e| unreadable(e.into()))?;
         let mut quiet = saved.clone();
         quiet.local_modes.remove(LocalModes::ECHO);
@@ -158,11 +158,11 @@ mod terminal {
                     signals.any().await;
                     std::process::exit(130);
                 });
-                read.map_err(|_| "Lesen abgebrochen".to_owned())?.map_err(|e| format!("Wörter nicht lesbar: {e}"))
+                read.map_err(|_| "reading cancelled".to_owned())?.map_err(|e| format!("words not readable: {e}"))
             }
             () = signals.any() => {
                 drop(restore);
-                eprintln!("\nAbgebrochen (die Anzeige im Terminal ist wieder an).");
+                eprintln!("\nCancelled (the terminal shows input again).");
                 std::process::exit(130);
             }
         }
@@ -174,7 +174,7 @@ mod terminal {
     use zeroize::Zeroizing;
 
     pub(super) async fn read(_prompt: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-        Err("Auf diesem System können die Wörter nicht sicher gelesen werden.".into())
+        Err("On this system the words can not be read safely.".into())
     }
 }
 

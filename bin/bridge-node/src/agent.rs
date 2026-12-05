@@ -10,14 +10,14 @@ use bridge_sdk::{AgentRights, Client};
 
 fn owner(path: &str) -> Result<bridge_core::Identity, String> {
     if !Path::new(path).exists() {
-        return Err(format!("{path}: Schlüsseldatei des Inhabers fehlt"));
+        return Err(format!("{path}: the owner's key file is missing"));
     }
     keyfile::load_or_create_at(Path::new(path))
 }
 
 async fn connected(owner_key: &str, node_url: &str) -> Result<Client, String> {
     let mut client = Client::new(owner(owner_key)?, node_url, None).map_err(|e| e.to_string())?;
-    client.connect().await.map_err(|e| format!("Anmelden als Inhaber: {e}"))?;
+    client.connect().await.map_err(|e| format!("logging in as the owner: {e}"))?;
     Ok(client)
 }
 
@@ -48,11 +48,11 @@ pub fn scopes(text: &str) -> Result<(bool, bool), String> {
         match scope {
             "send" => send = true,
             "receive" => receive = true,
-            other => return Err(format!("--scopes: unbekanntes Recht {other:?} (nur send, receive)")),
+            other => return Err(format!("--scopes: unknown right {other:?} (only send, receive)")),
         }
     }
     if !(send || receive) {
-        return Err("--scopes: mindestens send oder receive".into());
+        return Err("--scopes: at least send or receive".into());
     }
     Ok((send, receive))
 }

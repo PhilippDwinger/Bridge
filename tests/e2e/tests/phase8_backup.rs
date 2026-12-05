@@ -50,7 +50,7 @@ async fn the_owner_comes_back_with_the_24_words() -> TestResult {
     // While the owner node still answers, nothing is restored; other words find no network there.
     let target = tempfile::tempdir().map_err(|e| e.to_string())?;
     let refused = backup::restore(&net.master, &member.url, target.path()).await;
-    assert!(refused.as_ref().is_err_and(|e| e.contains("antwortet noch")), "{refused:?}");
+    assert!(refused.as_ref().is_err_and(|e| e.contains("still answers")), "{refused:?}");
     let stranger = Mnemonic::generate(&mut OsRng).to_identity().map_err(|e| e.to_string())?;
     assert!(backup::restore(&stranger, &member.url, target.path()).await.is_err());
 

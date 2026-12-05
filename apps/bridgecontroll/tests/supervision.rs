@@ -48,7 +48,7 @@ async fn crash_loop_gives_up_and_a_manual_start_begins_anew() -> TestResult {
     assert_eq!(failed.restarts, 5, "five restarts, then no more: {failed:?}");
     assert!(failed.last_exit.as_deref().is_some_and(|text| text.contains("code 2")), "{failed:?}");
     let log = std::fs::read_to_string(dir.path().join("logs").join("0a1b2c3d.log")).map_err(|e| e.to_string())?;
-    assert!(log.contains("crashed too often") && log.contains("kann nicht auf"), "{log}");
+    assert!(log.contains("crashed too often") && log.contains("cannot listen on"), "{log}");
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(supervisor.status("0a1b2c3d").state, RunState::Failed, "stays given up");
 
@@ -90,7 +90,7 @@ async fn clean_stop_closes_the_node() -> TestResult {
     assert_eq!(supervisor.status("0a1b2c3d").state, RunState::Off);
     assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(), "the node closed its listener");
     let log = std::fs::read_to_string(dir.path().join("logs").join("0a1b2c3d.log")).map_err(|e| e.to_string())?;
-    assert!(log.contains("lauscht auf") && log.contains("node stopped") && !log.contains("ended hard"), "{log}");
+    assert!(log.contains("listening on") && log.contains("node stopped") && !log.contains("ended hard"), "{log}");
     Ok(())
 }
 

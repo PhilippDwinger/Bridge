@@ -136,7 +136,7 @@ async fn browse_report_and_moderate() -> TestResult {
         .post(&format!("/api/nodes/{owner}/name-register"), &json!({"name": "paypal-login", "target": "member"}))
         .await?;
     assert_eq!(status, 400);
-    assert!(answer["error"].as_str().is_some_and(|e| e.contains("reserviert")), "{answer}");
+    assert!(answer["error"].as_str().is_some_and(|e| e.contains("reserved")), "{answer}");
     let listed = eventually("name in the dashboard", || async {
         let (_, dash) = app.get(&format!("/api/nodes/{owner}/dashboard")).await?;
         Ok(dash["names"]["list"].as_array().and_then(|list| list.iter().find(|n| n["name"] == "shop").cloned()))

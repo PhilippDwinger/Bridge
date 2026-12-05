@@ -69,81 +69,81 @@ pub mod plugin;
 pub mod release;
 mod secret;
 
-/// The usage text (German, it reaches people through the terminal).
-pub const USAGE: &str = "Aufruf:
-  bridge-node --data <ordner> [--listen 127.0.0.1:7400] [--name <text>] [--url <öffentliche adresse>]...
-              [--trust-proxy <ip>]... [--pow-bits <0-28>] [--join-net <link> | --join-net-file <datei>]
+/// The usage text (English, it reaches people through the terminal; ADR 0034: the console is English in the code).
+pub const USAGE: &str = "Usage:
+  bridge-node --data <folder> [--listen 127.0.0.1:7400] [--name <text>] [--url <public address>]...
+              [--trust-proxy <ip>]... [--pow-bits <0-28>] [--join-net <link> | --join-net-file <file>]
               [--lan <port>] [--standalone-blobs <MiB>] [--probe web,storage,compute|-] [--peer-addresses public|tailnet|any]
               [--reader off|local|lan|tailnet|public] [--reader-listen 127.0.0.1:<port>] [--storage-gib <2-65536>]
-              (--storage-gib: so viel Platz (GiB) gibt der Knoten dem Netz für Dateien, mindestens 2; Standard 20)
-              (--lan 7443: auch im LAN per TLS auf 0.0.0.0:7443, per mDNS angekündigt; oder --lan <ip:port>)
-              (--standalone-blobs: Hochladen von Dateien auf einem Knoten ohne Netz erlauben, höchstens so viele MiB)
-              (--probe web,storage,compute: Wächter des Netzes prüfen den Knoten und geben ihm Stufe 1 mit diesen Diensten;
-               - ohne Dienst; docs/06 §11, docs/09 §6)
-              (--join-net-file: der Einladungslink steht in dieser Datei - so steht kein Code in der Prozessliste)
-              (--peer-addresses: Adressen anderer Knoten, die kein Admin bestätigt hat - public: nur öffentliche
-               (Standard), tailnet: dazu Tailscale 100.64.0.0/10 + fd7a:115c:a1e0::/48, any: alle; docs/06 §2)
-              (--reader: Apps anderer Hosts für den eigenen Browser laden und prüfen - local: nur dieser PC
-               (Standard), lan: auch das Heimnetz (10/8, 172.16/12, 192.168/16, IPv6-ULA ohne Tailscale), tailnet:
-               auch das eigene Tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48), off: aus; docs/08 §8)
-              (--reader-listen: ein zweiter Zugang nur für diesen PC (127.0.0.1 oder [::1]) mit Leser und
-               Namenssuche, ohne Proxy-Vertrauen - für Knoten hinter Tailscale Funnel; docs/08 §8)
-  bridge-node net create --data <ordner> --name <text> --url <öffentliche adresse> --contact <meldeweg>
-                         [--short <kurzname>] [--template open|invite|closed] [--adult allowed|forbidden]
-                         (--contact: wie man dich als Betreiber erreicht, z. B. eine E-Mail - Pflicht; --short: für
-                         Adressen wie shop.<kurzname>, sonst aus dem Namen; --adult: Standard forbidden)
-  bridge-node net invite --data <ordner> [--uses 1] [--days 30] [--node <adresse>]
-  bridge-node net seal   --data <ordner> --node-url <adresse> --node-id <id> [--level 1-3] [--services gateway,…]
-                         [--node <adresse>]   (--node-id: die ID, die der Knoten beim Start anzeigt; ohne --level/
-                         --services: die des höchsten bisherigen Siegels, sonst Stufe 2 und gateway)
-  bridge-node net revoke --data <ordner> (--statement <hash> | --identity <id>) [--reason <text>] [--node <adresse>]
-  bridge-node net ban    --data <ordner> --identity <id> [--days 30] [--reason <text>] [--node <adresse>]
-  bridge-node net rescue --data <ordner> (--witnesses <id,…> [--threshold n] [--logs <id,…>] | --file <json>)
-                         [--node <adresse>]   (Not-Wiederherstellung mit den 24 Wörtern, siehe docs/06 §5)
-  bridge-node net watch-status --data <ordner>   (was der Wächter in diesem Ordner tut, docs/06 §11)
-  bridge-node net label  --data <ordner> --target <name|id> --category adult|general [--reason <text>] [--days 365]
-                         (Kennzeichnung durch einen Admin mit Recht seals, docs/08 §5)
-  bridge-node net reports --data <ordner> [--status open|done|all] [--done <id>] [--open <id>] [--node <adresse>]
-                         (Meldungen der Mitglieder lesen und erledigen, docs/08 §6)
-  bridge-node name register --data <ordner> --name <name> (--app <id> | --kind node|member) [--description <text>]
-                         [--tags a,b] [--category general|adult] [--days 365] [--node <adresse>]
-  bridge-node name list   --data <ordner> [--owner <id>] [--node <adresse>]
-  bridge-node name revoke --data <ordner> --name <name> [--reason <text>] [--node <adresse>]
-  bridge-node app create  --data <ordner> --name <text>   (App-Schlüssel in <ordner>/apps/<app-id>.json)
-  bridge-node app publish --data <ordner> --app <id> --folder <pfad> [--host <knoten-id>]... [--entry index.html]
-                          [--description <text>] [--node <adresse>]   (neue Version; Hosts brauchen ein Siegel mit
-                          Dienst web, ohne --host: die der letzten Version, sonst der Owner-Knoten)
-  bridge-node app hosts   --data <ordner> --app <id> [--add <knoten-id>]... [--remove <knoten-id>]... [--node <adresse>]
-  bridge-node app delete  --data <ordner> --app <id> [--node <adresse>]   (löscht die App im ganzen Netz, endgültig)
-                          (neue Version mit denselben Dateien und geänderten Hosts)
-  bridge-node net federate --data <ordner> --peer <netz-id> --gateway <adresse>... [--days 365] [--node <adresse>]
-                          (Netz verbinden, nur mit den 24 Wörtern; beide Owner müssen es tun, docs/10 §6)
-  bridge-node net unfederate --data <ordner> --peer <netz-id> [--node <adresse>]   (Verbindung trennen, 24 Wörter)
-  bridge-node net blocklists --data <ordner> --set <id,…>|none [--node <adresse>]
-                          (Herausgeber von Sperrlisten, denen das Netz folgt; höchstens 8, docs/08 §9)
-  bridge-node blocklist key     --key <datei>   (Herausgeber-Schlüssel anlegen/zeigen)
-  bridge-node blocklist publish --key <datei> --net <netz-id> --file <einträge.txt> --version <n> --node <adresse>
-                          [--days 365]   (je Zeile ein Name oder eine ID; # = Kommentar)
-  bridge-node plugin key     --key <datei>   (Plugin-Schlüssel anlegen/zeigen; seine ID ist die Plugin-ID)
-  bridge-node plugin sign    --key <datei> --name <text> --version <n> --wasm <plugin.wasm> --out <plugin.json>
+              (--storage-gib: this much room (GiB) the node gives the network for files, at least 2; default 20)
+              (--lan 7443: also in the LAN with TLS on 0.0.0.0:7443, announced by mDNS; or --lan <ip:port>)
+              (--standalone-blobs: allow file uploads on a node without a network, at most this many MiB)
+              (--probe web,storage,compute: the network's watchers check the node and give it level 1 with these
+               services; - without a service; docs/06 §11, docs/09 §6)
+              (--join-net-file: the join link is in this file - so no code shows in the process list)
+              (--peer-addresses: addresses of other nodes no admin confirmed - public: only public ones
+               (default), tailnet: also Tailscale 100.64.0.0/10 + fd7a:115c:a1e0::/48, any: all; docs/06 §2)
+              (--reader: load and check apps of other hosts for the own browser - local: only this PC
+               (default), lan: also the home network (10/8, 172.16/12, 192.168/16, IPv6 ULA without Tailscale),
+               tailnet: also the own tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48), off: off; docs/08 §8)
+              (--reader-listen: a second entrance only for this PC (127.0.0.1 or [::1]) with reader and name
+               search, without proxy trust - for nodes behind Tailscale Funnel; docs/08 §8)
+  bridge-node net create --data <folder> --name <text> --url <public address> --contact <report channel>
+                         [--short <short name>] [--template open|invite|closed] [--adult allowed|forbidden]
+                         (--contact: how people reach you as the operator, e.g. an e-mail - required; --short: for
+                         addresses like shop.<short name>, else from the name; --adult: default forbidden)
+  bridge-node net invite --data <folder> [--uses 1] [--days 30] [--node <address>]
+  bridge-node net seal   --data <folder> --node-url <address> --node-id <id> [--level 1-3] [--services gateway,…]
+                         [--node <address>]   (--node-id: the ID the node shows when it starts; without --level/
+                         --services: those of its highest seal so far, else level 2 and gateway)
+  bridge-node net revoke --data <folder> (--statement <hash> | --identity <id>) [--reason <text>] [--node <address>]
+  bridge-node net ban    --data <folder> --identity <id> [--days 30] [--reason <text>] [--node <address>]
+  bridge-node net rescue --data <folder> (--witnesses <id,…> [--threshold n] [--logs <id,…>] | --file <json>)
+                         [--node <address>]   (emergency recovery with the 24 words, see docs/06 §5)
+  bridge-node net watch-status --data <folder>   (what the watcher in this folder does, docs/06 §11)
+  bridge-node net label  --data <folder> --target <name|id> --category adult|general [--reason <text>] [--days 365]
+                         (label by an admin with the right seals, docs/08 §5)
+  bridge-node net reports --data <folder> [--status open|done|all] [--done <id>] [--open <id>] [--node <address>]
+                         (read and settle the members' reports, docs/08 §6)
+  bridge-node name register --data <folder> --name <name> (--app <id> | --kind node|member) [--description <text>]
+                         [--tags a,b] [--category general|adult] [--days 365] [--node <address>]
+  bridge-node name list   --data <folder> [--owner <id>] [--node <address>]
+  bridge-node name revoke --data <folder> --name <name> [--reason <text>] [--node <address>]
+  bridge-node app create  --data <folder> --name <text>   (app key in <folder>/apps/<app-id>.json)
+  bridge-node app publish --data <folder> --app <id> --folder <path> [--host <node-id>]... [--entry index.html]
+                          [--description <text>] [--node <address>]   (new version; hosts need a seal with the
+                          service web; without --host: those of the last version, else the owner node)
+  bridge-node app hosts   --data <folder> --app <id> [--add <node-id>]... [--remove <node-id>]... [--node <address>]
+                          (new version with the same files and changed hosts)
+  bridge-node app delete  --data <folder> --app <id> [--node <address>]   (deletes the app in the whole network, for good)
+  bridge-node net federate --data <folder> --peer <network-id> --gateway <address>... [--days 365] [--node <address>]
+                          (connect a network, only with the 24 words; both owners must do it, docs/10 §6)
+  bridge-node net unfederate --data <folder> --peer <network-id> [--node <address>]   (disconnect, 24 words)
+  bridge-node net blocklists --data <folder> --set <id,…>|none [--node <address>]
+                          (blocklist publishers the network follows; at most 8, docs/08 §9)
+  bridge-node blocklist key     --key <file>   (create/show a publisher key)
+  bridge-node blocklist publish --key <file> --net <network-id> --file <entries.txt> --version <n> --node <address>
+                          [--days 365]   (one name or ID per line; # = comment)
+  bridge-node plugin key     --key <file>   (create/show a plugin key; its ID is the plugin ID)
+  bridge-node plugin sign    --key <file> --name <text> --version <n> --wasm <plugin.wasm> --out <plugin.json>
                              [--capabilities kv,log,caller] [--fuel 100000000] [--kv-mib 16]
-  bridge-node plugin install --data <ordner> --manifest <plugin.json> --wasm <plugin.wasm> [--allow-new-capabilities yes]
-  bridge-node plugin list    --data <ordner>
-  bridge-node plugin disable|enable --data <ordner> --id <plugin-id>   (Not-Aus; im Netz zusätzlich: net ban)
-  bridge-node agent issue  --owner-key <datei> --agent-key <datei> --node-url <adresse> [--scopes send,receive]
+  bridge-node plugin install --data <folder> --manifest <plugin.json> --wasm <plugin.wasm> [--allow-new-capabilities yes]
+  bridge-node plugin list    --data <folder>
+  bridge-node plugin disable|enable --data <folder> --id <plugin-id>   (emergency stop; in the network also: net ban)
+  bridge-node agent issue  --owner-key <file> --agent-key <file> --node-url <address> [--scopes send,receive]
                            [--to <id,…>] [--rate 60] [--days 7] [--note <text>] [--out <agent.json>]
-                           (eigener, begrenzter Schlüssel für ein Programm/eine KI; docs/10 §3)
-  bridge-node agent revoke --owner-key <datei> --node-url <adresse> --agent <id>
-  bridge-node ai --key <datei> (--join <link> | --node-url <adresse>) --model <name> (--allow-members yes | --allow <id,…>)
+                           (own, limited key for a program/an AI; docs/10 §3)
+  bridge-node agent revoke --owner-key <file> --node-url <address> --agent <id>
+  bridge-node ai --key <file> (--join <link> | --node-url <address>) --model <name> (--allow-members yes | --allow <id,…>)
                  [--backend http://127.0.0.1:11434] [--api ollama|openai] [--models a,b] [--allow-agents yes] [--rate 30]
-                 (KI-Dienst mit einem Modell auf diesem PC, z. B. Ollama; --join nur beim ersten Start; docs/10 §4)
-  bridge-node backup make    --data <ordner> [--node <adresse>] [--force yes]
-                             (Owner-Backup: Schlüssel des Owner-Knotens, verschlüsselt für die 24 Wörter; docs/12 §10)
-  bridge-node backup restore --data <neuer ordner> --from <adresse eines knotens>   (fragt die 24 Wörter ab)
-  bridge-node release keygen --out <datei>   (Veröffentlichungs-Schlüssel für BridgeControll-Updates; docs/12 §6)
-  bridge-node release sign   --key <datei> --tag bc-v<version> [--notes <text>] --out <bridgecontroll.json>
-                             (lädt die Dateien des GitHub-Release selbst, unterschreibt Größe und SHA-256)
-  bridge-node release verify --file <bridgecontroll.json> [--public <schlüssel>]";
+                 (AI service with a model on this PC, e.g. Ollama; --join only at the first start; docs/10 §4)
+  bridge-node backup make    --data <folder> [--node <address>] [--force yes]
+                             (owner backup: keys of the owner node, encrypted for the 24 words; docs/12 §10)
+  bridge-node backup restore --data <new folder> --from <address of a node>   (asks for the 24 words)
+  bridge-node release keygen --out <file>   (release key for BridgeControll updates; docs/12 §6)
+  bridge-node release sign   --key <file> --tag bc-v<version> [--notes <text>] --out <bridgecontroll.json>
+                             (loads the files of the GitHub release itself, signs size and SHA-256)
+  bridge-node release verify --file <bridgecontroll.json> [--public <key>]";
 
 /// Flags as `(name, value)` pairs; every flag takes a value.
 fn flags(args: impl Iterator<Item = String>) -> Result<Vec<(String, String)>, String> {
@@ -157,12 +157,12 @@ fn flags(args: impl Iterator<Item = String>) -> Result<Vec<(String, String)>, St
             return Err(format!("bridge-node {}", env!("CARGO_PKG_VERSION")));
         }
         if !flag.starts_with("--") {
-            return Err(format!("unbekanntes Argument {flag}\n{USAGE}"));
+            return Err(format!("unknown argument {flag}\n{USAGE}"));
         }
-        let value = args.next().ok_or_else(|| format!("{flag} braucht einen Wert\n{USAGE}"))?;
+        let value = args.next().ok_or_else(|| format!("{flag} needs a value\n{USAGE}"))?;
         out.push((flag, value));
         if out.len() > 64 {
-            return Err("zu viele Argumente".into());
+            return Err("too many arguments".into());
         }
     }
     Ok(out)
@@ -178,17 +178,17 @@ impl Flags {
         self.0.iter().filter(|(flag, _)| flag == name).map(|(_, value)| value.as_str()).collect()
     }
     fn need(&self, name: &str) -> Result<&str, String> {
-        self.one(name).ok_or_else(|| format!("{name} fehlt\n{USAGE}"))
+        self.one(name).ok_or_else(|| format!("{name} is missing\n{USAGE}"))
     }
     fn number<T: std::str::FromStr>(&self, name: &str, default: T) -> Result<T, String> {
         match self.one(name) {
             None => Ok(default),
-            Some(text) => text.parse().map_err(|_| format!("{name}: keine gültige Zahl")),
+            Some(text) => text.parse().map_err(|_| format!("{name}: not a valid number")),
         }
     }
     fn only(&self, allowed: &[&str]) -> Result<(), String> {
         match self.0.iter().find(|(flag, _)| !allowed.contains(&flag.as_str())) {
-            Some((flag, _)) => Err(format!("unbekanntes Argument {flag}\n{USAGE}")),
+            Some((flag, _)) => Err(format!("unknown argument {flag}\n{USAGE}")),
             None => Ok(()),
         }
     }
@@ -219,18 +219,18 @@ fn run_args(flags: &Flags) -> Result<Run, String> {
     ])?;
     let mut config = NodeConfig::new(flags.need("--data")?);
     let listen = match flags.one("--listen") {
-        Some(text) => text.parse().map_err(|_| "--listen: z. B. 127.0.0.1:7400".to_owned())?,
+        Some(text) => text.parse().map_err(|_| "--listen: e.g. 127.0.0.1:7400".to_owned())?,
         None => ([127, 0, 0, 1], 7400).into(),
     };
     config.name = flags.one("--name").map(str::to_owned);
     config.urls = flags.all("--url").into_iter().map(str::to_owned).collect();
     for url in &config.urls {
-        bridge_core::keys::check_url(url).map_err(|_| format!("--url {url}: keine gültige Adresse"))?;
+        bridge_core::keys::check_url(url).map_err(|_| format!("--url {url}: not a valid address"))?;
     }
     config.server.trusted_proxies = flags
         .all("--trust-proxy")
         .into_iter()
-        .map(|ip| ip.parse::<IpAddr>().map_err(|_| "--trust-proxy: eine IP-Adresse".to_owned()))
+        .map(|ip| ip.parse::<IpAddr>().map_err(|_| "--trust-proxy: an IP address".to_owned()))
         .collect::<Result<_, _>>()?;
     let pow_bits: u32 = flags.number("--pow-bits", 0)?;
     if pow_bits > 28 {
@@ -238,7 +238,7 @@ fn run_args(flags: &Flags) -> Result<Run, String> {
     }
     config.limits.pow.always_bits = pow_bits;
     let link = match (flags.one("--join-net"), flags.one("--join-net-file")) {
-        (Some(_), Some(_)) => return Err("--join-net oder --join-net-file, nicht beides".into()),
+        (Some(_), Some(_)) => return Err("--join-net or --join-net-file, not both".into()),
         (Some(link), None) => Some(JoinLink::parse(link).map_err(|e| format!("--join-net: {e}"))?),
         (None, Some(path)) => Some(link_from_file(Path::new(path))?),
         (None, None) => None,
@@ -248,7 +248,7 @@ fn run_args(flags: &Flags) -> Result<Run, String> {
     }
     config.peer_addresses = match flags.one("--peer-addresses") {
         None => PeerAddresses::Public,
-        Some(text) => PeerAddresses::parse(text).ok_or("--peer-addresses: public, tailnet oder any")?,
+        Some(text) => PeerAddresses::parse(text).ok_or("--peer-addresses: public, tailnet or any")?,
     };
     if let Some(lan) = flags.one("--lan") {
         config.lan = Some(LanConfig::new(lan_address(lan)?));
@@ -258,7 +258,7 @@ fn run_args(flags: &Flags) -> Result<Run, String> {
         let gib: u64 = flags.number("--storage-gib", 0)?;
         let (min, max) = (bridge_node::MIN_STORAGE_BYTES >> 30, bridge_node::MAX_STORAGE_BYTES >> 30);
         if !(min..=max).contains(&gib) {
-            return Err(format!("--storage-gib: {min}-{max} (GiB) - weniger reicht nicht für ganze Stücke"));
+            return Err(format!("--storage-gib: {min}-{max} (GiB) - less is not enough for whole pieces"));
         }
         config.limits.blobs.max_node_bytes = gib << 30;
     }
@@ -273,7 +273,7 @@ fn run_args(flags: &Flags) -> Result<Run, String> {
         config.probe = Some(probe_services(probe)?);
     }
     if let Some(reader) = flags.one("--reader") {
-        config.reader.access = ReaderAccess::parse(reader).ok_or("--reader: off, local, lan, tailnet oder public")?;
+        config.reader.access = ReaderAccess::parse(reader).ok_or("--reader: off, local, lan, tailnet or public")?;
     }
     if let Some(text) = flags.one("--reader-listen") {
         config.reader_listen = Some(reader_listen(text)?);
@@ -285,10 +285,10 @@ fn run_args(flags: &Flags) -> Result<Run, String> {
 fn reader_listen(text: &str) -> Result<SocketAddr, String> {
     let address = match text.parse::<u16>() {
         Ok(port) => SocketAddr::from(([127, 0, 0, 1], port)),
-        Err(_) => text.parse::<SocketAddr>().map_err(|_| "--reader-listen: z. B. 127.0.0.1:7500".to_owned())?,
+        Err(_) => text.parse::<SocketAddr>().map_err(|_| "--reader-listen: e.g. 127.0.0.1:7500".to_owned())?,
     };
     if !address.ip().is_loopback() {
-        return Err("--reader-listen: nur 127.0.0.1 oder [::1] - der Zugang ist allein für diesen PC".into());
+        return Err("--reader-listen: only 127.0.0.1 or [::1] - this entrance is for this PC alone".into());
     }
     if address.port() == 0 {
         return Err("--reader-listen: Port 1-65535".into());
@@ -304,7 +304,7 @@ fn link_from_file(path: &Path) -> Result<JoinLink, String> {
         .and_then(|file| file.take(4097).read_to_string(&mut text))
         .map_err(|e| format!("--join-net-file {}: {e}", path.display()))?;
     if text.len() > 4096 {
-        return Err("--join-net-file: zu groß".into());
+        return Err("--join-net-file: too large".into());
     }
     JoinLink::parse(text.trim()).map_err(|e| format!("--join-net-file: {e}"))
 }
@@ -316,7 +316,7 @@ fn probe_services(text: &str) -> Result<Services, String> {
     }
     let services = admin::parse_services(text).map_err(|e| format!("--probe: {e}"))?;
     if services.is_empty() || services.iter().any(|service| !WATCH_SERVICES.contains(&service)) {
-        return Err("--probe: web (oder - für Stufe 1 ohne Dienst)".into());
+        return Err("--probe: web (or - for level 1 without a service)".into());
     }
     Ok(services)
 }
@@ -325,7 +325,7 @@ fn probe_services(text: &str) -> Result<Services, String> {
 fn lan_address(text: &str) -> Result<SocketAddr, String> {
     let address = match text.parse::<u16>() {
         Ok(port) => SocketAddr::from(([0, 0, 0, 0], port)),
-        Err(_) => text.parse::<SocketAddr>().map_err(|_| "--lan: ein Port (z. B. 7443) oder ip:port".to_owned())?,
+        Err(_) => text.parse::<SocketAddr>().map_err(|_| "--lan: a port (e.g. 7443) or ip:port".to_owned())?,
     };
     if address.port() == 0 {
         return Err("--lan: Port 1-65535".into());
@@ -335,7 +335,7 @@ fn lan_address(text: &str) -> Result<SocketAddr, String> {
 
 /// Runs one node with the node flags of `bridge-node` (`--data …`, see [`USAGE`]) until `shutdown` completes, then
 /// stops it cleanly (background duties, mDNS goodbye, listeners). Errors in the flags or at the start are returned
-/// as German text; `--help`/`--version` come back as `Err` with the text to print.
+/// as English text; `--help`/`--version` come back as `Err` with the text to print.
 pub async fn run_node(args: Vec<String>, shutdown: impl Future<Output = ()>) -> Result<(), String> {
     let flags = Flags(flags(args.into_iter())?);
     run(&flags, shutdown).await
@@ -343,25 +343,26 @@ pub async fn run_node(args: Vec<String>, shutdown: impl Future<Output = ()>) -> 
 
 async fn run(flags: &Flags, shutdown: impl Future<Output = ()>) -> Result<(), String> {
     let run = run_args(flags)?;
-    let listener =
-        TcpListener::bind(run.listen).await.map_err(|e| format!("kann nicht auf {} lauschen: {e}", run.listen))?;
-    let node = bridge_node::start(run.config, listener).await.map_err(|e| format!("Start fehlgeschlagen: {e}"))?;
-    println!("Bridge-4-Knoten {} lauscht auf http://{}", node.card().id(), node.local_addr());
+    let listener = TcpListener::bind(run.listen).await.map_err(|e| format!("cannot listen on {}: {e}", run.listen))?;
+    let node = bridge_node::start(run.config, listener).await.map_err(|e| format!("start failed: {e}"))?;
+    println!("Bridge 4 node {} listening on http://{}", node.card().id(), node.local_addr());
     if let Some(addr) = node.reader_addr() {
-        println!("Leser für den eigenen Browser: http://{addr} (nur dieser PC, ohne Proxy)");
+        println!("Reader for the own browser: http://{addr} (only this PC, without proxy)");
     }
     if let (Some(addr), Some(pin)) = (node.lan_addr(), node.card().tls()) {
-        println!("LAN: https://{addr} (TLS), Fingerabdruck {}", b64(pin));
+        println!("LAN: https://{addr} (TLS), fingerprint {}", b64(pin));
         if node.lan_announced() {
-            println!("     im LAN angekündigt (mDNS _bridge4._tcp) - Clients und Knoten finden ihn auch ohne Internet");
+            println!(
+                "     announced in the LAN (mDNS _bridge4._tcp) - clients and nodes find it without the internet too"
+            );
         } else {
-            println!("     Warnung: mDNS-Ankündigung fehlgeschlagen - im LAN nur mit der Adresse erreichbar");
+            println!("     warning: mDNS announcement failed - in the LAN reachable only by its address");
         }
     }
     if let Some(status) = node.net_status() {
-        println!("Netz {}: {} Log-Einträge", status.net, status.size);
+        println!("Network {}: {} log entries", status.net, status.size);
         if let Some(probe) = flags.one("--probe") {
-            println!("Proben: der Knoten meldet sich bei den Wächtern des Netzes an (Dienste: {probe})");
+            println!("Probes: the node registers with the watchers of the network (services: {probe})");
         }
     }
     shutdown.await;
@@ -381,14 +382,14 @@ fn create(flags: &Flags) -> Result<(), String> {
     let mode = admin::parse_template(flags.one("--template").unwrap_or("open"))?;
     let contact = flags.one("--contact").ok_or_else(|| {
         format!(
-            "--contact fehlt: Als Betreiber eines Netzes brauchst du einen Meldeweg (z. B. eine E-Mail-Adresse), über \
-             den man dir Missbrauch melden kann (NUTZUNGSREGELN.md).\n{USAGE}"
+            "--contact is missing: as the operator of a network you need a report channel (e.g. an e-mail address) \
+             where people can report abuse to you (NUTZUNGSREGELN.md).\n{USAGE}"
         )
     })?;
     let adult = match flags.one("--adult").unwrap_or("forbidden") {
         "allowed" => true,
         "forbidden" => false,
-        _ => return Err("--adult: allowed oder forbidden".into()),
+        _ => return Err("--adult: allowed or forbidden".into()),
     };
     let options =
         admin::NetOptions { short: flags.one("--short").map(str::to_owned), contact: Some(contact.to_owned()), adult };
@@ -401,13 +402,13 @@ fn create(flags: &Flags) -> Result<(), String> {
         &Mnemonic::generate(&mut rand_core::OsRng),
         &options,
     )?;
-    println!("Neues BridgeNet erstellt.");
-    println!("  Netz-ID:       {}", created.net);
-    println!("  Owner-Knoten:  {} (Log-Führer, Zeuge, Empfänger)", created.node);
-    println!("  Admin:         {} (Schlüssel in {})", created.admin, data.join(admin::ADMIN_KEY_FILE).display());
+    println!("New BridgeNet created.");
+    println!("  Network ID:    {}", created.net);
+    println!("  Owner node:    {} (log leader, witness, receiver)", created.node);
+    println!("  Admin:         {} (key in {})", created.admin, data.join(admin::ADMIN_KEY_FILE).display());
     println!();
-    println!("==================================== WICHTIG ====================================");
-    println!("Das sind die 24 Wiederherstellungs-Wörter des Hauptschlüssels deines Netzes:");
+    println!("=================================== IMPORTANT ===================================");
+    println!("These are the 24 recovery words of the master key of your network:");
     println!();
     for (index, word) in created.words.split(' ').enumerate() {
         print!("{:>4}. {word:<10}", index + 1);
@@ -416,15 +417,15 @@ fn create(flags: &Flags) -> Result<(), String> {
         }
     }
     println!();
-    println!("Schreib sie JETZT auf Papier und bewahre sie sicher auf. Sie werden nur dieses eine Mal");
-    println!("angezeigt und nirgends gespeichert. Wer sie hat, besitzt das Netz. Ohne sie kannst du den");
-    println!("Admin-Schlüssel nach 90 Tagen nicht verlängern und das Netz nicht mehr grundlegend ändern.");
+    println!("Write them on paper NOW and keep them safe. They are shown only this once and stored");
+    println!("nowhere. Whoever has them owns the network. Without them you can not renew the admin key");
+    println!("after 90 days and can no longer change the network at its foundations.");
     println!("=================================================================================");
     println!();
-    println!("Starten:          bridge-node --data {} --listen <ip:port, wo die Adresse ankommt>", data.display());
-    println!("Link für Clients: {}", created.link);
-    println!("Adressen:         <name>.{} (Meldeweg: {contact})", created.short);
-    println!("Als Betreiber bist du für dein Netz verantwortlich - siehe NUTZUNGSREGELN.md.");
+    println!("Start:            bridge-node --data {} --listen <ip:port where the address arrives>", data.display());
+    println!("Link for clients: {}", created.link);
+    println!("Addresses:        <name>.{} (report channel: {contact})", created.short);
+    println!("As the operator you are responsible for your network - see NUTZUNGSREGELN.md.");
     Ok(())
 }
 
@@ -439,10 +440,12 @@ async fn admin_command(command: &str, flags: &Flags) -> Result<(), String> {
                 return Err("--uses: 1-1000".into());
             }
             let (code, link) = client.invite(uses, flags.number("--days", 30)?).await?;
-            println!("Einladung erstellt (Code {code}, {uses}× nutzbar).");
+            println!("Invitation created (code {code}, usable {uses}×).");
             println!("Link: {link}");
             if JoinLink::parse(&link).is_ok_and(|parsed| parsed.tls.is_some()) {
-                println!("Der Link enthält den TLS-Fingerabdruck: im selben LAN geht der Beitritt auch ohne Internet.");
+                println!(
+                    "The link holds the TLS fingerprint: in the same LAN, joining works without the internet too."
+                );
             }
         }
         "seal" => {
@@ -457,20 +460,20 @@ async fn admin_command(command: &str, flags: &Flags) -> Result<(), String> {
                 // Show what answers there, but seal nothing: the ID must come from the node itself, not the address.
                 let found = client.fetch_node_card(node_url).await?;
                 return Err(format!(
-                    "--node-id fehlt. Der Knoten unter {node_url} meldet die ID {}. Prüfe sie am Knoten selbst (er \
-                     zeigt sie beim Start an) und gib sie mit --node-id an - nichts wurde gesiegelt.",
+                    "--node-id is missing. The node at {node_url} reports the ID {}. Check it at the node itself (it \
+                     shows it when it starts) and give it with --node-id - nothing was sealed.",
                     found.id()
                 ));
             };
-            let node_id = Id::parse(node_id).map_err(|_| "--node-id: eine ID (32 Zeichen)".to_owned())?;
+            let node_id = Id::parse(node_id).map_err(|_| "--node-id: an ID (32 characters)".to_owned())?;
             // Re-sealing replaces the current seal (docs/06 §2): its level and services unless given.
             let seals =
                 if level.is_none() || services.is_none() { client.current_seals(&node_id).await? } else { Vec::new() };
             let (level, services) = admin::seal_defaults(&seals, level, services);
             let (statement, submitted) = client.seal(node_url, &node_id, level, services).await?;
-            println!("Siegel (Stufe {level}) vergeben für {node_id} (Log-Eintrag {}).", submitted.index);
+            println!("Seal (level {level}) given to {node_id} (log entry {}).", submitted.index);
             println!(
-                "Zum Entziehen: bridge-node net revoke --data {} --statement {}",
+                "To take it back: bridge-node net revoke --data {} --statement {}",
                 data.display(),
                 statement.hash()
             );
@@ -479,22 +482,22 @@ async fn admin_command(command: &str, flags: &Flags) -> Result<(), String> {
             flags.only(&["--data", "--node", "--statement", "--identity", "--reason"])?;
             let target = match (flags.one("--statement"), flags.one("--identity")) {
                 (Some(hash), None) => RevokeTarget::Statement(
-                    bridge_core::encoding::b64_fixed::<32>(hash, "statement").map_err(|_| "--statement: ein Hash")?,
+                    bridge_core::encoding::b64_fixed::<32>(hash, "statement").map_err(|_| "--statement: a hash")?,
                 ),
                 (None, Some(id)) => {
-                    RevokeTarget::Identity { id: Id::parse(id).map_err(|_| "--identity: eine ID")?, cascade: false }
+                    RevokeTarget::Identity { id: Id::parse(id).map_err(|_| "--identity: an ID")?, cascade: false }
                 }
-                _ => return Err(format!("genau eins von --statement oder --identity\n{USAGE}")),
+                _ => return Err(format!("exactly one of --statement or --identity\n{USAGE}")),
             };
             let (_, submitted) = client.revoke(target, flags.one("--reason").unwrap_or("")).await?;
-            println!("Widerrufen (Log-Eintrag {}).", submitted.index);
+            println!("Revoked (log entry {}).", submitted.index);
         }
         "ban" => {
             flags.only(&["--data", "--node", "--identity", "--days", "--reason"])?;
-            let subject = Id::parse(flags.need("--identity")?).map_err(|_| "--identity: eine ID")?;
+            let subject = Id::parse(flags.need("--identity")?).map_err(|_| "--identity: an ID")?;
             let (_, submitted) =
                 client.ban(subject, flags.number("--days", 30)?, flags.one("--reason").unwrap_or("")).await?;
-            println!("Gesperrt (Log-Eintrag {}).", submitted.index);
+            println!("Banned (log entry {}).", submitted.index);
         }
         "rescue" => {
             flags.only(&["--data", "--node", "--witnesses", "--threshold", "--logs", "--file"])?;
@@ -502,48 +505,46 @@ async fn admin_command(command: &str, flags: &Flags) -> Result<(), String> {
             let master = read_master().await?;
             let rescued = client.rescue(&master, &change).await?;
             println!(
-                "Not-Wiederherstellung: Manifest in Log-Eintrag {}, Übergangs-Kopf vom Hauptschlüssel bestätigt ({} \
-                 bis dahin nicht bezeugte Einträge).",
+                "Emergency recovery: manifest in log entry {}, transition head confirmed by the master key ({} \
+                 entries not witnessed until then).",
                 rescued.index, rescued.unwitnessed
             );
             if rescued.witnessed {
-                println!(
-                    "Der Log-Führer meldet den Kopf als bezeugt - das Netz läuft mit den neuen Log-Regeln weiter."
-                );
+                println!("The log leader reports the head as witnessed - the network goes on with the new log rules.");
             } else {
-                println!("Der Log-Führer hat das cosign angenommen, meldet den Kopf aber noch nicht als bezeugt.");
+                println!("The log leader took the cosign but does not report the head as witnessed yet.");
             }
         }
         "federate" => {
             flags.only(&["--data", "--node", "--peer", "--gateway", "--days"])?;
-            let peer = bridge_core::Id::parse(flags.need("--peer")?).map_err(|_| "--peer: eine Netz-ID".to_owned())?;
+            let peer = bridge_core::Id::parse(flags.need("--peer")?).map_err(|_| "--peer: a network ID".to_owned())?;
             let urls: Vec<String> = flags.all("--gateway").into_iter().map(str::to_owned).collect();
             let master = read_master().await?;
             let (_, submitted) = client.federate(&master, &peer, &urls, flags.number("--days", 365)?).await?;
             println!(
-                "Netz {peer} verbunden (Log-Eintrag {}, Aussage {}). Nachrichten fließen, sobald der Owner des anderen \
-                 Netzes dieses Netz genauso verbindet. Trennen: net revoke --statement {}",
+                "Network {peer} connected (log entry {}, statement {}). Messages flow as soon as the owner of the other \
+                 network connects this network the same way. Disconnect: net revoke --statement {}",
                 submitted.index, submitted.hash, submitted.hash
             );
         }
         "unfederate" => {
             flags.only(&["--data", "--node", "--peer"])?;
-            let peer = bridge_core::Id::parse(flags.need("--peer")?).map_err(|_| "--peer: eine Netz-ID".to_owned())?;
+            let peer = bridge_core::Id::parse(flags.need("--peer")?).map_err(|_| "--peer: a network ID".to_owned())?;
             let master = read_master().await?;
             let (_, submitted) = client.unfederate(&master, &peer).await?;
-            println!("Verbindung zu Netz {peer} getrennt (Log-Eintrag {}).", submitted.index);
+            println!("Connection to network {peer} ended (log entry {}).", submitted.index);
         }
         "label" => {
             flags.only(&["--data", "--node", "--target", "--category", "--reason", "--days"])?;
             let target = bridge_net::LabelTarget::parse(flags.need("--target")?)
-                .map_err(|_| "--target: ein Name oder eine ID".to_owned())?;
+                .map_err(|_| "--target: a name or an ID".to_owned())?;
             let category =
-                bridge_net::Category::parse(flags.need("--category")?).ok_or("--category: adult oder general")?;
+                bridge_net::Category::parse(flags.need("--category")?).ok_or("--category: adult or general")?;
             let (statement, submitted) = client
                 .label(target, category, flags.number("--days", 365)?, flags.one("--reason").unwrap_or(""))
                 .await?;
-            println!("Gekennzeichnet als {} (Log-Eintrag {}).", category.as_str(), submitted.index);
-            println!("Zum Aufheben: bridge-node net revoke --data {} --statement {}", data.display(), statement.hash());
+            println!("Labelled as {} (log entry {}).", category.as_str(), submitted.index);
+            println!("To lift it: bridge-node net revoke --data {} --statement {}", data.display(), statement.hash());
         }
         "blocklists" => {
             flags.only(&["--data", "--node", "--set"])?;
@@ -551,10 +552,10 @@ async fn admin_command(command: &str, flags: &Flags) -> Result<(), String> {
             let ids = if set.trim() == "none" { Vec::new() } else { bridge_node::admin::parse_ids(set)? };
             let count = ids.len();
             let (version, index) = client.set_blocklists(ids).await?;
-            println!("Manifest Version {version} (Log-Eintrag {index}): {count} Herausgeber von Sperrlisten.");
+            println!("Manifest version {version} (log entry {index}): {count} blocklist publishers.");
             if count > 0 {
                 println!(
-                    "Die Knoten holen die Listen selbst; ein Herausgeber gibt sie mit `bridge-node blocklist publish` ab."
+                    "The nodes fetch the lists themselves; a publisher hands them in with `bridge-node blocklist publish`."
                 );
             }
         }
@@ -562,24 +563,24 @@ async fn admin_command(command: &str, flags: &Flags) -> Result<(), String> {
             flags.only(&["--data", "--node", "--status", "--done", "--open"])?;
             if let Some(id) = flags.one("--done") {
                 client.report_status(id, "done").await?;
-                println!("Meldung {id} ist erledigt.");
+                println!("Report {id} is done.");
                 return Ok(());
             }
             if let Some(id) = flags.one("--open") {
                 client.report_status(id, "open").await?;
-                println!("Meldung {id} ist wieder offen.");
+                println!("Report {id} is open again.");
                 return Ok(());
             }
             let status = flags.one("--status").unwrap_or("open");
             if !["open", "done", "all"].contains(&status) {
-                return Err("--status: open, done oder all".into());
+                return Err("--status: open, done or all".into());
             }
             let reports = client.reports(status, 100).await?;
-            println!("{} Meldungen ({status}):", reports.len());
+            println!("{} reports ({status}):", reports.len());
             for report in &reports {
                 let text = |name: &str| report.get(name).and_then(serde_json::Value::as_str).unwrap_or("-").to_owned();
                 println!(
-                    "  {}  {}  Grund {}  von {}  über {}  [{}]",
+                    "  {}  {}  reason {}  by {}  via {}  [{}]",
                     text("id"),
                     text("target"),
                     text("reason"),
@@ -589,14 +590,14 @@ async fn admin_command(command: &str, flags: &Flags) -> Result<(), String> {
                 );
                 match report.get("text").and_then(serde_json::Value::as_str) {
                     Some("") => {}
-                    Some(message) => println!("      „{}“", message.replace('\n', " / ")),
+                    Some(message) => println!("      \"{}\"", message.replace('\n', " / ")),
                     // Sealed to another log operator (review 9): only that node can open the text.
-                    None => println!("      (Text nur für den Log-Führer {} lesbar)", text("sealed_to")),
+                    None => println!("      (text readable only by the log leader {})", text("sealed_to")),
                 }
             }
-            println!("Eine Meldung löst nichts von selbst aus. Werkzeuge: net label, net revoke, net ban.");
+            println!("A report triggers nothing by itself. Tools: net label, net revoke, net ban.");
         }
-        other => return Err(format!("unbekannter Befehl net {other}\n{USAGE}")),
+        other => return Err(format!("unknown command net {other}\n{USAGE}")),
     }
     Ok(())
 }
@@ -606,7 +607,7 @@ fn plugin_command(command: &str, flags: &Flags) -> Result<(), String> {
     match command {
         "key" => {
             flags.only(&["--key"])?;
-            println!("Plugin-ID: {}", plugin::key(Path::new(flags.need("--key")?))?);
+            println!("Plugin ID: {}", plugin::key(Path::new(flags.need("--key")?))?);
         }
         "sign" => {
             flags.only(&["--key", "--name", "--version", "--wasm", "--out", "--capabilities", "--fuel", "--kv-mib"])?;
@@ -628,7 +629,7 @@ fn plugin_command(command: &str, flags: &Flags) -> Result<(), String> {
             let json = plugin::sign(Path::new(flags.need("--key")?), &spec, flags.need("--wasm")?)?;
             let out = flags.need("--out")?;
             std::fs::write(out, &json).map_err(|e| format!("{out}: {e}"))?;
-            println!("Plugin-Aussage geschrieben: {out}");
+            println!("Plugin statement written: {out}");
         }
         "install" => {
             flags.only(&["--data", "--manifest", "--wasm", "--allow-new-capabilities"])?;
@@ -636,8 +637,8 @@ fn plugin_command(command: &str, flags: &Flags) -> Result<(), String> {
             let data = PathBuf::from(flags.need("--data")?);
             let done = plugin::install(&data, flags.need("--manifest")?, flags.need("--wasm")?, allow)?;
             match done.previous {
-                Some(old) => println!("Plugin {} von Version {old} auf {} aktualisiert.", done.plugin, done.version),
-                None => println!("Plugin {} Version {} installiert.", done.plugin, done.version),
+                Some(old) => println!("Plugin {} updated from version {old} to {}.", done.plugin, done.version),
+                None => println!("Plugin {} version {} installed.", done.plugin, done.version),
             }
         }
         "list" => {
@@ -651,9 +652,9 @@ fn plugin_command(command: &str, flags: &Flags) -> Result<(), String> {
         "disable" | "enable" => {
             flags.only(&["--data", "--id"])?;
             plugin::set_disabled(Path::new(flags.need("--data")?), flags.need("--id")?, command == "disable")?;
-            println!("Plugin {}.", if command == "disable" { "ausgeschaltet" } else { "eingeschaltet" });
+            println!("Plugin {}.", if command == "disable" { "switched off" } else { "switched on" });
         }
-        other => return Err(format!("unbekannter Befehl plugin {other}\n{USAGE}")),
+        other => return Err(format!("unknown command plugin {other}\n{USAGE}")),
     }
     Ok(())
 }
@@ -673,13 +674,13 @@ async fn ai_command(flags: &Flags) -> Result<(), String> {
         "--allow-agents",
         "--rate",
     ])?;
-    let api = bridge_ai::Api::parse(flags.one("--api").unwrap_or("ollama")).ok_or("--api: ollama oder openai")?;
+    let api = bridge_ai::Api::parse(flags.one("--api").unwrap_or("ollama")).ok_or("--api: ollama or openai")?;
     let backend = flags.one("--backend").unwrap_or("http://127.0.0.1:11434").to_owned();
     bridge_ai::check_backend(&backend)?;
     let allow = match (flags.one("--allow-members"), flags.one("--allow")) {
         (Some("yes"), None) => bridge_ai::Allow::Members,
         (None, Some(list)) => bridge_ai::Allow::List(admin::parse_ids(list)?),
-        _ => return Err(format!("genau eins von --allow-members yes oder --allow <id,…>\n{USAGE}")),
+        _ => return Err(format!("exactly one of --allow-members yes or --allow <id,…>\n{USAGE}")),
     };
     let config = bridge_ai::Config {
         api,
@@ -696,10 +697,10 @@ async fn ai_command(flags: &Flags) -> Result<(), String> {
     let reach = match (flags.one("--join"), flags.one("--node-url")) {
         (Some(link), None) => ai::Reach::Join(link.to_owned()),
         (None, Some(url)) => ai::Reach::Node(url.to_owned()),
-        _ => return Err(format!("genau eins von --join <link> oder --node-url <adresse>\n{USAGE}")),
+        _ => return Err(format!("exactly one of --join <link> or --node-url <address>\n{USAGE}")),
     };
     let client = ai::connect(Path::new(flags.need("--key")?), &reach).await?;
-    println!("KI-Dienst {} läuft (Modell {}). Beenden mit Strg+C.", client.identity().id(), config.model);
+    println!("AI service {} running (model {}). Stop with Ctrl+C.", client.identity().id(), config.model);
     ai::serve(client, config, async {
         let _ = tokio::signal::ctrl_c().await;
     })
@@ -726,7 +727,7 @@ async fn agent_command(command: &str, flags: &Flags) -> Result<(), String> {
                 None => None,
                 Some(list) => Some(
                     list.split(',')
-                        .map(|id| bridge_core::Id::parse(id.trim()).map_err(|_| format!("--to: {id} ist keine ID")))
+                        .map(|id| bridge_core::Id::parse(id.trim()).map_err(|_| format!("--to: {id} is not an ID")))
                         .collect::<Result<Vec<_>, _>>()?,
                 ),
             };
@@ -748,7 +749,7 @@ async fn agent_command(command: &str, flags: &Flags) -> Result<(), String> {
             match flags.one("--out") {
                 Some(out) => {
                     std::fs::write(out, &statement).map_err(|e| format!("{out}: {e}"))?;
-                    println!("Agent {id} ausgestellt ({} Tage) - Ausweis in {out}.", rights.days);
+                    println!("Agent {id} issued ({} days) - credential in {out}.", rights.days);
                 }
                 None => println!("{}", String::from_utf8_lossy(&statement)),
             }
@@ -756,11 +757,11 @@ async fn agent_command(command: &str, flags: &Flags) -> Result<(), String> {
         "revoke" => {
             flags.only(&["--owner-key", "--node-url", "--agent"])?;
             let agent =
-                bridge_core::Id::parse(flags.need("--agent")?).map_err(|_| "--agent: eine Agenten-ID".to_owned())?;
+                bridge_core::Id::parse(flags.need("--agent")?).map_err(|_| "--agent: an agent ID".to_owned())?;
             let ended = agent::revoke(flags.need("--owner-key")?, flags.need("--node-url")?, &agent).await?;
-            println!("Agent {agent} widerrufen{}.", if ended { " - seine Sitzung ist beendet" } else { "" });
+            println!("Agent {agent} revoked{}.", if ended { " - its session has ended" } else { "" });
         }
-        other => return Err(format!("unbekannter Befehl agent {other}\n{USAGE}")),
+        other => return Err(format!("unknown command agent {other}\n{USAGE}")),
     }
     Ok(())
 }
@@ -771,32 +772,30 @@ async fn blocklist_command(command: &str, flags: &Flags) -> Result<(), String> {
         "key" => {
             flags.only(&["--key"])?;
             let key = blocklist::key(Path::new(flags.need("--key")?))?;
-            println!("Herausgeber-ID: {}", key.id());
-            println!("Ein Netz folgt der Liste, wenn sein Betreiber sie aufnimmt:");
-            println!("  bridge-node net blocklists --data <ordner> --set {}", key.id());
+            println!("Publisher ID: {}", key.id());
+            println!("A network follows the list when its operator adds it:");
+            println!("  bridge-node net blocklists --data <folder> --set {}", key.id());
         }
         "publish" => {
             flags.only(&["--key", "--net", "--file", "--version", "--days", "--node"])?;
             let key = blocklist::key(Path::new(flags.need("--key")?))?;
-            let net = bridge_core::Id::parse(flags.need("--net")?).map_err(|_| "--net: eine Netz-ID".to_owned())?;
+            let net = bridge_core::Id::parse(flags.need("--net")?).map_err(|_| "--net: a network ID".to_owned())?;
             let entries = blocklist::entries_of_file(Path::new(flags.need("--file")?))?;
             let version: u64 = flags.number("--version", 0)?;
             if version == 0 {
-                return Err("--version: 1 oder mehr (höher als die letzte Liste)".into());
+                return Err("--version: 1 or more (higher than the last list)".into());
             }
             let count = entries.len();
             let taken =
                 blocklist::publish(&key, &net, version, entries, flags.number("--days", 365)?, flags.need("--node")?)
                     .await?;
             if taken {
-                println!(
-                    "Liste Version {version} mit {count} Einträgen angenommen - die Knoten des Netzes holen sie sich."
-                );
+                println!("List version {version} with {count} entries taken - the nodes of the network fetch it.");
             } else {
-                println!("Der Knoten hat schon diese oder eine neuere Version - nichts geändert.");
+                println!("The node has this or a newer version already - nothing changed.");
             }
         }
-        other => return Err(format!("unbekannter Befehl blocklist {other}\n{USAGE}")),
+        other => return Err(format!("unknown command blocklist {other}\n{USAGE}")),
     }
     Ok(())
 }
@@ -810,12 +809,12 @@ async fn backup_command(command: &str, flags: &Flags) -> Result<(), String> {
             let force = flags.one("--force") == Some("yes");
             let made = backup::make(&data, &serde_json::json!({}), flags.one("--node"), force).await?;
             if made.published {
-                println!("Owner-Backup gesichert (App {}, {} Hosts).", made.app, made.hosts);
+                println!("Owner backup saved (app {}, {} hosts).", made.app, made.hosts);
             } else {
-                println!("Owner-Backup unverändert (App {}).", made.app);
+                println!("Owner backup unchanged (app {}).", made.app);
             }
             if made.statement {
-                println!("Der Log-Eintrag backup zeigt jetzt darauf.");
+                println!("The log entry backup points to it now.");
             }
         }
         "restore" => {
@@ -825,20 +824,20 @@ async fn backup_command(command: &str, flags: &Flags) -> Result<(), String> {
             let master = read_master().await?;
             let restored = backup::restore(&master, &from, &data).await?;
             println!(
-                "Wiederhergestellt: {} Dateien in {} (Netz {}, Owner-Knoten {}).",
+                "Restored: {} files in {} (network {}, owner node {}).",
                 restored.files,
                 data.display(),
                 restored.net,
                 restored.node
             );
             println!(
-                "Starten: bridge-node --data {} --join-net {}",
+                "Start: bridge-node --data {} --join-net {}",
                 data.display(),
                 // No anchor: the restored folder already holds the log (nothing is loaded on the first contact).
                 JoinLink { net: restored.net, gateway: from, code: None, node: None, tls: None, head: None }.to_link()
             );
         }
-        other => return Err(format!("unbekannter Befehl backup {other}\n{USAGE}")),
+        other => return Err(format!("unknown command backup {other}\n{USAGE}")),
     }
     Ok(())
 }
@@ -850,11 +849,9 @@ async fn release_command(command: &str, flags: &Flags) -> Result<(), String> {
             flags.only(&["--out"])?;
             let path = Path::new(flags.need("--out")?);
             let public = release::keygen(path)?;
-            println!("Veröffentlichungs-Schlüssel angelegt: {}", path.display());
-            println!("Öffentlicher Schlüssel (kommt ins Programm): {}", b64(&public));
-            println!(
-                "Die Datei geheim halten und sichern (z. B. USB-Stick) - wer sie hat, kann Updates unterschreiben."
-            );
+            println!("Release key created: {}", path.display());
+            println!("Public key (goes into the program): {}", b64(&public));
+            println!("Keep the file secret and backed up (e.g. a USB stick) - whoever has it can sign updates.");
         }
         "sign" => {
             flags.only(&["--key", "--tag", "--notes", "--out", "--base"])?;
@@ -872,27 +869,24 @@ async fn release_command(command: &str, flags: &Flags) -> Result<(), String> {
             text.push(b'\n');
             std::fs::write(out, text).map_err(|e| format!("{}: {e}", out.display()))?;
             print!("{}", release::describe(&signed, &key.public()));
-            println!(
-                "Geschrieben: {} - committen und pushen, dann finden alle BridgeControlls das Update.",
-                out.display()
-            );
+            println!("Written: {} - commit and push, then every BridgeControll finds the update.", out.display());
         }
         "verify" => {
             flags.only(&["--file", "--public"])?;
             let keys = match flags.one("--public") {
                 Some(text) => vec![
                     bridge_core::encoding::b64_fixed::<32>(text, "--public")
-                        .map_err(|_| "--public: 32 Byte Base64url")?,
+                        .map_err(|_| "--public: 32 bytes base64url")?,
                 ],
                 None => release::built_in_keys(),
             };
             if keys.is_empty() {
-                return Err("Im Programm steht noch kein Veröffentlichungs-Schlüssel - --public angeben".into());
+                return Err("The program has no release key yet - give --public".into());
             }
             let (signed, key) = release::verify(Path::new(flags.need("--file")?), &keys, SystemClock.now_ms())?;
-            print!("Gültig: {}", release::describe(&signed, &key));
+            print!("Valid: {}", release::describe(&signed, &key));
         }
-        other => return Err(format!("unbekannter Befehl release {other}\n{USAGE}")),
+        other => return Err(format!("unknown command release {other}\n{USAGE}")),
     }
     Ok(())
 }
@@ -906,7 +900,7 @@ fn release_source(flags: &Flags) -> Result<(String, bridge_transport::download::
             base.to_owned(),
             bridge_transport::download::HostRule { hosts: vec!["127.0.0.1".into()], allow_http: true },
         )),
-        Some(_) => Err("--base gibt es nur in Test-Builds".into()),
+        Some(_) => Err("--base exists only in test builds".into()),
     }
 }
 
@@ -927,17 +921,17 @@ async fn name_command(command: &str, flags: &Flags) -> Result<(), String> {
                 "--days",
             ])?;
             let target = match (flags.one("--app"), flags.one("--kind")) {
-                (Some(app), None) => names::Target::App(Id::parse(app).map_err(|_| "--app: eine App-ID")?),
+                (Some(app), None) => names::Target::App(Id::parse(app).map_err(|_| "--app: an app ID")?),
                 (None, Some("node")) => names::Target::Node,
                 (None, Some("member")) => names::Target::Member,
-                _ => return Err(format!("genau eins von --app <id> oder --kind node|member\n{USAGE}")),
+                _ => return Err(format!("exactly one of --app <id> or --kind node|member\n{USAGE}")),
             };
             let tags: Vec<String> = flags
                 .one("--tags")
                 .map(|tags| tags.split(',').map(|tag| tag.trim().to_owned()).filter(|tag| !tag.is_empty()).collect())
                 .unwrap_or_default();
             let category = bridge_net::Category::parse(flags.one("--category").unwrap_or("general"))
-                .ok_or("--category: general oder adult")?;
+                .ok_or("--category: general or adult")?;
             let request = names::Request {
                 name: flags.need("--name")?,
                 target,
@@ -947,9 +941,9 @@ async fn name_command(command: &str, flags: &Flags) -> Result<(), String> {
                 days: flags.number("--days", 365)?,
             };
             let done = names::register(&data, request, flags.one("--node")).await?;
-            println!("Name {} angemeldet (Log-Eintrag {}).", done.address, done.index);
+            println!("Name {} registered (log entry {}).", done.address, done.index);
             println!(
-                "Aussage: {} - zum Abmelden: bridge-node name revoke --data {} --name {}",
+                "Statement: {} - to give it up: bridge-node name revoke --data {} --name {}",
                 done.hash,
                 data.display(),
                 flags.need("--name")?
@@ -957,12 +951,12 @@ async fn name_command(command: &str, flags: &Flags) -> Result<(), String> {
         }
         "list" => {
             flags.only(&["--data", "--node", "--owner"])?;
-            let owner = flags.one("--owner").map(Id::parse).transpose().map_err(|_| "--owner: eine ID")?;
+            let owner = flags.one("--owner").map(Id::parse).transpose().map_err(|_| "--owner: an ID")?;
             let (listed, total) = names::list(&data, owner.as_ref(), flags.one("--node")).await?;
-            println!("{} Namen (im Netz insgesamt {total}):", listed.len());
+            println!("{} names ({total} in the network):", listed.len());
             for name in &listed {
                 println!(
-                    "  {:<32} {:<6} Ziel {}  Inhaber {}  {}  noch {}  ({})",
+                    "  {:<32} {:<6} target {}  owner {}  {}  {} left  ({})",
                     name.address,
                     name.kind,
                     name.target,
@@ -978,9 +972,9 @@ async fn name_command(command: &str, flags: &Flags) -> Result<(), String> {
             let name = flags.need("--name")?;
             let (who, index) =
                 names::revoke(&data, name, flags.one("--reason").unwrap_or(""), flags.one("--node")).await?;
-            println!("Name {name} {who} widerrufen (Log-Eintrag {index}).");
+            println!("Name {name} revoked {who} (log entry {index}).");
         }
-        other => return Err(format!("unbekannter Befehl name {other}\n{USAGE}")),
+        other => return Err(format!("unknown command name {other}\n{USAGE}")),
     }
     Ok(())
 }
@@ -989,7 +983,7 @@ fn ids(flags: &Flags, name: &str) -> Result<Vec<Id>, String> {
     flags
         .all(name)
         .into_iter()
-        .map(|id| Id::parse(id).map_err(|_| format!("{name}: eine Knoten-ID (32 Zeichen)")))
+        .map(|id| Id::parse(id).map_err(|_| format!("{name}: a node ID (32 characters)")))
         .collect()
 }
 
@@ -999,22 +993,22 @@ async fn app_command(command: &str, flags: &Flags) -> Result<(), String> {
     if command == "create" {
         flags.only(&["--data", "--name"])?;
         let app = apps::create(&data, flags.need("--name")?)?;
-        println!("Neue App erstellt.");
-        println!("  App-ID:      {app}");
+        println!("New app created.");
+        println!("  App ID:      {app}");
         println!(
-            "  Schlüssel:   {} (nur für dich lesbar, nie auf einen Host kopieren)",
+            "  Key:         {} (readable only by you, never copy it to a host)",
             data.join(apps::APPS_DIR).join(format!("{app}.json")).display()
         );
-        println!("Veröffentlichen: bridge-node app publish --data {} --app {app} --folder <ordner>", data.display());
+        println!("Publish: bridge-node app publish --data {} --app {app} --folder <folder>", data.display());
         return Ok(());
     }
-    let app = Id::parse(flags.need("--app")?).map_err(|_| "--app: eine App-ID (32 Zeichen)".to_owned())?;
+    let app = Id::parse(flags.need("--app")?).map_err(|_| "--app: an app ID (32 characters)".to_owned())?;
     if command == "delete" {
         flags.only(&["--data", "--app", "--node"])?;
         let names = apps::delete(&data, &app, flags.one("--node")).await?;
-        println!("App {app} gelöscht: alle Hosts hören auf und geben die Dateien frei, der App-Schlüssel ist weg.");
+        println!("App {app} deleted: every host stops and frees the files, the app key is gone.");
         if !names.is_empty() {
-            println!("Frei geworden: {}", names.join(", "));
+            println!("Freed: {}", names.join(", "));
         }
         return Ok(());
     }
@@ -1037,30 +1031,30 @@ async fn app_command(command: &str, flags: &Flags) -> Result<(), String> {
             flags.only(&["--data", "--app", "--add", "--remove", "--node"])?;
             let (add, remove) = (ids(flags, "--add")?, ids(flags, "--remove")?);
             if add.is_empty() && remove.is_empty() {
-                return Err(format!("app hosts: --add oder --remove fehlt\n{USAGE}"));
+                return Err(format!("app hosts: --add or --remove is missing\n{USAGE}"));
             }
             apps::change_hosts(&data, &app, add, remove, flags.one("--node")).await?
         }
-        other => return Err(format!("unbekannter Befehl app {other}\n{USAGE}")),
+        other => return Err(format!("unknown command app {other}\n{USAGE}")),
     };
-    println!("App {app}: Version {} an Host {} übergeben.", done.version, done.host);
+    println!("App {app}: version {} handed to host {}.", done.version, done.host);
     if done.active {
-        println!("Dort wird sie jetzt ausgeliefert: {}/app/{app}/", done.url.trim_end_matches('/'));
+        println!("It is served there now: {}/app/{app}/", done.url.trim_end_matches('/'));
     } else {
-        println!("Der Host holt noch Dateien und stellt um, sobald alles da und geprüft ist.");
+        println!("The host still fetches files and switches over once everything is there and checked.");
     }
     let hosts: Vec<String> = done.hosts.iter().map(Id::to_string).collect();
-    println!("Hosts: {} (die anderen holen sich die Version selbst)", hosts.join(", "));
+    println!("Hosts: {} (the others fetch the version themselves)", hosts.join(", "));
     for id in &done.retired {
-        println!("Kein Host mehr: {id} (benachrichtigt, liefert die App nicht mehr aus)");
+        println!("No longer a host: {id} (told, no longer serves the app)");
     }
     for id in &done.unreached {
-        println!("Warnung: alter Host {id} nicht erreicht - er hört auf, sobald er die neue Version erfährt.");
+        println!("Warning: old host {id} not reached - it stops as soon as it learns of the new version.");
     }
     Ok(())
 }
 
-/// `net watch-status`: what the watcher in a data folder does (docs/06 §11.7), in German.
+/// `net watch-status`: what the watcher in a data folder does (docs/06 §11.7), in English.
 fn watch_status(flags: &Flags) -> Result<(), String> {
     flags.only(&["--data"])?;
     let now = SystemClock.now_ms();
@@ -1076,7 +1070,7 @@ fn duration(ms: i64) -> String {
         0..=119 => format!("{secs} s"),
         120..=7_199 => format!("{} min", secs / 60),
         7_200..=172_799 => format!("{} h", secs / 3600),
-        _ => format!("{} Tage", secs / 86_400),
+        _ => format!("{} days", secs / 86_400),
     }
 }
 
@@ -1091,15 +1085,16 @@ fn watch_report(status: &bridge_node::WatchStatus, now: i64) -> String {
     const SHOWN: usize = 50;
     let rules = &status.rules;
     let mut out = String::new();
-    let _ = writeln!(out, "Netz {}, Knoten {}", status.net, status.node);
+    let _ = writeln!(out, "Network {}, node {}", status.net, status.node);
     if status.watcher {
-        let _ = writeln!(out, "Wächter: ja (aktives Siegel Stufe ≥ 2 mit Dienst watch)");
+        let _ = writeln!(out, "Watcher: yes (active seal level ≥ 2 with service watch)");
     } else {
-        let _ = writeln!(out, "Wächter: nein (kein aktives Siegel Stufe ≥ 2 mit Dienst watch – nichts wird geprüft)");
+        let _ = writeln!(out, "Watcher: no (no active seal level ≥ 2 with service watch – nothing is checked)");
     }
     let _ = writeln!(
         out,
-        "Regeln: Mitglieder nach {}, Proben alle {}, Beobachtung {}, mindestens {} % bestanden, Abstieg nach {}          Fehlschlägen in Folge, Siegel {} (verlängern bei weniger als {}), höchstens {} Siegel je Tag",
+        "Rules: members after {}, probes every {}, observation {}, at least {} % passed, down after {} failures \
+         in a row, seal {} (renewed with less than {} left), at most {} seals per day",
         duration(rules.member_age_ms()),
         duration(rules.probe_interval_ms()),
         duration(rules.node_observe_ms()),
@@ -1109,32 +1104,33 @@ fn watch_report(status: &bridge_node::WatchStatus, now: i64) -> String {
         duration(rules.renew_ms()),
         rules.seals_per_day
     );
-    let _ = writeln!(out, "Heute ausgestellt: {} von {} Siegeln", status.used_today, rules.seals_per_day);
-    let _ = writeln!(out, "Stufe-1-Siegel dieses Wächters: {}", status.seals.len());
+    let _ = writeln!(out, "Issued today: {} of {} seals", status.used_today, rules.seals_per_day);
+    let _ = writeln!(out, "Level 1 seals of this watcher: {}", status.seals.len());
     for (subject, seal) in status.seals.iter().take(SHOWN) {
-        let kind = if seal.card.is_some() { "Knoten" } else { "Mitglied" };
+        let kind = if seal.card.is_some() { "node" } else { "member" };
         let _ = writeln!(
             out,
-            "  {subject}  {kind}, Dienste {}, läuft ab in {}",
+            "  {subject}  {kind}, services {}, expires in {}",
             service_names(seal.services),
             duration(seal.exp.saturating_sub(now))
         );
     }
     if status.seals.len() > SHOWN {
-        let _ = writeln!(out, "  … und {} weitere", status.seals.len() - SHOWN);
+        let _ = writeln!(out, "  … and {} more", status.seals.len() - SHOWN);
     }
-    let _ = writeln!(out, "Angemeldete Knoten: {}", status.nodes.len());
+    let _ = writeln!(out, "Registered nodes: {}", status.nodes.len());
     for node in status.nodes.iter().take(SHOWN) {
         let since = node.since.map_or_else(
-            || "noch nicht bestanden".to_owned(),
-            |since| format!("beobachtet seit {}", duration(now.saturating_sub(since))),
+            || "not passed yet".to_owned(),
+            |since| format!("observed for {}", duration(now.saturating_sub(since))),
         );
         let share = node.passed.saturating_mul(100).checked_div(node.probes).unwrap_or(0);
-        let last =
-            node.last_probe.map_or_else(|| "nie".to_owned(), |at| format!("vor {}", duration(now.saturating_sub(at))));
+        let last = node
+            .last_probe
+            .map_or_else(|| "never".to_owned(), |at| format!("{} ago", duration(now.saturating_sub(at))));
         let _ = writeln!(
             out,
-            "  {}  Dienste {}, {since}, Proben im Fenster {}/{} ({share} %), Fehlschläge in Folge {}, letzte Probe {last}",
+            "  {}  services {}, {since}, probes in the window {}/{} ({share} %), failures in a row {}, last probe {last}",
             node.node,
             service_names(node.services),
             node.passed,
@@ -1143,7 +1139,7 @@ fn watch_report(status: &bridge_node::WatchStatus, now: i64) -> String {
         );
     }
     if status.nodes.len() > SHOWN {
-        let _ = writeln!(out, "  … und {} weitere", status.nodes.len() - SHOWN);
+        let _ = writeln!(out, "  … and {} more", status.nodes.len() - SHOWN);
     }
     out
 }
@@ -1152,7 +1148,7 @@ fn watch_report(status: &bridge_node::WatchStatus, now: i64) -> String {
 fn rescue_change(flags: &Flags) -> Result<admin::RulesChange, String> {
     let by_flags = ["--witnesses", "--threshold", "--logs"].iter().any(|flag| flags.one(flag).is_some());
     let change = match flags.one("--file") {
-        Some(_) if by_flags => return Err("entweder --file oder --witnesses/--threshold/--logs".into()),
+        Some(_) if by_flags => return Err("either --file or --witnesses/--threshold/--logs".into()),
         Some(path) => {
             let mut bytes = Vec::new();
             std::fs::File::open(path)
@@ -1167,9 +1163,7 @@ fn rescue_change(flags: &Flags) -> Result<admin::RulesChange, String> {
         },
     };
     if change.is_empty() {
-        return Err(format!(
-            "net rescue: was soll sich ändern? (--witnesses, --threshold, --logs oder --file)\n{USAGE}"
-        ));
+        return Err(format!("net rescue: what should change? (--witnesses, --threshold, --logs or --file)\n{USAGE}"));
     }
     Ok(change)
 }
@@ -1178,15 +1172,14 @@ fn rescue_change(flags: &Flags) -> Result<admin::RulesChange, String> {
 /// `secret`) and derives the master key. The words are never shown, stored or logged.
 async fn read_master() -> Result<Identity, String> {
     let prompt = if cfg!(windows) {
-        "Die 24 Wörter des Hauptschlüssels eingeben (eine Zeile, dann Enter):\n\
-         (Unter Windows sind sie beim Tippen sichtbar - niemand darf zusehen.)"
+        "Enter the 24 words of the master key (one line, then Enter):\n\
+         (On Windows they are visible while typing - nobody may watch.)"
     } else {
-        "Die 24 Wörter des Hauptschlüssels eingeben (eine Zeile, dann Enter; sie werden nicht angezeigt):"
+        "Enter the 24 words of the master key (one line, then Enter; they are not shown):"
     };
     let line = secret::read_secret_line(prompt).await?;
-    let text = std::str::from_utf8(&line).map_err(|_| "Das sind keine gültigen 24 Wörter.".to_owned())?;
-    let words =
-        Mnemonic::parse(text.trim()).map_err(|_| "Das sind keine gültigen 24 Wörter (Prüfsumme).".to_owned())?;
+    let text = std::str::from_utf8(&line).map_err(|_| "These are not valid 24 words.".to_owned())?;
+    let words = Mnemonic::parse(text.trim()).map_err(|_| "These are not valid 24 words (checksum).".to_owned())?;
     words.to_identity().map_err(|e| e.to_string())
 }
 
@@ -1411,11 +1404,11 @@ mod tests {
     }
 
     #[test]
-    fn watch_report_in_german() {
+    fn watch_report_in_english() {
         assert_eq!(duration(90_000), "90 s");
         assert_eq!(duration(600_000), "10 min");
         assert_eq!(duration(3 * 3_600_000), "3 h");
-        assert_eq!(duration(30 * 86_400_000), "30 Tage");
+        assert_eq!(duration(30 * 86_400_000), "30 days");
         let id = Id::of_sign_key(&[1; 32]);
         let status = bridge_node::WatchStatus {
             net: id.clone(),
@@ -1436,10 +1429,10 @@ mod tests {
             }],
         };
         let text = watch_report(&status, 120_000);
-        assert!(text.contains("Wächter: ja"), "{text}");
-        assert!(text.contains("Heute ausgestellt: 3 von 1000 Siegeln"), "{text}");
-        assert!(text.contains("Proben im Fenster 9/10 (90 %)"), "{text}");
-        assert!(text.contains("Mitglieder nach 7 Tage"), "{text}");
+        assert!(text.contains("Watcher: yes"), "{text}");
+        assert!(text.contains("Issued today: 3 of 1000 seals"), "{text}");
+        assert!(text.contains("probes in the window 9/10 (90 %)"), "{text}");
+        assert!(text.contains("members after 7 days"), "{text}");
     }
 
     #[test]

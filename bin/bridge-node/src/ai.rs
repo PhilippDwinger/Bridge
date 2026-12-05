@@ -29,10 +29,10 @@ pub enum Reach {
 pub async fn connect(key: &Path, reach: &Reach) -> Result<Client, String> {
     let identity = keyfile::load_or_create_at(key)?;
     match reach {
-        Reach::Join(link) => Client::join(identity, link).await.map_err(|e| format!("Beitritt: {e}")),
+        Reach::Join(link) => Client::join(identity, link).await.map_err(|e| format!("joining: {e}")),
         Reach::Node(url) => {
             let mut client = Client::new(identity, url, None).map_err(|e| e.to_string())?;
-            client.connect().await.map_err(|e| format!("Anmelden: {e}"))?;
+            client.connect().await.map_err(|e| format!("logging in: {e}"))?;
             Ok(client)
         }
     }
@@ -56,7 +56,7 @@ pub async fn serve(
         let inbox = match inbox {
             Ok(inbox) => inbox,
             Err(bridge_sdk::SdkError::Node { code, .. }) if code == "NO_SESSION" => {
-                client.connect().await.map_err(|e| format!("Neu anmelden: {e}"))?;
+                client.connect().await.map_err(|e| format!("logging in again: {e}"))?;
                 continue;
             }
             Err(error) => {

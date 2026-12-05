@@ -57,7 +57,7 @@ async fn the_owner_node_is_backed_up_and_restored_on_a_new_pc() -> TestResult {
     // (Once the member's log has the `backup` entry.)
     wait_for(30, "refused while the owner runs", || async {
         let (status, answer) = fresh.post("/api/restore", &json!({"words": phrase, "address": member_url})).await?;
-        Ok((status == 400 && answer.to_string().contains("antwortet noch")).then_some(()))
+        Ok((status == 400 && answer.to_string().contains("still answers")).then_some(()))
     })
     .await?;
     let (_, overview) = fresh.get("/api/overview").await?;

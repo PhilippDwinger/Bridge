@@ -42,7 +42,7 @@ def main():
         app.stop_server()
 
     threading.Thread(target=stop_when_stdin_closes, daemon=True).start()
-    print(f"Bridge 3 auf 127.0.0.1:{port} als {public_url}", flush=True)
+    print(f"Bridge 3 on 127.0.0.1:{port} as {public_url}", flush=True)
     app.start_server(ConnectionMode.UNSAFE)
 
 

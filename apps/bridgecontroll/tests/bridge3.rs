@@ -169,7 +169,7 @@ async fn bridge3_servers_in_a_network() -> TestResult {
     let (_, dash) = app.get(&format!("/api/nodes/{owner}/dashboard")).await?;
     assert_eq!(dash["bridge3"]["servers"][0]["url"], json!(public));
     let log = app.get("/api/bridge3/spiel/log?lines=50").await?.1;
-    assert!(log["lines"].to_string().contains("Bridge 3 auf 127.0.0.1"), "{log}");
+    assert!(log["lines"].to_string().contains("Bridge 3 on 127.0.0.1"), "{log}");
     // Websites off: the Bridge 3 server stays.
     app.ok(&format!("/api/nodes/{owner}/public-web"), &json!({"on": false})).await?;
     wait_for(30, "still through the gate", || async {

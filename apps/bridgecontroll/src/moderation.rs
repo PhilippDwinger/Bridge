@@ -210,8 +210,7 @@ pub async fn register_name(app: &App, id: &str, body: &Map<String, Value>) -> Re
             }
             // A seal made just now may not count at the log operator yet; the node may be busy (RATE_LIMITED).
             Err(error)
-                // The first text is the one of bridge-node (names.rs), which is not in the catalog yet.
-                if (error.contains("Stufe des Inhabers reicht nicht") || error.contains("RATE_LIMITED"))
+                if (names::is_level_refusal(&error) || error.contains("RATE_LIMITED"))
                     && tokio::time::Instant::now() < deadline =>
             {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;

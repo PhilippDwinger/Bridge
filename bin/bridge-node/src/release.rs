@@ -53,8 +53,8 @@ pub fn built_in_keys() -> Vec<[u8; 32]> {
 
 /// The version of a tag `bc-v<version>`.
 pub fn tag_version(tag: &str) -> Result<Version, String> {
-    let text = tag.strip_prefix(TAG_PREFIX).ok_or_else(|| format!("--tag: {TAG_PREFIX}<version>, z. B. bc-v0.2.0"))?;
-    Version::parse(text).map_err(|_| "--tag: bc-v<a.b.c>, z. B. bc-v0.2.0".to_owned())
+    let text = tag.strip_prefix(TAG_PREFIX).ok_or_else(|| format!("--tag: {TAG_PREFIX}<version>, e.g. bc-v0.2.0"))?;
+    Version::parse(text).map_err(|_| "--tag: bc-v<a.b.c>, e.g. bc-v0.2.0".to_owned())
 }
 
 /// Writes a new key to `path` (refused if the file exists) and returns its public key.
@@ -72,7 +72,7 @@ pub fn keygen(path: &Path) -> Result<[u8; 32], String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let mut file = options.open(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::AlreadyExists => format!("{} gibt es schon - nicht überschrieben", path.display()),
+        std::io::ErrorKind::AlreadyExists => format!("{} exists already - not overwritten", path.display()),
         _ => format!("{}: {e}", path.display()),
     })?;
     file.write_all(key.to_text().as_bytes())
@@ -85,10 +85,10 @@ pub fn keygen(path: &Path) -> Result<[u8; 32], String> {
 pub fn load_key(path: &Path) -> Result<ReleaseKey, String> {
     let size = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
     if size > 1024 {
-        return Err(format!("{}: keine Schlüssel-Datei", path.display()));
+        return Err(format!("{}: not a key file", path.display()));
     }
     let text = zeroize::Zeroizing::new(std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
-    ReleaseKey::from_text(&text).map_err(|_| format!("{}: keine Schlüssel-Datei von release keygen", path.display()))
+    ReleaseKey::from_text(&text).map_err(|_| format!("{}: not a key file of release keygen", path.display()))
 }
 
 /// Loads every platform's file of release `tag` below `base` (`<base><tag>/<file name>`), and signs the announcement.
@@ -112,16 +112,16 @@ pub async fn sign(
                 size: bytes.len() as u64,
                 sha256: bridge_core::crypto::sha256(&bytes),
             }),
-            Ok(_) => return Err(format!("{url}: leer")),
+            Ok(_) => return Err(format!("{url}: empty")),
             Err(bridge_transport::TransportError::Connection(why)) if why == "HTTP 404" => {}
             Err(error) => return Err(format!("{url}: {error}")),
         }
     }
     if files.is_empty() {
-        return Err(format!("Im Release {tag} liegt keine Programm-Datei ({})", file_name(PLATFORMS[0])));
+        return Err(format!("The release {tag} holds no program file ({})", file_name(PLATFORMS[0])));
     }
     let release = Release { version, at: now_ms, notes: notes.replace("\r\n", "\n"), files };
-    let bytes = release.sign(key).map_err(|e| format!("Ankündigung: {e}"))?;
+    let bytes = release.sign(key).map_err(|e| format!("announcement: {e}"))?;
     Ok((bytes, release))
 }
 
@@ -129,19 +129,19 @@ pub async fn sign(
 pub fn verify(path: &Path, keys: &[[u8; 32]], now_ms: i64) -> Result<(Release, [u8; 32]), String> {
     let size = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
     if size > MAX_ANNOUNCEMENT_BYTES as u64 {
-        return Err(format!("{}: zu groß", path.display()));
+        return Err(format!("{}: too large", path.display()));
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    verify_announcement(&bytes, keys, now_ms).map_err(|e| format!("Ankündigung ungültig: {e}"))
+    verify_announcement(&bytes, keys, now_ms).map_err(|e| format!("announcement invalid: {e}"))
 }
 
 /// What an announcement says, for people.
 #[must_use]
 pub fn describe(release: &Release, key: &[u8; 32]) -> String {
-    let mut out = format!("BridgeControll {} (unterschrieben von {})\n", release.version, b64(key));
+    let mut out = format!("BridgeControll {} (signed by {})\n", release.version, b64(key));
     for file in &release.files {
         out.push_str(&format!(
-            "  {}: {} Byte, SHA-256 {}\n    {}\n",
+            "  {}: {} bytes, SHA-256 {}\n    {}\n",
             file.platform,
             file.size,
             hex(&file.sha256),
@@ -149,7 +149,7 @@ pub fn describe(release: &Release, key: &[u8; 32]) -> String {
         ));
     }
     if !release.notes.is_empty() {
-        out.push_str(&format!("  Notizen: {}\n", release.notes));
+        out.push_str(&format!("  Notes: {}\n", release.notes));
     }
     out
 }

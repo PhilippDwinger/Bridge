@@ -34,7 +34,7 @@ pub fn entry_of_line(line: &str) -> Result<Option<BlockEntry>, String> {
     if line.is_empty() || line.starts_with('#') {
         return Ok(None);
     }
-    let bad = || format!("Zeile {line:?}: eine ID oder ein Name (2-40 Zeichen a-z, 0-9, -)");
+    let bad = || format!("line {line:?}: an ID or a name (2-40 characters a-z, 0-9, -)");
     if let Some(id) = line.strip_prefix("id:") {
         return Id::parse(id.trim()).map(|id| Some(BlockEntry::Id(id))).map_err(|_| bad());
     }
@@ -53,7 +53,7 @@ pub fn entry_of_line(line: &str) -> Result<Option<BlockEntry>, String> {
 pub fn entries_of_file(path: &Path) -> Result<Vec<BlockEntry>, String> {
     let size = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
     if size > MAX_FILE_BYTES {
-        return Err(format!("{}: höchstens 2 MiB", path.display()));
+        return Err(format!("{}: at most 2 MiB", path.display()));
     }
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut entries = Vec::new();
@@ -65,7 +65,7 @@ pub fn entries_of_file(path: &Path) -> Result<Vec<BlockEntry>, String> {
     entries.sort();
     entries.dedup();
     if entries.len() > bridge_net::blocklist::MAX_BLOCKLIST_ENTRIES {
-        return Err("höchstens 10.000 Einträge".into());
+        return Err("at most 10,000 entries".into());
     }
     Ok(entries)
 }
@@ -91,18 +91,18 @@ pub async fn publish(
         entries: entries.into_iter().collect(),
     };
     let statement =
-        list.sign_list(net, now, now + i64::from(days) * 24 * 3600 * 1000, key).map_err(|e| format!("Liste: {e}"))?;
-    let http = HttpClient::new(url, Duration::from_secs(20)).map_err(|e| format!("Adresse {url}: {e}"))?;
+        list.sign_list(net, now, now + i64::from(days) * 24 * 3600 * 1000, key).map_err(|e| format!("list: {e}"))?;
+    let http = HttpClient::new(url, Duration::from_secs(20)).map_err(|e| format!("address {url}: {e}"))?;
     let answer = http
         .post("/v4/names/blocklist/update", None, statement.canonical_bytes().to_vec())
         .await
-        .map_err(|e| format!("Knoten {url} nicht erreichbar: {e}"))?;
+        .map_err(|e| format!("node {url} not reachable: {e}"))?;
     let Ok(Value::Object(object)) = parse_strict(&answer.body, 64 * 1024) else {
-        return Err(format!("Knoten {url} antwortet unverständlich ({})", answer.status));
+        return Err(format!("node {url} answers unintelligibly ({})", answer.status));
     };
     if answer.status != 200 {
         let text = |name: &str| object.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
-        return Err(format!("abgelehnt: {} ({})", text("error"), text("message")));
+        return Err(format!("refused: {} ({})", text("error"), text("message")));
     }
     Ok(object.get("taken").and_then(Value::as_bool).unwrap_or(false))
 }

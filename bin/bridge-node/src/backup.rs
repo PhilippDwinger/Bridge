@@ -11,6 +11,7 @@ use bridge_core::{Id, Identity};
 use bridge_net::{Backup, NetState, Service, Services, is_web_host};
 use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient, YEAR_MS};
 use bridge_node::keyfile;
+use bridge_node::texts::{fill, t};
 use bridge_sdk::BlobSource;
 use rand_core::OsRng;
 use serde_json::{Map, Value, json};
@@ -60,7 +61,7 @@ pub fn allowed_name(name: &str) -> bool {
 /// bytes, so a change is easy to see).
 pub fn collect(data: &Path, net: &Id, settings: &Value) -> Result<Vec<u8>, String> {
     if canonical(settings).map_err(|e| e.to_string())?.len() > MAX_SETTINGS_BYTES || !settings.is_object() {
-        return Err("Einstellungen: ein JSON-Objekt bis 16 KiB".into());
+        return Err(t("backup.settings").into());
     }
     let mut files = BTreeMap::new();
     let mut add = |name: String, path: PathBuf| -> Result<(), String> {
@@ -69,7 +70,7 @@ pub fn collect(data: &Path, net: &Id, settings: &Value) -> Result<Vec<u8>, Strin
                 files.insert(name, Value::String(b64(&bytes)));
                 Ok(())
             }
-            Ok(_) => Err(format!("{}: zu groß für ein Backup", path.display())),
+            Ok(_) => Err(fill("backup.file_too_large", &[("file", &path.display().to_string())])),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(format!("{}: {error}", path.display())),
         }
@@ -81,7 +82,7 @@ pub fn collect(data: &Path, net: &Id, settings: &Value) -> Result<Vec<u8>, Strin
         add(format!("{APPS_DIR}/{app}.json"), data.join(APPS_DIR).join(format!("{app}.json")))?;
     }
     if !files.contains_key(ADMIN_KEY_FILE) || !files.contains_key(keyfile::KEY_FILE) {
-        return Err(format!("{}: kein Owner-Knoten (admin-key.json, node-key.json)", data.display()));
+        return Err(fill("backup.no_owner_node", &[("folder", &data.display().to_string())]));
     }
     let value = json!({"v": 1, "t": "owner-backup", "net": net.as_str(), "files": files, "settings": settings});
     canonical(&value).map_err(|e| e.to_string())
@@ -122,7 +123,7 @@ fn load_or_create_app_key(data: &Path) -> Result<Identity, String> {
     match std::fs::read(&path) {
         Ok(bytes) => {
             let bytes = Zeroizing::new(bytes);
-            let damaged = || format!("{} ist beschädigt", path.display());
+            let damaged = || fill("backup.damaged", &[("file", &path.display().to_string())]);
             let Value::Object(object) = parse_strict(&bytes, 2048).map_err(|_| damaged())? else {
                 return Err(damaged());
             };
@@ -178,7 +179,7 @@ async fn owner_web_host(admin: &AdminClient, state: NetState) -> Result<NetState
             return Ok(state);
         }
         if std::time::Instant::now() >= deadline {
-            return Err("Das Siegel des Owner-Knotens mit Dienst web zählt noch nicht - gleich noch einmal.".into());
+            return Err(t("backup.seal_pending").into());
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
@@ -196,7 +197,7 @@ pub async fn make(data: &Path, settings: &Value, node_url: Option<&str>, force: 
     let net = admin.net().clone();
     let card = &state.manifest().card;
     if card.id() != &net {
-        return Err("Das Manifest hat nicht die Karte des Hauptschlüssels.".into());
+        return Err(t("backup.no_master_card").into());
     }
     let key = load_or_create_app_key(data)?;
     // The owner key (made on the first publish) must be in this backup already.
@@ -211,9 +212,10 @@ pub async fn make(data: &Path, settings: &Value, node_url: Option<&str>, force: 
         Made { app: key.id().clone(), published: false, statement: false, hosts: hosts.len(), at: previous_at };
     if force || !same || at.saturating_sub(previous_at) >= REFRESH_MS {
         let sealed = bridge_core::backup::seal(&plaintext, &net, card.receive_public(), &mut OsRng)
-            .map_err(|e| format!("Verschlüsseln: {e}"))?;
+            .map_err(|e| fill("backup.encrypt", &[("error", &e.to_string())]))?;
         let folder = tempfile_dir()?;
-        std::fs::write(folder.path().join(BACKUP_FILE), &sealed).map_err(|e| format!("Backup-Datei: {e}"))?;
+        std::fs::write(folder.path().join(BACKUP_FILE), &sealed)
+            .map_err(|e| fill("backup.file", &[("error", &e.to_string())]))?;
         apps::publish_key(
             data,
             &key,
@@ -233,7 +235,7 @@ pub async fn make(data: &Path, settings: &Value, node_url: Option<&str>, force: 
         current.as_ref().is_some_and(|(app, iat)| app == key.id() && at.saturating_sub(*iat) < STATEMENT_RENEW_MS);
     if !fresh {
         let statement = admin.sign(&Backup { app: key.id().clone() }, STATEMENT_LIFETIME_MS)?;
-        admin.submit(&statement).await.map_err(|e| format!("Backup-Eintrag: {e}"))?;
+        admin.submit(&statement).await.map_err(|e| fill("backup.entry", &[("error", &e.to_string())]))?;
         made.statement = true;
     }
     let remembered = json!({"v": 1, "app": key.id().as_str(), "digest": digest, "at": made.at, "hosts": made.hosts});
@@ -285,21 +287,21 @@ pub struct Restored {
 
 /// Reads and checks a backup's plaintext: the network, only allowed names, every file within bounds.
 fn parse_backup(plaintext: &[u8], net: &Id) -> Result<(BTreeMap<String, Vec<u8>>, Value), String> {
-    let value = parse_strict(plaintext, bridge_core::backup::MAX_BACKUP_BYTES).map_err(|_| "Backup: kein JSON")?;
-    let object = value.as_object().ok_or("Backup: kein Objekt")?;
+    let value = parse_strict(plaintext, bridge_core::backup::MAX_BACKUP_BYTES).map_err(|_| t("backup.no_json"))?;
+    let object = value.as_object().ok_or(t("backup.no_object"))?;
     if object.get("v") != Some(&json!(1)) || object.get("t") != Some(&json!("owner-backup")) {
-        return Err("Backup: unbekannte Art".into());
+        return Err(t("backup.unknown_kind").into());
     }
     if object.get("net").and_then(Value::as_str) != Some(net.as_str()) {
-        return Err("Backup: gehört zu einem anderen Netz".into());
+        return Err(t("backup.other_net").into());
     }
     let mut files = BTreeMap::new();
-    for (name, content) in object.get("files").and_then(Value::as_object).ok_or("Backup: keine Dateien")? {
+    for (name, content) in object.get("files").and_then(Value::as_object).ok_or(t("backup.no_files"))? {
         if !allowed_name(name) {
-            return Err(format!("Backup: unerlaubte Datei {name}"));
+            return Err(fill("backup.bad_file_name", &[("name", name)]));
         }
         let bytes = b64_var(content.as_str().unwrap_or_default(), "file", MAX_FILE_BYTES)
-            .map_err(|_| format!("Backup: Datei {name} kaputt"))?;
+            .map_err(|_| fill("backup.broken_file", &[("name", name)]))?;
         files.insert(name.clone(), bytes);
     }
     let settings = object.get("settings").cloned().unwrap_or_else(|| Value::Object(Map::new()));
@@ -314,9 +316,9 @@ pub async fn restore(master: &Identity, address: &str, target: &Path) -> Result<
     let address = address.trim().trim_end_matches('/');
     let (_, state) = AdminClient::load_state_from(address, &net)
         .await
-        .map_err(|e| format!("Das Netz dieser Wörter ist unter {address} nicht zu finden: {e}"))?;
+        .map_err(|e| fill("backup.net_not_found", &[("address", address), ("error", &e.to_string())]))?;
     let at = now();
-    let (app, _) = state.backup_app(at).ok_or("In diesem Netz gibt es kein Owner-Backup.")?;
+    let (app, _) = state.backup_app(at).ok_or(t("backup.none"))?;
     let mut sources = vec![address.to_owned()];
     for id in state.sealed_with(Service::Web, at, 64) {
         if let Some(url) = state.card_of(&id).and_then(|card| card.urls().first().cloned()) {
@@ -339,24 +341,20 @@ pub async fn restore(master: &Identity, address: &str, target: &Path) -> Result<
     }
     let sealed = sealed.ok_or_else(|| {
         let shown: Vec<&str> = errors.iter().take(2).map(String::as_str).collect();
-        format!(
-            "Das Backup ist nicht zu holen ({}).",
-            if shown.is_empty() { "kein Host".into() } else { shown.join("; ") }
-        )
+        let reasons = if shown.is_empty() { t("backup.no_host").to_owned() } else { shown.join("; ") };
+        fill("backup.unreachable", &[("reasons", &reasons)])
     })?;
-    let plaintext = Zeroizing::new(
-        bridge_core::backup::open(&sealed, &net, master)
-            .map_err(|_| "Das Backup lässt sich mit diesen Wörtern nicht öffnen.")?,
-    );
+    let plaintext =
+        Zeroizing::new(bridge_core::backup::open(&sealed, &net, master).map_err(|_| t("backup.wrong_words"))?);
     let (files, settings) = parse_backup(&plaintext, &net)?;
-    let node_key = files.get(keyfile::KEY_FILE).ok_or("Backup ohne node-key.json")?;
+    let node_key = files.get(keyfile::KEY_FILE).ok_or(t("backup.no_node_key"))?;
     let node = keyfile::identity_of(node_key)?;
     if !state.manifest().logs.contains(node.id()) && !state.gateways(at).iter().any(|(id, _)| id == node.id()) {
-        return Err("Der gesicherte Knoten ist nicht der Owner-Knoten dieses Netzes.".into());
+        return Err(t("backup.not_owner_node").into());
     }
     still_running(&state, node.id()).await?;
     if target.join(ADMIN_KEY_FILE).exists() || target.join(keyfile::KEY_FILE).exists() {
-        return Err(format!("{} ist nicht leer", target.display()));
+        return Err(fill("backup.not_empty", &[("folder", &target.display().to_string())]));
     }
     std::fs::create_dir_all(target.join(APPS_DIR)).map_err(|e| format!("{}: {e}", target.display()))?;
     for (name, bytes) in &files {
@@ -368,10 +366,10 @@ pub async fn restore(master: &Identity, address: &str, target: &Path) -> Result<
 async fn fetch_backup(source: &BlobSource, app: &Id, net: &Id) -> Result<Vec<u8>, String> {
     let version = bridge_sdk::fetch_app(source, app, net).await.map_err(|e| e.to_string())?;
     let file =
-        version.manifest.files.iter().find(|file| file.path == BACKUP_FILE).ok_or("Version ohne Backup-Datei")?;
+        version.manifest.files.iter().find(|file| file.path == BACKUP_FILE).ok_or(t("backup.version_without_file"))?;
     let limit = (bridge_core::backup::MAX_BACKUP_BYTES + 64) as u64;
     if file.size > limit {
-        return Err("Backup-Datei zu groß".into());
+        return Err(t("backup.too_large").into());
     }
     bridge_sdk::fetch_blob(std::slice::from_ref(source), &file.blob, limit).await.map_err(|e| e.to_string())
 }
@@ -388,10 +386,7 @@ async fn still_running(state: &NetState, node: &Id) -> Result<(), String> {
             .and_then(|value| value.get("card").cloned())
             .and_then(|card| bridge_core::KeyCard::from_value(card).ok());
         if answer.status == 200 && card.is_some_and(|card| card.id() == node) {
-            return Err(format!(
-                "Der alte Owner-Knoten antwortet noch unter {url}. Wiederherstellen nur, wenn der alte PC weg ist - \
-                 sonst gäbe es zwei Owner-Knoten mit demselben Schlüssel."
-            ));
+            return Err(fill("backup.old_owner_running", &[("url", url.as_str())]));
         }
     }
     Ok(())

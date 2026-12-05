@@ -1,7 +1,9 @@
 //! The visible texts of the node (docs/03 §7a, ADR 0034): one catalog, `texts/en.json`, built in - the public pages
-//! ([`crate::public`]) and Bridge Login in the frame (`login.js`, which gets the `login.*` texts put in front of it,
-//! [`login_script`]). The mechanics are `bridge_core::text`; keys are written out in full, so the catalog test finds
-//! every one of them.
+//! ([`crate::public`]), Bridge Login in the frame (`login.js`, which gets the `login.*` texts put in front of it,
+//! [`login_script`]), the messages of the administration, and those of the program's modules BridgeControll uses
+//! as they are (`bin/bridge-node`: `apps`, `names`, `backup`; that is why [`t`] and [`fill`] are public - one program,
+//! one catalog). The mechanics are `bridge_core::text`; keys are written out in full, so the catalog test finds every
+//! one of them.
 
 use std::sync::OnceLock;
 
@@ -24,12 +26,14 @@ fn catalog() -> &'static Catalog {
 }
 
 /// The text of `key` - the key itself if the catalog lacks it.
-pub(crate) fn t(key: &'static str) -> &'static str {
+#[must_use]
+pub fn t(key: &'static str) -> &'static str {
     catalog().text(key)
 }
 
 /// The text of `key` with its placeholders `{name}` filled in, in one pass (a value is never read as a placeholder).
-pub(crate) fn fill(key: &'static str, values: &[(&str, &str)]) -> String {
+#[must_use]
+pub fn fill(key: &'static str, values: &[(&str, &str)]) -> String {
     catalog().fill(key, values)
 }
 
@@ -68,11 +72,14 @@ mod tests {
     }
 
     /// Every key the node uses: `t("…")`, `fill("…"` and `html_text("…")` (escaped for a page, [`crate::public`]) in Rust,
-    /// `t("…")` in `login.js`.
+    /// here and in the program (`bin/bridge-node`, ADR 0034 Teil 44), `t("…")` in `login.js`.
     fn used_keys() -> BTreeSet<String> {
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (src, program) = (manifest.join("src"), manifest.join("../../bin/bridge-node/src"));
+        assert!(program.is_dir(), "the program's sources are part of the check: {}", program.display());
         let (mut rust, mut script) = (Vec::new(), Vec::new());
         sources(&src, "rs", 2, &mut rust);
+        sources(&program, "rs", 2, &mut rust);
         sources(&src, "js", 0, &mut script);
         let mut used = BTreeSet::new();
         for source in &rust {

@@ -57,3 +57,13 @@
   des ersten Geräts eines Kontos („Gerät 1“, docs/11 §20) und der Ersatz-Kurzname `netz`. Sie stehen im Log oder im
   Konto und werden verglichen, weitergegeben und unterschrieben; eine spätere Sprache ändert sie nicht.
 - Die Konsole von `bridge-node` (Hilfe, Ausgaben, Fragen) folgt in Teil 44 – Englisch im Code.
+
+## Nachtrag (Teil 44): Konsole von `bridge-node`
+- Die Konsole (`bin/bridge-node`: Hilfe, Ausgaben der Befehle, Fehler bei Argumenten, die Abfrage der 24 Wörter) ist
+  Englisch im Code – wie die Konsole von BridgeControll und des Tors.
+- Die Module, die BridgeControll so nutzt, wie sie sind (`apps`, `names`, `backup`, ADR 0017), melden über den Katalog
+  des Knotens (`apps.*`, `names.*`, `backup.*`): `bin/bridge-node` und `crates/bridge-node` sind **ein** Programm mit
+  **einem** Katalog; `bridge_node::texts` ist dafür öffentlich (`t`, `fill`). Der Katalog-Test des Knotens sucht die
+  Schlüssel in beiden Ordnern.
+- BridgeControll prüft keinen Wortlaut eines anderen Programms mehr: ob eine Namens-Anmeldung an der noch nicht
+  zählenden Stufe scheitert, sagt `names::is_level_refusal`.

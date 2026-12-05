@@ -248,7 +248,7 @@ fn text<'a>(body: &'a Map<String, Value>, name: &str) -> &'a str {
 /// automatic); then the Python check.
 pub async fn settings(app: &App, body: &Map<String, Value>) -> Result<Value, String> {
     let code_dir = text(body, "code_dir").trim().trim_matches('"').to_owned();
-    config::check_path_setting(&code_dir, "Bridge-3-Ordner")?;
+    config::check_path_setting(&code_dir, "Bridge 3 folder")?;
     if let Some(problem) = code_dir_problem(Path::new(&code_dir)) {
         return Err(problem);
     }

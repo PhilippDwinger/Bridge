@@ -20,6 +20,7 @@ use bridge_core::{Id, Identity, Statement};
 use bridge_net::{Member, NetState, Retire, is_web_host};
 use bridge_node::admin::{AdminClient, YEAR_MS};
 use bridge_node::keyfile;
+use bridge_node::texts::{fill, t};
 use bridge_sdk::{AppDraft, AppVersion, BlobSource, Client, SdkError};
 use rand_core::OsRng;
 use serde_json::{Value, json};
@@ -47,9 +48,10 @@ fn app_key_path(data: &Path, app: &Id) -> PathBuf {
 pub fn create(data: &Path, name: &str) -> Result<Id, String> {
     let count = name.chars().count();
     if count == 0 || count > MAX_APP_NAME_CHARS || name.chars().any(char::is_control) {
-        return Err(format!("--name: 1-{MAX_APP_NAME_CHARS} Zeichen, keine Steuerzeichen"));
+        return Err(fill("apps.name_format", &[("max", &MAX_APP_NAME_CHARS.to_string())]));
     }
-    std::fs::create_dir_all(data.join(APPS_DIR)).map_err(|e| format!("Ordner {APPS_DIR}: {e}"))?;
+    std::fs::create_dir_all(data.join(APPS_DIR))
+        .map_err(|e| fill("apps.folder", &[("folder", APPS_DIR), ("error", &e.to_string())]))?;
     let app = Identity::generate(&mut OsRng);
     let (sign, receive) = app.secret_bytes();
     let content = Zeroizing::new(
@@ -64,22 +66,22 @@ pub fn create(data: &Path, name: &str) -> Result<Id, String> {
 /// Loads the app key `apps/<app-id>.json`: (key, name).
 pub fn load(data: &Path, app: &Id) -> Result<(Identity, String), String> {
     let path = app_key_path(data, app);
-    let bytes = Zeroizing::new(
-        std::fs::read(&path).map_err(|e| format!("{} nicht lesbar ({e}) - erst `app create`?", path.display()))?,
-    );
-    let damaged = |what: &str| format!("{} ist beschädigt ({what})", path.display());
-    let Value::Object(object) = parse_strict(&bytes, 2048).map_err(|_| damaged("kein JSON"))? else {
-        return Err(damaged("kein Objekt"));
+    let bytes = Zeroizing::new(std::fs::read(&path).map_err(|e| {
+        fill("apps.key_unreadable", &[("file", &path.display().to_string()), ("error", &e.to_string())])
+    })?);
+    let damaged = |what: &str| fill("apps.damaged", &[("file", &path.display().to_string()), ("what", what)]);
+    let Value::Object(object) = parse_strict(&bytes, 2048).map_err(|_| damaged(t("apps.damaged_json")))? else {
+        return Err(damaged(t("apps.damaged_object")));
     };
     if object.get("v") != Some(&json!(4)) || object.get("t") != Some(&json!("app-key")) {
-        return Err(damaged("Version/Art"));
+        return Err(damaged(t("apps.damaged_kind")));
     }
     let text = |name: &str| object.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
     let sign = Zeroizing::new(b64_fixed::<32>(&text("sign"), "sign").map_err(|_| damaged("sign"))?);
     let receive = Zeroizing::new(b64_fixed::<32>(&text("box"), "box").map_err(|_| damaged("box"))?);
     let identity = Identity::from_secret_bytes(&sign, &receive);
     if identity.id() != app || text("app") != app.as_str() {
-        return Err(damaged("der Schlüssel gehört nicht zu dieser App-ID"));
+        return Err(damaged(t("apps.damaged_other_app")));
     }
     Ok((identity, text("name")))
 }
@@ -140,11 +142,12 @@ impl Owner {
         let owner_id = owner(data)?.id().clone();
         if !state.is_member(&owner_id, now()) {
             let member = Member { member: owner_id.clone(), invite: None };
-            let statement = admin.sign(&member, YEAR_MS).map_err(|e| format!("Mitgliedschaft: {e}"))?;
-            admin.submit(&statement).await.map_err(|e| format!("Owner-Schlüssel aufnehmen: {e}"))?;
+            let statement =
+                admin.sign(&member, YEAR_MS).map_err(|e| fill("apps.membership", &[("error", &e.to_string())]))?;
+            admin.submit(&statement).await.map_err(|e| fill("apps.admit_owner", &[("error", &e.to_string())]))?;
             state = admin.load_state().await?.1;
             if !state.is_member(&owner_id, now()) {
-                return Err("Der Owner-Schlüssel ist kein Mitglied geworden (Rechte des Admin-Schlüssels?).".into());
+                return Err(t("apps.owner_not_member").into());
             }
         }
         Ok(Self { data: data.to_path_buf(), admin, state })
@@ -154,11 +157,9 @@ impl Owner {
     fn check_hosts(&self, hosts: &[Id]) -> Result<(), String> {
         for host in hosts {
             if !is_web_host(&self.state, host, now()) {
-                return Err(format!(
-                    "Host {host} hat kein Siegel mit Dienst web. Erst siegeln, z. B.: bridge-node net seal --data {} \
-                     --node-url <adresse> --node-id {host} --services gateway,web (der Owner-Knoten: \
-                     --level 3 --services gateway,log,witness,web)",
-                    self.data.display()
+                return Err(fill(
+                    "apps.host_without_web",
+                    &[("host", host.as_str()), ("data", &self.data.display().to_string())],
                 ));
             }
         }
@@ -177,11 +178,8 @@ impl Owner {
     /// there yet).
     async fn client(&self, hosts: &[Id]) -> Result<(Client, Id), String> {
         let gateways: Vec<Id> = self.state.gateways(now()).into_iter().map(|(id, _)| id).collect();
-        let host = hosts
-            .iter()
-            .find(|host| gateways.contains(host))
-            .ok_or("Kein Host ist auch Empfänger (gateway) - dort meldet sich der Owner an, um zu veröffentlichen.")?;
-        let url = self.url_of(host).ok_or_else(|| format!("Keine Adresse für Host {host} im Log"))?;
+        let host = hosts.iter().find(|host| gateways.contains(host)).ok_or(t("apps.no_receiver_host"))?;
+        let url = self.url_of(host).ok_or_else(|| fill("apps.no_host_address", &[("host", host.as_str())]))?;
         let deadline = Instant::now() + MEMBER_WAIT;
         loop {
             let mut client = Client::new(owner(&self.data)?, &url, Some(host.clone())).map_err(|e| e.to_string())?;
@@ -190,7 +188,12 @@ impl Owner {
                 Err(SdkError::Node { code, .. }) if code == "NOT_MEMBER" && Instant::now() < deadline => {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
-                Err(error) => return Err(format!("Anmeldung bei Host {host} ({url}): {error}")),
+                Err(error) => {
+                    return Err(fill(
+                        "apps.login_at_host",
+                        &[("host", host.as_str()), ("url", &url), ("error", &error.to_string())],
+                    ));
+                }
             }
         }
     }
@@ -248,10 +251,11 @@ pub async fn delete(data: &Path, app: &Id, node_url: Option<&str>) -> Result<Vec
     let names: Vec<String> =
         owner.state.names_for(app, at).into_iter().map(|resolved| resolved.info.name.name.clone()).collect();
     if !owner.state.is_retired(app, at) {
-        let body = Retire::new(&key, &owner_key, at).map_err(|e| format!("Löschen: {e}"))?;
-        let statement =
-            body.sign_retire(owner.admin.net(), at, &key, &owner_key).map_err(|e| format!("Löschen: {e}"))?;
-        owner.admin.submit(&statement).await.map_err(|e| format!("Löschen: {e}"))?;
+        let body = Retire::new(&key, &owner_key, at).map_err(|e| fill("apps.delete", &[("error", &e.to_string())]))?;
+        let statement = body
+            .sign_retire(owner.admin.net(), at, &key, &owner_key)
+            .map_err(|e| fill("apps.delete", &[("error", &e.to_string())]))?;
+        owner.admin.submit(&statement).await.map_err(|e| fill("apps.delete", &[("error", &e.to_string())]))?;
         let deadline = Instant::now() + DELETE_WAIT;
         loop {
             let (_, state) = owner.admin.load_state().await?;
@@ -259,14 +263,12 @@ pub async fn delete(data: &Path, app: &Id, node_url: Option<&str>) -> Result<Vec
                 break;
             }
             if Instant::now() >= deadline {
-                return Err("Der Owner-Knoten hat das Löschen angenommen, das Log zeigt es aber noch nicht - später \
-                            noch einmal versuchen."
-                    .into());
+                return Err(t("apps.delete_pending").into());
             }
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     }
-    std::fs::remove_file(app_key_path(data, app)).map_err(|e| format!("App-Schlüssel löschen: {e}"))?;
+    std::fs::remove_file(app_key_path(data, app)).map_err(|e| fill("apps.delete_key", &[("error", &e.to_string())]))?;
     Ok(names)
 }
 
@@ -337,8 +339,10 @@ pub(crate) async fn publish_key(
         hosts: hosts.clone(),
     };
     let (client, host) = owner.client(&hosts).await?;
-    let (statement, published) =
-        client.publish_folder(key, folder, &draft).await.map_err(|e| format!("Veröffentlichen: {e}"))?;
+    let (statement, published) = client
+        .publish_folder(key, folder, &draft)
+        .await
+        .map_err(|e| fill("apps.publish", &[("error", &e.to_string())]))?;
     let (retired, unreached) = owner.retire(current.as_ref(), &statement, &hosts).await;
     let url = owner.url_of(&host).unwrap_or_default();
     Ok(Done { version: published.version, host, url, active: published.active, hosts, retired, unreached })
@@ -354,7 +358,7 @@ pub async fn change_hosts(
 ) -> Result<Done, String> {
     let (key, _) = load(data, app)?;
     let owner = Owner::open(data, node_url).await?;
-    let current = owner.current(app).await.ok_or("Keine Version dieser App gefunden - erst `app publish`.")?;
+    let current = owner.current(app).await.ok_or(t("apps.no_version"))?;
     let mut hosts: Vec<Id> = current.manifest.hosts.iter().filter(|host| !remove.contains(host)).cloned().collect();
     for host in add {
         if !hosts.contains(&host) {
@@ -362,15 +366,12 @@ pub async fn change_hosts(
         }
     }
     if hosts.is_empty() {
-        return Err("Eine App braucht mindestens einen Host.".into());
+        return Err(t("apps.no_host").into());
     }
     // `app hosts` uploads nothing: the new hosts fetch the files from the hosts of the new version. Without one of the
     // current hosts among them nobody would have the files - and the old hosts stop at once (fail closed).
     if !hosts.iter().any(|host| current.manifest.hosts.contains(host)) {
-        return Err("Mindestens ein bisheriger Host muss bleiben - von ihm holen die neuen Hosts die Dateien. Erst \
-                    `app hosts --add <neu>`, warten, bis der neue Host die App ausliefert, dann `app hosts --remove <alt>` \
-                    (oder `app publish --folder … --host <neu>`, das lädt die Dateien hoch)."
-            .into());
+        return Err(t("apps.keep_one_host").into());
     }
     owner.check_hosts(&hosts)?;
     let manifest: &AppManifest = &current.manifest;
@@ -383,7 +384,8 @@ pub async fn change_hosts(
     };
     let (client, host) = owner.client(&hosts).await?;
     let statement = client.sign_app(&key, &draft, manifest.files.clone()).map_err(|e| e.to_string())?;
-    let published = client.publish_app(&statement).await.map_err(|e| format!("Veröffentlichen: {e}"))?;
+    let published =
+        client.publish_app(&statement).await.map_err(|e| fill("apps.publish", &[("error", &e.to_string())]))?;
     let (retired, unreached) = owner.retire(Some(&current), &statement, &hosts).await;
     let url = owner.url_of(&host).unwrap_or_default();
     Ok(Done { version: published.version, host, url, active: published.active, hosts, retired, unreached })
@@ -432,7 +434,11 @@ mod tests {
         let other = net.add_node(&[]).await?;
         net.seal_as(&other, "gateway,web").await?;
         let at_once = change_hosts(&data, &app, vec![other.id()], vec![host.id()], url).await;
-        assert!(at_once.as_ref().err().is_some_and(|error| error.contains("bisheriger Host")), "{:?}", at_once.err());
+        assert!(
+            at_once.as_ref().err().is_some_and(|error| error.contains("current host must stay")),
+            "{:?}",
+            at_once.err()
+        );
         // Add first, then remove: the removed host is told and stops at once.
         assert_eq!(change_hosts(&data, &app, vec![other.id()], Vec::new(), url).await?.version, 5);
         served(&format!("{}/app/{app}/", other.url), entry).await?;

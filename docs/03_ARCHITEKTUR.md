@@ -145,12 +145,12 @@ Mehrere Anbieter → Auswahl nach Stufe, Ruf, Last (Erbe von BridgeAgent).
 - Fehler-Antworten einer Schnittstelle (fester Code + kurze Meldung, docs/04 §9: Protokoll des Knotens, Dienste,
   SDKs) stehen Englisch im Code – Programme entscheiden über den Code. Daten bleiben, auch deutsche: Gründe in
   signierten Aussagen, der Name des ersten Geräts eines Kontos, der Ersatz-Kurzname (ADR 0034, Nachtrag Teil 43).
-- Stand Teil 43: BridgeControll (Oberfläche und Server-Meldungen, Teil 40), die Vorlagen (Felder in
-  `template.json`, Seiten über ihren eigenen Katalog `templates/texts/en.json`, docs/13 §2), die Seiten der Knoten
-  und Bridge Login im Rahmen (Katalog `crates/bridge-node/texts/en.json`), die Seiten des Tors
-  (`crates/bridge-gate/texts/en.json`), die Meldungen der Verwaltung des Knotens (Katalog des Knotens), Dienste, SDK
-  und Kern. Noch Deutsch: die Konsole von `bridge-node` – sie folgt in Teil 44. Texte, die der Kern liefert (Namen der
-  Fähigkeiten in `bridge-net`), zeigen BridgeControll und die Status-Seite des Knotens über ihren Schlüssel aus dem
+- Stand Teil 44: alles, was man sieht, ist Englisch – BridgeControll (Oberfläche und Server-Meldungen, Teil 40),
+  die Vorlagen (Felder in `template.json`, Seiten über ihren eigenen Katalog `templates/texts/en.json`, docs/13 §2),
+  die Seiten der Knoten und Bridge Login im Rahmen, die Meldungen der Verwaltung des Knotens und der Module `apps`,
+  `names`, `backup` (alle im Katalog `crates/bridge-node/texts/en.json`), die Seiten des Tors
+  (`crates/bridge-gate/texts/en.json`), die Konsolen, Dienste, SDKs und der Kern. Texte, die der Kern liefert (Namen
+  der Fähigkeiten in `bridge-net`), zeigen BridgeControll und die Status-Seite des Knotens über ihren Schlüssel aus dem
   eigenen Katalog; eine Fähigkeit, die sie noch nicht kennen, behält den (englischen) Text des Kerns.
 
 ## 8. Was aus Bridge 3 weiterlebt

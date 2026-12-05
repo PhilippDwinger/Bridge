@@ -15,6 +15,7 @@ use bridge_net::names::{MAX_NAME_HOSTS, MAX_NAME_LIFETIME_MS, MAX_TAGS};
 use bridge_net::{Body, Category, Name, NameKind, NetState, Revoke, RevokeTarget};
 use bridge_node::admin::{AdminClient, YEAR_MS};
 use bridge_node::keyfile;
+use bridge_node::texts::{fill, t};
 
 use crate::apps::{self, Owner};
 
@@ -59,46 +60,39 @@ pub struct Registered {
     pub hash: String,
 }
 
-/// German reason for a refused name (or why a name does not resolve).
+/// Why a name is refused (or does not resolve), for people - from the node's catalog.
 #[must_use]
 pub fn refusal(error: &bridge_net::NetError) -> String {
     use bridge_net::NetError;
     match error {
-        NetError::NotMember => "der Inhaber ist kein Mitglied des Netzes".into(),
-        NetError::Banned => "der Inhaber oder das Ziel ist gesperrt".into(),
-        NetError::QuotaExceeded(message) if message.contains("of this owner today") => {
-            "der Inhaber hat heute schon genug Namens-Einträge gemacht (Kontingent seiner Stufe + 2 am Tag) - morgen \
-             wieder"
-                .into()
-        }
-        NetError::QuotaExceeded(message) if message.contains("name entries per day") => {
-            "das Netz nimmt heute keine Namens-Einträge mehr an - morgen wieder".into()
-        }
-        NetError::QuotaExceeded(_) => "das Kontingent an Namen für die Stufe des Inhabers ist erschöpft".into(),
-        NetError::Forbidden(message) if message.contains("taken") => "der Name gehört schon jemand anderem".into(),
-        NetError::Forbidden(message) if message.contains("less than a day") => {
-            "der Name wurde vor weniger als einem Tag geändert - ändern geht höchstens einmal am Tag, verlängern \
-             jederzeit in den letzten 30 Tagen vor dem Ablauf"
-                .into()
-        }
+        NetError::NotMember => t("names.not_member").into(),
+        NetError::Banned => t("names.banned").into(),
+        NetError::QuotaExceeded(message) if message.contains("of this owner today") => t("names.owner_today").into(),
+        NetError::QuotaExceeded(message) if message.contains("name entries per day") => t("names.net_today").into(),
+        NetError::QuotaExceeded(_) => t("names.quota").into(),
+        NetError::Forbidden(message) if message.contains("taken") => t("names.taken").into(),
+        NetError::Forbidden(message) if message.contains("less than a day") => t("names.changed_today").into(),
         NetError::Forbidden(message) if message.contains("earlier statement") || message.contains("not newer") => {
-            "es gibt schon eine neuere Aussage zu diesem Namen (die Uhr dieses PCs geht nach?)".into()
+            t("names.newer").into()
         }
         NetError::Forbidden(message) if message.contains("confusable") => {
-            format!("zu ähnlich zu einem bestehenden Namen ({message})")
+            fill("names.confusable", &[("message", message)])
         }
-        NetError::Forbidden(message) if message.contains("reserved") => {
-            "der Name oder ein Schlagwort enthält ein reserviertes Wort (Bank, Login, Admin …) - das geht erst ab Stufe 3"
-                .into()
-        }
-        NetError::Forbidden(message) if message.contains("level") => {
-            format!("die Stufe des Inhabers reicht nicht ({message})")
-        }
-        NetError::Forbidden(message) if message.contains("18+") => {
-            "18+-Inhalte sind in diesem Netz nicht erlaubt".into()
-        }
+        NetError::Forbidden(message) if message.contains("reserved") => t("names.reserved").into(),
+        NetError::Forbidden(message) if message.contains("level") => fill("names.level", &[("message", message)]),
+        NetError::Forbidden(message) if message.contains("18+") => t("names.adult").into(),
         other => other.to_string(),
     }
+}
+
+/// Whether `error` (from [`register`]) is the refusal for the owner's level - for BridgeControll, which then waits a
+/// moment (a seal made just now may not count at the log operator yet). The check sits next to the text it checks
+/// and follows the catalog.
+#[must_use]
+pub fn is_level_refusal(error: &str) -> bool {
+    let text = t("names.level");
+    let head = text.split("{message}").next().unwrap_or(text);
+    !head.trim().is_empty() && error.contains(head)
 }
 
 /// The address of a name in this network.
@@ -111,10 +105,9 @@ fn address(state: &NetState, name: &str) -> String {
 
 /// `name register`.
 pub async fn register(data: &Path, request: Request<'_>, node_url: Option<&str>) -> Result<Registered, String> {
-    bridge_net::names::check_name(request.name)
-        .map_err(|_| "--name: 2-40 Zeichen a-z 0-9 -, nicht mit - beginnend oder endend, kein --".to_owned())?;
+    bridge_net::names::check_name(request.name).map_err(|_| t("names.name_format").to_owned())?;
     if request.tags.len() > MAX_TAGS {
-        return Err("--tags: höchstens 8".into());
+        return Err(t("names.tags").into());
     }
     let owner_side = Owner::open(data, node_url).await?;
     let now = now();
@@ -158,11 +151,11 @@ pub async fn register(data: &Path, request: Request<'_>, node_url: Option<&str>)
     let exp = now.saturating_add((days * 24 * 3600 * 1000).min(MAX_NAME_LIFETIME_MS));
     let statement = name
         .sign_name(owner_side.admin.net(), now, exp, &owner, app.as_ref())
-        .map_err(|e| format!("Name ungültig: {e}"))?;
+        .map_err(|e| fill("names.invalid", &[("error", &e.to_string())]))?;
     owner_side
         .state
         .validate_candidate(&statement, now)
-        .map_err(|e| format!("Name {} wird nicht angenommen: {}", request.name, refusal(&e)))?;
+        .map_err(|e| fill("names.refused", &[("name", request.name), ("reason", &refusal(&e))]))?;
     let submitted = owner_side.admin.submit(&statement).await?;
     Ok(Registered { address: address(&owner_side.state, request.name), index: submitted.index, hash: submitted.hash })
 }
@@ -201,8 +194,11 @@ pub async fn list(data: &Path, owner: Option<&Id>, node_url: Option<&str>) -> Re
                 continue;
             }
             let status = match state.resolve_name(&info.name.name, now) {
-                Ok(resolved) => format!("{} (Stufe {})", resolved.category.as_str(), resolved.owner_level),
-                Err(error) => format!("löst nicht auf: {}", refusal(&error)),
+                Ok(resolved) => fill(
+                    "names.resolves",
+                    &[("category", resolved.category.as_str()), ("level", &resolved.owner_level.to_string())],
+                ),
+                Err(error) => fill("names.not_resolving", &[("reason", &refusal(&error))]),
             };
             out.push(Listed {
                 address: address(&state, &info.name.name),
@@ -222,19 +218,21 @@ pub async fn list(data: &Path, owner: Option<&Id>, node_url: Option<&str>) -> Re
 pub async fn revoke(data: &Path, name: &str, reason: &str, node_url: Option<&str>) -> Result<(String, u64), String> {
     let admin = AdminClient::load(data, node_url)?;
     let (_, state) = admin.load_state().await?;
-    let info = state.name_info(name).ok_or_else(|| format!("Den Namen {name} gibt es in diesem Netz nicht."))?;
+    let info = state.name_info(name).ok_or_else(|| fill("names.unknown", &[("name", name)]))?;
     let revoke = Revoke { target: RevokeTarget::Statement(info.hash), reason: reason.to_owned() };
     let now = now();
     let owner = apps::owner(data)?;
     let node = keyfile::load_or_create(data)?;
     let (statement, who) = if owner.id() == &info.name.owner {
-        (revoke.sign(admin.net(), now, now + YEAR_MS, &owner).map_err(|e| e.to_string())?, "als Inhaber")
+        (revoke.sign(admin.net(), now, now + YEAR_MS, &owner).map_err(|e| e.to_string())?, t("names.as_owner"))
     } else if node.id() == &info.name.owner {
-        (revoke.sign(admin.net(), now, now + YEAR_MS, &node).map_err(|e| e.to_string())?, "als Inhaber (Knoten)")
+        (revoke.sign(admin.net(), now, now + YEAR_MS, &node).map_err(|e| e.to_string())?, t("names.as_owner_node"))
     } else {
-        (admin.sign(&revoke, YEAR_MS)?, "als Admin")
+        (admin.sign(&revoke, YEAR_MS)?, t("names.as_admin"))
     };
-    state.validate_candidate(&statement, now).map_err(|e| format!("Widerruf wird nicht angenommen: {e}"))?;
+    state
+        .validate_candidate(&statement, now)
+        .map_err(|e| fill("names.revoke_refused", &[("error", &e.to_string())]))?;
     let submitted = admin.submit(&statement).await?;
     Ok((who.to_owned(), submitted.index))
 }
@@ -247,11 +245,25 @@ mod tests {
 
     use super::*;
 
+    /// Only the refusal for the owner's level counts as one (BridgeControll retries it for a while): not a reserved
+    /// word - its reason also says "level 3" -, not a taken name, not a reason that merely quotes the words.
+    #[test]
+    fn only_the_level_refusal_is_one() {
+        use bridge_net::NetError;
+        let refused = |error: NetError| fill("names.refused", &[("name", "shop"), ("reason", &refusal(&error))]);
+        assert!(is_level_refusal(&refused(NetError::Forbidden("name: the owner needs level 1".into()))));
+        let reserved = NetError::Forbidden("name: the name or a tag contains a reserved word (needs level 3)".into());
+        assert!(!is_level_refusal(&refused(reserved)));
+        assert!(!is_level_refusal(&refused(NetError::Forbidden("name: taken".into()))));
+        assert!(!is_level_refusal(&refused(NetError::NotMember)));
+        assert!(!is_level_refusal("level"), "a word alone is not the refusal");
+    }
+
     fn request(name: &str, target: Target) -> Request<'_> {
         Request { name, target, description: "Test", tags: vec!["laden".into()], category: Category::General, days: 30 }
     }
 
-    /// The commands end to end in the owner node's folder: a level-0 owner is refused with a German reason; sealed at
+    /// The commands end to end in the owner node's folder: a level-0 owner is refused for its level; sealed at
     /// level 1 it names its app; a confusable is refused; the node names itself with a reserved word (level 3); list
     /// and revoke (as owner key and as node).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -266,14 +278,14 @@ mod tests {
         apps::publish(&data, &app, folder.path(), Vec::new(), None, None, url).await?;
         served(&format!("{}/app/{app}/", net.owner.url), b"<!doctype html><h1>Hallo Bridge-App</h1>").await?;
         let refused = register(&data, request("shop", Target::App(app.clone())), url).await;
-        assert!(refused.as_ref().err().is_some_and(|error| error.contains("Stufe")), "{:?}", refused.as_ref().err());
+        assert!(refused.as_ref().err().is_some_and(|error| is_level_refusal(error)), "{:?}", refused.as_ref().err());
         let owner = apps::owner(&data)?;
         let seal = Seal { subject: owner.id().clone(), level: 1, services: Services::NONE, card: None };
         net.admin.submit(&net.admin.sign(&seal, YEAR_MS)?).await?;
         let done = eventually("level 1", || register(&data, request("shop", Target::App(app.clone())), url)).await?;
         assert_eq!(done.address, "shop.testnetz");
         let confusable = register(&data, request("sh0p", Target::Member), url).await;
-        assert!(confusable.as_ref().err().is_some_and(|error| error.contains("ähnlich")), "{:?}", confusable.err());
+        assert!(confusable.as_ref().err().is_some_and(|error| error.contains("similar")), "{:?}", confusable.err());
         let reserved = register(&data, request("support", Target::Node), url).await?;
         assert_eq!(reserved.address, "support.testnetz");
         let (listed, total) = eventually("both listed", || async {
@@ -288,9 +300,9 @@ mod tests {
             listed.iter().map(|n| &n.status).collect::<Vec<_>>()
         );
         let (who, _) = revoke(&data, "shop", "Test", url).await?;
-        assert_eq!(who, "als Inhaber");
+        assert_eq!(who, "as owner");
         let (who, _) = revoke(&data, "support", "", url).await?;
-        assert_eq!(who, "als Inhaber (Knoten)");
+        assert_eq!(who, "as owner (node)");
         assert!(revoke(&data, "unbekannt", "", url).await.is_err());
         let (listed, _) = eventually("none listed", || async {
             let (listed, total) = list(&data, None, url).await?;

@@ -14,7 +14,7 @@ fn now() -> i64 {
 fn read(path: &str, max: u64) -> Result<Vec<u8>, String> {
     let size = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?.len();
     if size > max {
-        return Err(format!("{path}: zu groß"));
+        return Err(format!("{path}: too large"));
     }
     std::fs::read(path).map_err(|e| format!("{path}: {e}"))
 }
@@ -49,12 +49,12 @@ pub fn list(data: &Path) -> Vec<String> {
         .into_iter()
         .map(|(manifest, disabled)| {
             format!(
-                "{}  {} v{}  Fähigkeiten: {:?}{}",
+                "{}  {} v{}  capabilities: {:?}{}",
                 manifest.plugin,
                 manifest.name,
                 manifest.version,
                 manifest.grants,
-                if disabled { "  [AUS]" } else { "" }
+                if disabled { "  [OFF]" } else { "" }
             )
         })
         .collect()
@@ -62,6 +62,6 @@ pub fn list(data: &Path) -> Vec<String> {
 
 /// Switches a plugin off or on.
 pub fn set_disabled(data: &Path, id: &str, disabled: bool) -> Result<(), String> {
-    let id = Id::parse(id).map_err(|_| "--id: eine Plugin-ID".to_owned())?;
+    let id = Id::parse(id).map_err(|_| "--id: a plugin ID".to_owned())?;
     plugins::set_disabled(data, &id, disabled)
 }
