@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 
 use qrcodegen::{QrCode, QrCodeEcc};
 
+use crate::texts;
+
 /// Longest text turned into a QR code (a join link has at most 1,024 characters).
 pub const MAX_QR_TEXT: usize = 1024;
 /// Quiet zone around the code, in modules.
@@ -14,9 +16,9 @@ const QUIET: i32 = 4;
 /// The SVG of a QR code for `text` (error correction level M).
 pub fn svg(text: &str) -> Result<String, String> {
     if text.is_empty() || text.len() > MAX_QR_TEXT {
-        return Err(format!("QR-Code: 1 bis {MAX_QR_TEXT} Zeichen"));
+        return Err(texts::fill("qr.size", &[("max", &MAX_QR_TEXT.to_string())]));
     }
-    let code = QrCode::encode_text(text, QrCodeEcc::Medium).map_err(|_| "QR-Code: Text zu lang".to_owned())?;
+    let code = QrCode::encode_text(text, QrCodeEcc::Medium).map_err(|_| texts::t("qr.too_long").to_owned())?;
     let size = code.size();
     let full = size + 2 * QUIET;
     let mut path = String::with_capacity(usize::try_from(size * size).unwrap_or(0) * 8);
@@ -27,9 +29,10 @@ pub fn svg(text: &str) -> Result<String, String> {
             }
         }
     }
+    let label = texts::t("qr.label");
     Ok(format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {full} {full}\" shape-rendering=\"crispEdges\" \
-         role=\"img\" aria-label=\"QR-Code des Einladungslinks\"><path fill=\"currentColor\" d=\"{path}\"/></svg>"
+         role=\"img\" aria-label=\"{label}\"><path fill=\"currentColor\" d=\"{path}\"/></svg>"
     ))
 }
 

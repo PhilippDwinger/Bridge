@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::RwLock;
 
 use crate::now_ms;
+use crate::texts;
 
 /// Most log entries a view replays (beyond that the view stops growing and says so).
 pub const MAX_VIEW_ENTRIES: u64 = 1 << 18;
@@ -109,7 +110,8 @@ pub struct NetView {
 
 impl NetView {
     fn genesis(net: &Id, entry: &[u8]) -> Result<Self, String> {
-        let state = NetState::genesis(net, entry).map_err(|e| format!("Eintrag 0 ungültig: {e}"))?;
+        let state =
+            NetState::genesis(net, entry).map_err(|e| texts::fill("status.genesis", &[("error", &e.to_string())]))?;
         Ok(Self {
             net: net.clone(),
             size: 1,
@@ -292,17 +294,18 @@ impl Poller {
 
 /// `GET /v4/info`, checked: the card is self-signed, the info statement is signed by it.
 async fn fetch_info(http: &HttpClient) -> Result<NodeInfo, String> {
-    let answer = http.get("/v4/info").await.map_err(|e| format!("nicht erreichbar: {e}"))?;
+    let answer =
+        http.get("/v4/info").await.map_err(|e| texts::fill("status.unreachable", &[("error", &e.to_string())]))?;
     let Ok(Value::Object(object)) = parse_strict(&answer.body, 64 * 1024) else {
-        return Err(format!("antwortet unverständlich ({})", answer.status));
+        return Err(texts::fill("status.garbled", &[("status", &answer.status.to_string())]));
     };
     let card = KeyCard::from_value(object.get("card").cloned().unwrap_or(Value::Null))
-        .map_err(|e| format!("Karte ungültig: {e}"))?;
+        .map_err(|e| texts::fill("status.bad_card", &[("error", &e.to_string())]))?;
     let statement = Statement::from_value(object.get("info").cloned().unwrap_or(Value::Null))
-        .map_err(|e| format!("Info ungültig: {e}"))?;
-    statement.verify(&[&card], 1).map_err(|_| "Info nicht vom Knoten signiert".to_owned())?;
+        .map_err(|e| texts::fill("status.bad_info", &[("error", &e.to_string())]))?;
+    statement.verify(&[&card], 1).map_err(|_| texts::t("status.info_unsigned").to_owned())?;
     if statement.kind() != "info" {
-        return Err("keine Info".into());
+        return Err(texts::t("status.no_info").into());
     }
     let body = statement.body();
     let network = body.get("network");
@@ -325,14 +328,20 @@ pub async fn fetch_log(http: &HttpClient, net: &Id, from: u64, to: u64) -> Resul
     let mut next = from;
     while next < to {
         let body = json!({"from": next, "max": bridge_net::log::MAX_PAGE_ENTRIES}).to_string().into_bytes();
-        let answer = http.post(&path, None, body).await.map_err(|e| format!("Log: {e}"))?;
+        let answer =
+            http.post(&path, None, body).await.map_err(|e| texts::fill("status.log", &[("error", &e.to_string())]))?;
         let Ok(Value::Object(page)) = parse_strict(&answer.body, 4 * 1024 * 1024) else {
-            return Err(format!("Log: unverständlich ({})", answer.status));
+            return Err(texts::fill("status.log_garbled", &[("status", &answer.status.to_string())]));
         };
         if answer.status != 200 {
-            return Err(format!("Log: {}", page.get("error").and_then(Value::as_str).unwrap_or("Fehler")));
+            let error = page.get("error").and_then(Value::as_str).unwrap_or(texts::t("common.error"));
+            return Err(texts::fill("status.log", &[("error", error)]));
         }
-        let list = page.get("entries").and_then(Value::as_array).filter(|list| !list.is_empty()).ok_or("Log: leer")?;
+        let list = page
+            .get("entries")
+            .and_then(Value::as_array)
+            .filter(|list| !list.is_empty())
+            .ok_or(texts::t("status.log_empty"))?;
         for item in list {
             if next >= to {
                 break;
@@ -342,7 +351,7 @@ pub async fn fetch_log(http: &HttpClient, net: &Id, from: u64, to: u64) -> Resul
                 "entry",
                 bridge_net::log::MAX_ENTRY_BYTES,
             )
-            .map_err(|e| format!("Log: {e}"))?;
+            .map_err(|e| texts::fill("status.log", &[("error", &e.to_string())]))?;
             entries.push(entry);
             next += 1;
         }

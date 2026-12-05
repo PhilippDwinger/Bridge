@@ -17,6 +17,8 @@ use bridge_node::ReaderAccess;
 use bridge_transport::PeerAddresses;
 use serde_json::{Map, Value, json};
 
+use crate::texts;
+
 /// File name of the settings inside the app folder.
 pub const CONFIG_FILE: &str = "bridgecontroll.json";
 /// Folder of the node data folders inside the app folder.
@@ -92,11 +94,11 @@ pub struct NodeEntry {
     /// Which addresses other nodes chose the node calls (`--peer-addresses`, docs/06 §2): BridgeControll's default is
     /// `tailnet` (public + Tailscale's ranges); the settings offer "Öffentlich", "Öffentlich + Tailnet", "Alle".
     pub peer_addresses: PeerAddresses,
-    /// Who may use the node's reader (`--reader`, docs/08 §8): `local` (default, the Bridge-Browser of this PC),
+    /// Who may use the node's reader (`--reader`, docs/08 §8): `local` (default, the Bridge Browser of this PC),
     /// `lan`, `tailnet` or `off`.
     pub reader: ReaderAccess,
     /// The port of the node's loopback reader on 127.0.0.1 (`--reader-listen`, review 9): only for a node with a public
-    /// address, whose main port trusts the local proxy (Tailscale Funnel) - the Bridge-Browser of this PC uses this one.
+    /// address, whose main port trusts the local proxy (Tailscale Funnel) - the Bridge Browser of this PC uses this one.
     pub reader_port: Option<u16>,
     /// The network key under which this node is public through the gate (`/bridge4/<key>/`, docs/11 §2) - set by
     /// "Öffentlich machen", fixed from then on; `public_url` is the gate's address then.
@@ -147,36 +149,47 @@ impl NodeEntry {
     }
 
     fn from_value(value: &Value) -> Result<Self, String> {
-        let object = value.as_object().ok_or("Knoten: kein Objekt")?;
+        let object = value.as_object().ok_or_else(|| texts::fill("config.bad_node", &[("field", "JSON object")]))?;
         // `peer_addresses` came later: a file without it means the default (`tailnet`).
         let peer_addresses = match object.get("peer_addresses") {
             None => PeerAddresses::Tailnet,
-            Some(value) => value.as_str().and_then(PeerAddresses::parse).ok_or("Knoten: peer_addresses")?,
+            Some(value) => value
+                .as_str()
+                .and_then(PeerAddresses::parse)
+                .ok_or_else(|| texts::fill("config.bad_node", &[("field", "peer_addresses")]))?,
         };
-        // `reader` came with the Bridge-Browser: a file without it means the node's default (`local`).
+        // `reader` came with the Bridge Browser: a file without it means the node's default (`local`).
         let reader = match object.get("reader") {
             None => ReaderAccess::Local,
-            Some(value) => value.as_str().and_then(ReaderAccess::parse).ok_or("Knoten: reader")?,
+            Some(value) => value
+                .as_str()
+                .and_then(ReaderAccess::parse)
+                .ok_or_else(|| texts::fill("config.bad_node", &[("field", "reader")]))?,
         };
         // `reader_port` came with the loopback reader (review 9): a file without it means none (yet).
         let reader_port = match object.get("reader_port") {
             None | Some(Value::Null) => None,
-            other => Some(port(other).ok_or("Knoten: reader_port")?),
+            other => Some(port(other).ok_or_else(|| texts::fill("config.bad_node", &[("field", "reader_port")]))?),
         };
         // `public_key`/`public_web` came with the gate (phase 7): a file without them means not public.
         let public_key = match object.get("public_key") {
             None | Some(Value::Null) => None,
             Some(Value::String(key)) => Some(key.clone()),
-            _ => return Err("Knoten: public_key".into()),
+            _ => return Err(texts::fill("config.bad_node", &[("field", "public_key")])),
         };
         let public_web = match object.get("public_web") {
             None => true,
-            Some(value) => value.as_bool().ok_or("Knoten: public_web")?,
+            Some(value) => value.as_bool().ok_or_else(|| texts::fill("config.bad_node", &[("field", "public_web")]))?,
         };
-        // `storage_gib` came with "Speicher fürs Netz" (docs/09 §4a): a file without it means the node's default.
+        // `storage_gib` came with "Storage for the network" (docs/09 §4a): a file without it means the node's default.
         let storage_gib = match object.get("storage_gib") {
             None | Some(Value::Null) => None,
-            Some(value) => Some(value.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("Knoten: storage_gib")?),
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| texts::fill("config.bad_node", &[("field", "storage_gib")]))?,
+            ),
         };
         let mut object = object.clone();
         object.remove("peer_addresses");
@@ -203,22 +216,27 @@ impl NodeEntry {
                 "created",
             ],
         )?;
-        let text = |name: &str| object.get(name).and_then(Value::as_str).ok_or(format!("Knoten: {name} fehlt"));
+        let text = |name: &str| {
+            object.get(name).and_then(Value::as_str).ok_or_else(|| texts::fill("config.bad_node", &[("field", name)]))
+        };
         let optional_text = |name: &str| match object.get(name) {
             Some(Value::Null) => Ok(None),
             Some(Value::String(text)) => Ok(Some(text.clone())),
-            _ => Err(format!("Knoten: {name} ist kein Text")),
+            _ => Err(texts::fill("config.bad_node", &[("field", name)])),
         };
-        let flag = |name: &str| object.get(name).and_then(Value::as_bool).ok_or(format!("Knoten: {name} fehlt"));
+        let flag = |name: &str| {
+            object.get(name).and_then(Value::as_bool).ok_or_else(|| texts::fill("config.bad_node", &[("field", name)]))
+        };
         let entry = Self {
             id: text("id")?.to_owned(),
             name: text("name")?.to_owned(),
             net_name: text("net_name")?.to_owned(),
-            role: NodeRole::parse(text("role")?).ok_or("Knoten: role")?,
-            listen_port: port(object.get("listen_port")).ok_or("Knoten: listen_port")?,
+            role: NodeRole::parse(text("role")?).ok_or_else(|| texts::fill("config.bad_node", &[("field", "role")]))?,
+            listen_port: port(object.get("listen_port"))
+                .ok_or_else(|| texts::fill("config.bad_node", &[("field", "listen_port")]))?,
             lan_port: match object.get("lan_port") {
                 Some(Value::Null) => None,
-                other => Some(port(other).ok_or("Knoten: lan_port")?),
+                other => Some(port(other).ok_or_else(|| texts::fill("config.bad_node", &[("field", "lan_port")]))?),
             },
             public_url: optional_text("public_url")?,
             autostart: flag("autostart")?,
@@ -231,7 +249,10 @@ impl NodeEntry {
             public_key,
             public_web,
             storage_gib,
-            created: object.get("created").and_then(Value::as_i64).ok_or("Knoten: created")?,
+            created: object
+                .get("created")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| texts::fill("config.bad_node", &[("field", "created")]))?,
         };
         entry.check()?;
         Ok(entry)
@@ -240,42 +261,47 @@ impl NodeEntry {
     /// Checks every field (also before an entry is added).
     pub fn check(&self) -> Result<(), String> {
         check_id(&self.id)?;
-        check_name(&self.name, "Name des Knotens")?;
+        check_name(&self.name, texts::t("config.node_name"))?;
         if !self.net_name.is_empty() {
-            check_name(&self.net_name, "Name des Netzes")?;
+            check_name(&self.net_name, texts::t("wizard.name"))?;
         }
         if self.listen_port < MIN_PORT || self.lan_port.is_some_and(|port| port < MIN_PORT) {
-            return Err(format!("Ports ab {MIN_PORT}"));
+            return Err(texts::fill("config.ports_min", &[("min", &MIN_PORT.to_string())]));
         }
         if self.lan_port == Some(self.listen_port) {
-            return Err("LAN-Port und Port müssen verschieden sein".into());
+            return Err(texts::t("config.lan_port_same").into());
         }
         if let Some(reader) = self.reader_port {
             if reader < MIN_PORT || reader == self.listen_port || Some(reader) == self.lan_port {
-                return Err(format!("Leser-Port: ab {MIN_PORT}, verschieden von Port und LAN-Port"));
+                return Err(texts::fill("config.reader_port", &[("min", &MIN_PORT.to_string())]));
             }
         }
         if let Some(url) = &self.public_url {
-            bridge_core::keys::check_url(url).map_err(|_| format!("Adresse {url:?} ist ungültig"))?;
+            bridge_core::keys::check_url(url)
+                .map_err(|_| texts::fill("config.bad_url", &[("url", &format!("{:?}", url))]))?;
         }
         if let Some(link) = &self.join_link {
-            bridge_core::JoinLink::parse(link).map_err(|e| format!("Einladungslink: {e}"))?;
+            bridge_core::JoinLink::parse(link)
+                .map_err(|e| texts::fill("config.bad_link", &[("error", &e.to_string())]))?;
         }
         if self.probe.as_deref().is_some_and(|probe| probe != "web" && probe != "-") {
-            return Err("probe: web oder -".into());
+            return Err(texts::t("config.probe").into());
         }
         if self.storage_gib.is_some_and(|gib| !(MIN_STORAGE_GIB..=MAX_STORAGE_GIB).contains(&gib)) {
-            return Err(format!("Speicher: {MIN_STORAGE_GIB}-{MAX_STORAGE_GIB} GB"));
+            return Err(texts::fill(
+                "config.storage",
+                &[("min", &MIN_STORAGE_GIB.to_string()), ("max", &MAX_STORAGE_GIB.to_string())],
+            ));
         }
         if self.reader == ReaderAccess::Public {
-            return Err("Leser public gibt es nur über „Make public“".into());
+            return Err(texts::t("config.reader_public").into());
         }
         if let Some(key) = &self.public_key {
             if !bridge_gate::route::valid_key(key) {
-                return Err("Netz-Schlüssel: <netz> oder <netz>/<knoten> aus a-z, 0-9, - (je höchstens 64), nicht bridge3/bridge4, kein reservierter Knoten-Name".into());
+                return Err(texts::t("config.bad_key").into());
             }
             if self.public_url.is_none() {
-                return Err("öffentlich ohne Adresse".into());
+                return Err(texts::t("config.public_no_url").into());
             }
         }
         Ok(())
@@ -316,23 +342,26 @@ impl PublicConfig {
     }
 
     fn from_value(value: &Value) -> Result<Self, String> {
-        let object = value.as_object().ok_or("public: kein Objekt")?;
+        let object = value.as_object().ok_or_else(|| texts::fill("config.bad_public", &[("field", "JSON object")]))?;
         exact(object, &["gate_port", "funnel_port", "funnel_on", "host"])?;
         let config = Self {
             gate_port: match object.get("gate_port") {
                 Some(Value::Null) => None,
-                other => Some(port(other).ok_or("public: gate_port")?),
+                other => Some(port(other).ok_or_else(|| texts::fill("config.bad_public", &[("field", "gate_port")]))?),
             },
             funnel_port: object
                 .get("funnel_port")
                 .and_then(Value::as_u64)
                 .and_then(|p| u16::try_from(p).ok())
-                .ok_or("public: funnel_port")?,
-            funnel_on: object.get("funnel_on").and_then(Value::as_bool).ok_or("public: funnel_on")?,
+                .ok_or_else(|| texts::fill("config.bad_public", &[("field", "funnel_port")]))?,
+            funnel_on: object
+                .get("funnel_on")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| texts::fill("config.bad_public", &[("field", "funnel_on")]))?,
             host: match object.get("host") {
                 Some(Value::Null) => None,
                 Some(Value::String(host)) => Some(host.clone()),
-                _ => return Err("public: host".into()),
+                _ => return Err(texts::fill("config.bad_public", &[("field", "host")])),
             },
         };
         config.check()?;
@@ -342,10 +371,10 @@ impl PublicConfig {
     /// Funnel port one of [`FUNNEL_PORTS`], gate port not privileged, host a DNS name.
     pub fn check(&self) -> Result<(), String> {
         if !FUNNEL_PORTS.contains(&self.funnel_port) {
-            return Err("Funnel-Port: 443, 8443 oder 10000".into());
+            return Err(texts::t("config.funnel_port").into());
         }
         if self.gate_port.is_some_and(|port| port < MIN_PORT) {
-            return Err(format!("Tor-Port ab {MIN_PORT}"));
+            return Err(texts::fill("config.gate_port", &[("min", &MIN_PORT.to_string())]));
         }
         if let Some(host) = &self.host {
             check_host(host)?;
@@ -375,7 +404,7 @@ pub fn check_host(host: &str) -> Result<(), String> {
                 && !label.ends_with('-')
                 && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         });
-    if ok { Ok(()) } else { Err(format!("Tailscale-Name {host:?} ist ungültig")) }
+    if ok { Ok(()) } else { Err(texts::fill("config.bad_host", &[("host", &format!("{:?}", host))])) }
 }
 
 /// Most Bridge 3 servers on one PC (docs/11 §8).
@@ -426,10 +455,10 @@ pub fn check_bridge3_id(id: &str) -> Result<(), String> {
         && !id.starts_with('-')
         && !id.ends_with('-');
     if !ok {
-        return Err("Server-ID: 2-40 Zeichen a-z, 0-9 und - (nicht am Anfang/Ende)".into());
+        return Err(texts::t("config.b3_id").into());
     }
     if BRIDGE3_RESERVED.contains(&id) {
-        return Err(format!("„{id}“ ist ein Pfad von Bridge und kann keine Server-ID sein."));
+        return Err(texts::fill("config.b3_reserved", &[("id", id)]));
     }
     Ok(())
 }
@@ -441,19 +470,29 @@ impl Bridge3Server {
     }
 
     fn from_value(value: &Value) -> Result<Self, String> {
-        let object = value.as_object().ok_or("Bridge-3-Server: kein Objekt")?;
+        let object = value.as_object().ok_or_else(|| texts::fill("config.bad_b3", &[("field", "JSON object")]))?;
         exact(object, &["id", "name", "node", "port", "password", "autostart", "created"])?;
         let text = |name: &str| {
-            object.get(name).and_then(Value::as_str).map(str::to_owned).ok_or(format!("Bridge-3-Server: {name}"))
+            object
+                .get(name)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| texts::fill("config.bad_b3", &[("field", name)]))
         };
         let server = Self {
             id: text("id")?,
             name: text("name")?,
             node: text("node")?,
-            port: port(object.get("port")).ok_or("Bridge-3-Server: port")?,
+            port: port(object.get("port")).ok_or_else(|| texts::fill("config.bad_b3", &[("field", "port")]))?,
             password: text("password")?,
-            autostart: object.get("autostart").and_then(Value::as_bool).ok_or("Bridge-3-Server: autostart")?,
-            created: object.get("created").and_then(Value::as_i64).ok_or("Bridge-3-Server: created")?,
+            autostart: object
+                .get("autostart")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| texts::fill("config.bad_b3", &[("field", "autostart")]))?,
+            created: object
+                .get("created")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| texts::fill("config.bad_b3", &[("field", "created")]))?,
         };
         server.check()?;
         Ok(server)
@@ -462,14 +501,14 @@ impl Bridge3Server {
     /// Every field.
     pub fn check(&self) -> Result<(), String> {
         check_bridge3_id(&self.id)?;
-        check_name(&self.name, "Name des Servers")?;
+        check_name(&self.name, texts::t("config.server_name"))?;
         check_id(&self.node)?;
         if self.port < MIN_PORT {
-            return Err(format!("Port ab {MIN_PORT}"));
+            return Err(texts::fill("config.port_min", &[("min", &MIN_PORT.to_string())]));
         }
         let count = self.password.chars().count();
         if !(8..=200).contains(&count) || self.password.chars().any(char::is_control) {
-            return Err("Passwort: 8 bis 200 Zeichen, keine Steuerzeichen".into());
+            return Err(texts::t("config.password").into());
         }
         Ok(())
     }
@@ -502,7 +541,7 @@ impl Bridge3Config {
 /// A path setting: 1-1024 characters, no control characters.
 pub fn check_path_setting(path: &str, what: &str) -> Result<(), String> {
     if path.trim().is_empty() || path.chars().count() > 1024 || path.chars().any(char::is_control) {
-        return Err(format!("{what}: 1 bis 1024 Zeichen, keine Steuerzeichen"));
+        return Err(texts::fill("config.path_setting", &[("what", what)]));
     }
     Ok(())
 }
@@ -535,14 +574,21 @@ impl AppConfig {
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Loaded::default()),
-            Err(error) => return Err(format!("{} nicht lesbar: {error}", path.display())),
+            Err(error) => {
+                return Err(texts::fill(
+                    "config.unreadable",
+                    &[("path", &path.display().to_string()), ("error", &error.to_string())],
+                ));
+            }
         };
-        let (config, mut warnings) = Self::parse_lenient(&bytes)
-            .map_err(|e| format!("{} ist beschädigt ({e}) - bitte prüfen, nichts wurde geändert", path.display()))?;
+        let (config, mut warnings) = Self::parse_lenient(&bytes).map_err(|e| {
+            texts::fill("config.damaged", &[("path", &path.display().to_string()), ("error", &e.to_string())])
+        })?;
         if !warnings.is_empty() {
             let backup = app_dir.join(crate::BACKUP_DIR).join(format!("bridgecontroll-{}.json", crate::now_ms()));
-            write_private(&backup, &bytes).map_err(|e| format!("Sicherung der Einstellungen: {e}"))?;
-            warnings.push(format!("Die alte Datei liegt unverändert in {}.", backup.display()));
+            write_private(&backup, &bytes)
+                .map_err(|e| texts::fill("config.backup_failed", &[("error", &e.to_string())]))?;
+            warnings.push(texts::fill("config.old_file", &[("path", &backup.display().to_string())]));
         }
         Ok(Loaded { config, warnings })
     }
@@ -560,7 +606,7 @@ impl AppConfig {
     /// one has, and those beyond [`MAX_NODES`]) are left out with a warning each.
     fn parse_lenient(bytes: &[u8]) -> Result<(Self, Vec<String>), String> {
         let value = parse_strict(bytes, MAX_CONFIG_BYTES).map_err(|e| e.to_string())?;
-        let object = value.as_object().ok_or("kein Objekt")?;
+        let object = value.as_object().ok_or(texts::t("config.not_object"))?;
         // `public` came with the gate (phase 7): a file without it means the defaults.
         let public = match object.get("public") {
             None => PublicConfig::default(),
@@ -574,19 +620,21 @@ impl AppConfig {
         let object = &object;
         exact(object, &["v", "nodes"])?;
         if object.get("v") != Some(&json!(1)) {
-            return Err("unbekannte Version".into());
+            return Err(texts::t("config.unknown_version").into());
         }
-        let list = object.get("nodes").and_then(Value::as_array).ok_or("nodes ist keine Liste")?;
+        let list = object.get("nodes").and_then(Value::as_array).ok_or(texts::t("config.nodes_list"))?;
         let mut config = Self { public, ..Self::default() };
         let mut warnings = Vec::new();
         for (index, item) in list.iter().enumerate() {
-            let label = item
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| check_id(id).is_ok())
-                .map_or_else(|| format!("Eintrag {}", index + 1), |id| format!("Knoten {id}"));
+            let label = item.get("id").and_then(Value::as_str).filter(|id| check_id(id).is_ok()).map_or_else(
+                || texts::fill("config.entry_n", &[("n", &(index + 1).to_string())]),
+                |id| texts::fill("config.node_n", &[("id", id)]),
+            );
             if config.nodes.len() >= MAX_NODES {
-                warnings.push(format!("{label} übersprungen: mehr als {MAX_NODES} Knoten"));
+                warnings.push(texts::fill(
+                    "config.skipped_max",
+                    &[("label", &label.to_string()), ("max", &MAX_NODES.to_string())],
+                ));
                 continue;
             }
             let entry = NodeEntry::from_value(item).and_then(|entry| {
@@ -596,26 +644,33 @@ impl AppConfig {
             });
             match entry {
                 Ok(entry) => config.nodes.push(entry),
-                Err(error) => warnings.push(format!("{label} übersprungen: {error}")),
+                Err(error) => warnings.push(texts::fill(
+                    "config.skipped",
+                    &[("label", &label.to_string()), ("error", &error.to_string())],
+                )),
             }
         }
         if let Some(bridge3) = bridge3 {
-            let object = bridge3.as_object().ok_or("bridge3: kein Objekt")?;
+            let object =
+                bridge3.as_object().ok_or_else(|| texts::fill("config.bad_bridge3", &[("field", "JSON object")]))?;
             exact(object, &["code_dir", "python", "servers"])?;
             let setting = |name: &str| match object.get(name) {
                 Some(Value::Null) => Ok(None),
                 Some(Value::String(text)) => check_path_setting(text, name).map(|()| Some(text.clone())),
-                _ => Err(format!("bridge3: {name}")),
+                _ => Err(texts::fill("config.bad_bridge3", &[("field", name)])),
             };
             config.bridge3.code_dir = setting("code_dir")?;
             config.bridge3.python = setting("python")?;
-            let list = object.get("servers").and_then(Value::as_array).ok_or("bridge3: servers")?;
+            let list = object
+                .get("servers")
+                .and_then(Value::as_array)
+                .ok_or_else(|| texts::fill("config.bad_bridge3", &[("field", "servers")]))?;
             for (index, item) in list.iter().enumerate() {
-                let label = item
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|id| check_bridge3_id(id).is_ok())
-                    .map_or_else(|| format!("Bridge-3-Server {}", index + 1), |id| format!("Bridge-3-Server {id}"));
+                let label =
+                    item.get("id").and_then(Value::as_str).filter(|id| check_bridge3_id(id).is_ok()).map_or_else(
+                        || texts::fill("config.b3_n", &[("id", &(index + 1).to_string())]),
+                        |id| texts::fill("config.b3_n", &[("id", id)]),
+                    );
                 let server = Bridge3Server::from_value(item).and_then(|server| {
                     let mut next = config.clone();
                     next.bridge3.servers.push(server.clone());
@@ -623,7 +678,10 @@ impl AppConfig {
                 });
                 match server {
                     Ok(server) => config.bridge3.servers.push(server),
-                    Err(error) => warnings.push(format!("{label} übersprungen: {error}")),
+                    Err(error) => warnings.push(texts::fill(
+                        "config.skipped",
+                        &[("label", &label.to_string()), ("error", &error.to_string())],
+                    )),
                 }
             }
         }
@@ -637,35 +695,42 @@ impl AppConfig {
         let mut ports: std::collections::BTreeSet<u16> = self.public.gate_port.into_iter().collect();
         let mut keys = std::collections::BTreeSet::new();
         for node in &self.nodes {
-            node.check().map_err(|e| format!("Knoten {}: {e}", node.id))?;
+            node.check().map_err(|e| {
+                texts::fill("config.node_error", &[("id", &node.id.to_string()), ("error", &e.to_string())])
+            })?;
             if !ids.insert(node.id.as_str()) {
-                return Err(format!("Knoten {} doppelt", node.id));
+                return Err(texts::fill("config.node_twice", &[("id", &node.id.to_string())]));
             }
             for port in std::iter::once(node.listen_port).chain(node.lan_port).chain(node.reader_port) {
                 if !ports.insert(port) {
-                    return Err(format!("Port {port} doppelt vergeben"));
+                    return Err(texts::fill("config.port_twice", &[("port", &port.to_string())]));
                 }
             }
             if let Some(key) = &node.public_key {
                 if !keys.insert(key.as_str()) {
-                    return Err(format!("Netz-Schlüssel {key} doppelt"));
+                    return Err(texts::fill("config.key_twice", &[("key", &key.to_string())]));
                 }
             }
         }
         if self.bridge3.servers.len() > MAX_BRIDGE3 {
-            return Err(format!("höchstens {MAX_BRIDGE3} Bridge-3-Server"));
+            return Err(texts::fill("config.b3_max", &[("max", &MAX_BRIDGE3.to_string())]));
         }
         let mut servers = std::collections::BTreeSet::new();
         for server in &self.bridge3.servers {
-            server.check().map_err(|e| format!("Bridge-3-Server {}: {e}", server.id))?;
+            server.check().map_err(|e| {
+                texts::fill("config.b3_error", &[("id", &server.id.to_string()), ("error", &e.to_string())])
+            })?;
             if !servers.insert(server.id.as_str()) {
-                return Err(format!("Bridge-3-Server {} doppelt", server.id));
+                return Err(texts::fill("config.b3_twice", &[("id", &server.id.to_string())]));
             }
             if self.node(&server.node).is_none_or(|node| node.role != NodeRole::Owner) {
-                return Err(format!("Bridge-3-Server {}: kein Owner-Knoten {}", server.id, server.node));
+                return Err(texts::fill(
+                    "config.b3_owner",
+                    &[("id", &server.id.to_string()), ("node", &server.node.to_string())],
+                ));
             }
             if !ports.insert(server.port) {
-                return Err(format!("Port {} doppelt vergeben", server.port));
+                return Err(texts::fill("config.port_twice", &[("port", &server.port.to_string())]));
             }
         }
         Ok(())
@@ -687,7 +752,7 @@ impl AppConfig {
     /// 7); owner-only file on Unix.
     pub fn save(&self, app_dir: &Path) -> Result<(), String> {
         if self.nodes.len() > MAX_NODES {
-            return Err(format!("mehr als {MAX_NODES} Knoten"));
+            return Err(texts::fill("config.max_nodes", &[("max", &MAX_NODES.to_string())]));
         }
         self.check()?;
         write_private(&app_dir.join(CONFIG_FILE), &self.to_bytes())
@@ -719,10 +784,10 @@ impl AppConfig {
 /// Exactly these fields (no unknown, none missing).
 fn exact(object: &Map<String, Value>, fields: &[&str]) -> Result<(), String> {
     if let Some(key) = object.keys().find(|key| !fields.contains(&key.as_str())) {
-        return Err(format!("unbekanntes Feld {key:?}"));
+        return Err(texts::fill("config.unknown_field", &[("field", &format!("{:?}", key))]));
     }
     if let Some(field) = fields.iter().find(|field| !object.contains_key(**field)) {
-        return Err(format!("Feld {field:?} fehlt"));
+        return Err(texts::fill("config.field_missing", &[("field", &format!("{:?}", field))]));
     }
     Ok(())
 }
@@ -736,7 +801,7 @@ pub fn check_id(id: &str) -> Result<(), String> {
     if id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
         Ok(())
     } else {
-        Err("ungültige Knoten-Nummer".into())
+        Err(texts::t("config.bad_id").into())
     }
 }
 
@@ -744,7 +809,7 @@ pub fn check_id(id: &str) -> Result<(), String> {
 pub fn check_name(name: &str, what: &str) -> Result<(), String> {
     let count = name.chars().count();
     if count == 0 || count > MAX_NAME_CHARS || name.trim().is_empty() || name.chars().any(char::is_control) {
-        return Err(format!("{what}: 1 bis {MAX_NAME_CHARS} Zeichen, keine Steuerzeichen"));
+        return Err(texts::fill("config.name_size", &[("what", what), ("max", &MAX_NAME_CHARS.to_string())]));
     }
     Ok(())
 }
@@ -752,9 +817,9 @@ pub fn check_name(name: &str, what: &str) -> Result<(), String> {
 /// Writes a file only the owner can read (Unix 0600), atomically: a temporary file next to it, then rename.
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write as _;
-    let dir = path.parent().ok_or("kein Ordner")?;
+    let dir = path.parent().ok_or(texts::t("config.no_dir"))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let file_name = path.file_name().and_then(|name| name.to_str()).ok_or("kein Dateiname")?;
+    let file_name = path.file_name().and_then(|name| name.to_str()).ok_or(texts::t("config.no_file_name"))?;
     let temp = dir.join(format!(".{file_name}.tmp"));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -864,7 +929,7 @@ mod tests {
         std::fs::write(dir.path().join(CONFIG_FILE), &bytes).map_err(|e| e.to_string())?;
         let loaded = AppConfig::load(dir.path())?;
         assert_eq!(loaded.config.nodes, vec![entry("0a1b2c3d", 7401)]);
-        assert!(loaded.warnings.first().is_some_and(|warning| warning.starts_with("Knoten ffffffff übersprungen")));
+        assert!(loaded.warnings.first().is_some_and(|warning| warning.starts_with("Node ffffffff skipped")));
         let backups: Vec<_> = std::fs::read_dir(dir.path().join(crate::BACKUP_DIR))
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
@@ -909,7 +974,7 @@ mod tests {
         Ok(())
     }
 
-    /// "Speicher fürs Netz" (docs/09 §4a): the amount of a node is kept; files from before it existed load without one
+    /// "Storage for the network" (docs/09 §4a): the amount of a node is kept; files from before it existed load without one
     /// (the node's default); below the minimum, above the program's bound or no whole number: a bad entry.
     #[test]
     fn storage_per_node() -> Result<(), String> {
@@ -936,7 +1001,7 @@ mod tests {
         Ok(())
     }
 
-    /// The reader of a node (Bridge-Browser): kept as `off`, `local` or `lan`; files from before it existed load with
+    /// The reader of a node (Bridge Browser): kept as `off`, `local` or `lan`; files from before it existed load with
     /// `local`; anything else is a bad entry.
     #[test]
     fn reader_per_node() -> Result<(), String> {

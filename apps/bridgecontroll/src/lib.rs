@@ -35,6 +35,7 @@ pub mod status;
 pub mod storage;
 pub mod supervisor;
 pub mod templates;
+pub mod texts;
 pub mod update;
 pub mod wizard;
 
@@ -79,13 +80,13 @@ pub fn now_ms() -> i64 {
 /// (`$XDG_DATA_HOME/bridgecontroll2` if set).
 pub fn default_app_dir() -> Result<PathBuf, String> {
     if cfg!(windows) {
-        let appdata = std::env::var_os("APPDATA").ok_or("APPDATA ist nicht gesetzt")?;
+        let appdata = std::env::var_os("APPDATA").ok_or(texts::t("app.no_appdata"))?;
         return Ok(PathBuf::from(appdata).join("BridgeControll2"));
     }
     if let Some(data) = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|path| path.is_absolute()) {
         return Ok(data.join("bridgecontroll2"));
     }
-    let home = std::env::var_os("HOME").ok_or("HOME ist nicht gesetzt")?;
+    let home = std::env::var_os("HOME").ok_or(texts::t("app.no_home"))?;
     Ok(PathBuf::from(home).join(".local").join("share").join("bridgecontroll2"))
 }
 
@@ -281,7 +282,7 @@ impl Running {
 /// [`start_locked`].
 pub async fn start(options: Options) -> Result<Running, String> {
     let lock = InstanceLock::acquire(&options.app_dir)?
-        .ok_or_else(|| format!("BridgeControll läuft schon für {}", options.app_dir.display()))?;
+        .ok_or_else(|| texts::fill("app.running_already", &[("dir", &options.app_dir.display().to_string())]))?;
     start_locked(options, lock).await
 }
 
@@ -293,7 +294,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
     // Older settings: nodes with a public address get their loopback reader port now (review 9).
     ops::assign_reader_ports(&mut config);
     for warning in &warnings {
-        tracing::warn!(%warning, "Einstellungen");
+        tracing::warn!(%warning, "settings");
     }
     let listener = bind(options.port).await?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
@@ -327,8 +328,8 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
                 .map_err(|e| e.to_string())
                 .and_then(|exe| startmenu::set(&menu, &app_dir, &exe, false));
             match made {
-                Ok(done) => tracing::info!(entry = %done.entry.display(), "Startmenü-Eintrag angelegt"),
-                Err(error) => tracing::warn!(%error, "Startmenü-Eintrag"),
+                Ok(done) => tracing::info!(entry = %done.entry.display(), "start menu entry made"),
+                Err(error) => tracing::warn!(%error, "start menu entry"),
             }
         });
     }
@@ -341,7 +342,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         drop(config);
         if public {
             if let Err(error) = public::apply_gate(&app).await {
-                tracing::warn!(%error, "Tor");
+                tracing::warn!(%error, "gate");
             }
         }
         let autostart = Arc::clone(&app);
@@ -353,7 +354,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         tokio::spawn(update::background(Arc::clone(&app))),
         tokio::spawn(backup::rounds(Arc::clone(&app))),
     ];
-    tracing::info!(port = addr.port(), "BridgeControll bereit");
+    tracing::info!(port = addr.port(), "BridgeControll ready");
     Ok(Running { app, addr, tasks, _lock: lock })
 }
 
@@ -369,7 +370,7 @@ async fn bind(port: u16) -> Result<TcpListener, String> {
             Err(error) => last = error.to_string(),
         }
     }
-    Err(format!("Kein freier Port ab {port} für BridgeControll: {last}"))
+    Err(texts::fill("app.no_port", &[("port", &port.to_string()), ("error", &last)]))
 }
 
 /// Asks every running node for its status, forever; afterwards the settings follow (a joined node with its log no
@@ -470,15 +471,18 @@ pub fn login_link_ok(link: &str) -> bool {
 /// Writes the login page (owner-only, atomically) that forwards the browser to `link`; returns its path.
 pub fn write_login_page(app_dir: &Path, link: &str) -> Result<PathBuf, String> {
     if !login_link_ok(link) {
-        return Err("kein Anmelde-Link dieser App".into());
+        return Err(texts::t("app.not_login_link").into());
     }
-    let page = format!(
-        "<!doctype html>\n<html lang=\"de\"><head><meta charset=\"utf-8\"><meta name=\"referrer\" \
-         content=\"no-referrer\">\n<meta http-equiv=\"refresh\" content=\"0;url={link}\">\n<title>BridgeControll</title>\
-         </head>\n<body><a href=\"{link}\">BridgeControll öffnen</a></body></html>\n"
+    let page = texts::html(
+        format!(
+            "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"referrer\" \
+             content=\"no-referrer\">\n<meta http-equiv=\"refresh\" content=\"0;url={link}\">\n\
+             <title>BridgeControll</title></head>\n<body><a href=\"{link}\">{{{{page.open_app}}}}</a></body></html>\n"
+        )
+        .as_bytes(),
     );
     let path = app_dir.join(LOGIN_PAGE);
-    config::write_private(&path, page.as_bytes())?;
+    config::write_private(&path, &page)?;
     Ok(path)
 }
 
@@ -503,7 +507,7 @@ pub fn open_login(app_dir: &Path, link: &str) -> Result<(), String> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Browser nicht startbar: {e}"))
+        .map_err(|e| texts::fill("app.no_browser", &[("error", &e.to_string())]))
 }
 
 /// The command that opens `target` (a file) in the default browser (no shell involved: the path is one argument).

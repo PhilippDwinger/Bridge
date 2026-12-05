@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::config::{DEFAULT_STORAGE_GIB, MAX_STORAGE_GIB, MIN_STORAGE_GIB, NodeRole};
 use crate::ops::{admin_client, entry_of, patient};
+use crate::texts;
 use crate::{App, now_ms};
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -86,11 +87,9 @@ pub async fn set(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value
         .get("gib")
         .and_then(Value::as_u64)
         .and_then(|gib| u32::try_from(gib).ok())
-        .ok_or("Speicher: eine ganze Zahl in GB")?;
+        .ok_or(texts::t("storage.whole"))?;
     if gib < MIN_STORAGE_GIB {
-        return Err(format!(
-            "Speicher: mindestens {MIN_STORAGE_GIB} GB – sonst passen keine ganzen Stücke von Dateien auf den Knoten."
-        ));
+        return Err(texts::fill("storage.min", &[("min", &MIN_STORAGE_GIB.to_string())]));
     }
     let used =
         node_space(&entry.local_url()).await.and_then(|space| space.get("used").and_then(Value::as_u64)).unwrap_or(0);
@@ -98,16 +97,14 @@ pub async fn set(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value
     let free = tokio::task::spawn_blocking(move || disk_free(&folder)).await.ok().flatten();
     let max = max_gib(free, used);
     if gib > max {
-        return Err(format!(
-            "Speicher: höchstens {max} GB – so viel ist auf dem Laufwerk frei (1 GB bleibt immer für den PC)."
-        ));
+        return Err(texts::fill("storage.max", &[("max", &max.to_string())]));
     }
     let mut changed = entry.clone();
     changed.storage_gib = Some(gib);
     changed.check()?;
     let running = app.supervisor.status(id).state == crate::supervisor::RunState::Running;
     crate::ops::save(app, |config| {
-        let slot = config.node_mut(id).ok_or("Diesen Knoten gibt es nicht (mehr).")?;
+        let slot = config.node_mut(id).ok_or(texts::t("ops.no_node"))?;
         slot.storage_gib = Some(gib);
         Ok(())
     })
@@ -125,9 +122,7 @@ pub async fn set(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value
 pub async fn seal(app: &App, id: &str) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     if entry.role != NodeRole::Owner {
-        return Err(
-            "Siegeln kann nur der Owner – schick ihm den Knoten-Ausweis dieses Knotens (er hakt „Speicher“ an).".into(),
-        );
+        return Err(texts::t("storage.owner_seals").into());
     }
     crate::ops::wait_ready(&entry).await?;
     let admin = admin_client(app, &entry)?;
@@ -136,8 +131,7 @@ pub async fn seal(app: &App, id: &str) -> Result<Value, String> {
     let node = card.id().clone();
     let (_, state) = patient(|| admin.load_state()).await?;
     let now = now_ms();
-    let level =
-        state.level(&node, now).filter(|level| *level >= 2).ok_or("Der Knoten braucht ein Siegel ab Stufe 2.")?;
+    let level = state.level(&node, now).filter(|level| *level >= 2).ok_or(texts::t("storage.level"))?;
     let current = state.services(&node, now);
     if current.has(Service::Storage) {
         return Ok(json!({"ok": true, "already": true}));

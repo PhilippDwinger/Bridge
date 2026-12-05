@@ -24,6 +24,7 @@ use tokio::task::JoinHandle;
 
 use crate::logfile::{DEFAULT_KEEP, DEFAULT_MAX_BYTES, RotatingLog};
 use crate::now_ms;
+use crate::texts;
 
 /// Longest piece of node output kept as one line.
 const MAX_PIPE_LINE: usize = 8 * 1024;
@@ -222,7 +223,7 @@ async fn supervise(
         Err(error) => {
             set(&|s| {
                 s.state = RunState::Failed;
-                s.last_exit = Some(format!("Log-Datei nicht nutzbar: {error}"));
+                s.last_exit = Some(texts::fill("node.log_file", &[("error", &error.to_string())]));
             });
             return;
         }
@@ -236,7 +237,7 @@ async fn supervise(
         let mut child = match command(&exe, &launch).spawn() {
             Ok(child) => child,
             Err(error) => {
-                let text = format!("Programm nicht startbar: {error}");
+                let text = texts::fill("node.no_start", &[("error", &error.to_string())]);
                 log.line(&format!("== BridgeControll: {text}"));
                 set(&|s| {
                     s.state = RunState::Failed;
@@ -247,7 +248,7 @@ async fn supervise(
             }
         };
         let pid = child.id();
-        log.line(&format!("== BridgeControll: Knoten gestartet (Prozess {})", pid.unwrap_or(0)));
+        log.line(&format!("== BridgeControll: node started (process {})", pid.unwrap_or(0)));
         let stdin = child.stdin.take();
         let pipes = [pipe(child.stdout.take(), log.clone()), pipe(child.stderr.take(), log.clone())];
         set(&|s| {
@@ -264,11 +265,11 @@ async fn supervise(
             set(&|s| s.state = RunState::Stopping);
             drop(stdin); // the signal for a clean stop
             if tokio::time::timeout(backoff.stop_grace, child.wait()).await.is_err() {
-                log.line("== BridgeControll: Knoten hat nicht rechtzeitig beendet - hart beendet");
+                log.line("== BridgeControll: node did not end in time - ended hard");
                 let _ = child.kill().await;
             }
             finish(pipes).await;
-            log.line("== BridgeControll: Knoten gestoppt");
+            log.line("== BridgeControll: node stopped");
             set(&|s| {
                 s.state = RunState::Off;
                 s.pid = None;
@@ -280,20 +281,20 @@ async fn supervise(
         finish(pipes).await;
         let text = match ended {
             Ok(code) => match code.code() {
-                Some(0) => "unerwartet beendet (Code 0)".to_owned(),
-                Some(code) => format!("abgestürzt (Code {code})"),
-                None => "abgestürzt (beendet von außen)".to_owned(),
+                Some(0) => texts::t("node.ended").to_owned(),
+                Some(code) => texts::fill("node.crashed", &[("code", &code.to_string())]),
+                None => texts::t("node.killed").to_owned(),
             },
-            Err(error) => format!("Zustand unbekannt: {error}"),
+            Err(error) => texts::fill("node.state_unknown", &[("error", &error.to_string())]),
         };
-        log.line(&format!("== BridgeControll: Knoten {text}"));
+        log.line(&format!("== BridgeControll: node {text}"));
         let now = Instant::now();
         ends.push_back(now);
         while ends.front().is_some_and(|first| now.duration_since(*first) > backoff.window) {
             ends.pop_front();
         }
         if ends.len() > backoff.max_restarts {
-            log.line("== BridgeControll: zu oft abgestürzt - kein weiterer Neustart (Starten von Hand beginnt neu)");
+            log.line("== BridgeControll: crashed too often - no further restart (starting by hand begins anew)");
             set(&|s| {
                 s.state = RunState::Failed;
                 s.pid = None;

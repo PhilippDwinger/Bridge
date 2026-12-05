@@ -55,7 +55,7 @@ async fn create_join_seal_ban_revoke_delete() -> TestResult {
     assert_eq!(row["role"], "owner");
     assert_eq!(row["net"]["name"], "Testnetz");
     let roles = row["me"]["roles"].to_string();
-    assert!(roles.contains("Log-Führer") && roles.contains("Zeuge") && roles.contains("Empfänger"), "{roles}");
+    assert!(roles.contains("Log leader") && roles.contains("Witness") && roles.contains("Receiver"), "{roles}");
     row_until(&app, &owner, 20, "log witnessed", |row| row["net"]["witnessed"] == true).await?;
 
     // The words are nowhere in the app folder (settings, node folder, logs).
@@ -101,7 +101,7 @@ async fn create_join_seal_ban_revoke_delete() -> TestResult {
     )
     .await?;
     let sealed = row_until(&app, &second, 60, "level 2 on the second node", |row| level(row) == Some(2)).await?;
-    assert!(sealed["me"]["roles"].to_string().contains("Empfänger"));
+    assert!(sealed["me"]["roles"].to_string().contains("Receiver"));
     let in_dash = dash_node(&app, &owner, &second_id).await?;
     assert_eq!(in_dash["standing"]["level"], 2);
     assert_eq!(in_dash["standing"]["services"], json!(["gateway", "web"]));
@@ -270,7 +270,7 @@ async fn assistant_rules() -> TestResult {
     let wrong: Vec<Value> = quiz.iter().map(|p| json!({"position": p, "word": "falsch"})).collect();
     let answer = app.post("/api/wizard/confirm", &json!({"wizard": wizard, "answers": wrong, "written": true})).await?;
     assert_eq!(answer.0, 400);
-    assert!(answer.1["error"].as_str().is_some_and(|e| e.contains("stimmt nicht")), "{}", answer.1);
+    assert!(answer.1["error"].as_str().is_some_and(|e| e.contains("is not right")), "{}", answer.1);
     // Reachability check names the fields.
     let check =
         app.ok("/api/wizard/check", &json!({"listen_port": 80, "lan_port": 80, "public_url": "ftp://x"})).await?;

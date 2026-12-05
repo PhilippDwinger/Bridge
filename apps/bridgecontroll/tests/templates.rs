@@ -182,8 +182,8 @@ async fn bad_template_requests_change_nothing() -> TestResult {
         (json!({"template": "gaestebuch", "settings": {"title": ""}}), "bitte ausfüllen"),
         (json!({"template": "visitenkarte", "settings": {"links": "x javascript:alert(1)"}}), "https://"),
         (json!({"template": "umfrage", "settings": {"answers": "nur eine"}}), "Zeilen"),
-        (json!({"template": "gaestebuch", "address": "Buch!"}), "Adresse"),
-        (json!({"template": "gaestebuch", "app": "kaputt"}), "App-ID"),
+        (json!({"template": "gaestebuch", "address": "Buch!"}), "Address"),
+        (json!({"template": "gaestebuch", "app": "kaputt"}), "app ID"),
     ] {
         let (status, answer) = app.post(&publish, &body).await?;
         let error = answer["error"].as_str().unwrap_or_default();

@@ -17,6 +17,8 @@ use bridge_node::admin::{NetOptions, derive_short};
 use rand_core::{OsRng, RngCore};
 use zeroize::Zeroizing;
 
+use crate::texts;
+
 /// How long an unfinished assistant is kept (30 minutes).
 pub const WIZARD_TTL_MS: i64 = 30 * 60 * 1000;
 /// Most assistants open at once.
@@ -86,7 +88,7 @@ impl Wizards {
         let mut open = self.lock();
         let wizard = live(&mut open, id, now)?;
         if !written {
-            return Err("Bitte bestätige, dass die Wörter auf Papier stehen.".into());
+            return Err(texts::t("wizard.paper_unconfirmed").into());
         }
         let words = wizard.words.words();
         let list: Vec<&str> = words.split(' ').collect();
@@ -100,7 +102,7 @@ impl Wizards {
             }
         }
         if !wrong.is_empty() {
-            return Err(format!("Wort {} stimmt nicht - schau noch einmal auf dein Papier.", wrong.join(", ")));
+            return Err(texts::fill("wizard.word_wrong", &[("numbers", &(wrong.join(", ")).to_string())]));
         }
         wizard.confirmed = true;
         Ok(())
@@ -111,9 +113,9 @@ impl Wizards {
         let mut open = self.lock();
         let confirmed = live(&mut open, id, now)?.confirmed;
         if !confirmed {
-            return Err("Erst die Wörter bestätigen (Schritt 2).".into());
+            return Err(texts::t("wizard.words_first").into());
         }
-        open.remove(id).ok_or_else(|| "Assistent abgelaufen - bitte neu beginnen.".to_owned())
+        open.remove(id).ok_or_else(|| texts::t("wizard.expired").to_owned())
     }
 
     /// Puts an assistant back after a failed step 4 (e.g. port taken), so the words need not be shown again.
@@ -129,7 +131,7 @@ impl Wizards {
         let mut open = self.lock();
         let wizard = live(&mut open, id, now)?;
         if !wizard.confirmed {
-            return Err("Confirm the words first (step 2).".into());
+            return Err(texts::t("wizard.words_first").into());
         }
         Ok(wizard.options.clone())
     }
@@ -153,37 +155,29 @@ pub fn net_options(name: &str, contact: &str, short: &str, adult: &str) -> Resul
     let contact = contact.trim();
     let count = contact.chars().count();
     if count == 0 {
-        return Err((
-            "contact",
-            "Bitte einen Meldeweg angeben (z. B. eine E-Mail-Adresse) - als Betreiber musst du für Meldungen \
-             erreichbar sein."
-                .into(),
-        ));
+        return Err(("contact", texts::t("wizard.contact_required").into()));
     }
     if count > bridge_net::names::MAX_CONTACT_CHARS || contact.chars().any(char::is_control) {
-        return Err(("contact", "Meldeweg: höchstens 200 Zeichen, keine Steuerzeichen".into()));
+        return Err(("contact", texts::t("wizard.contact_size").into()));
     }
     let short = match short.trim() {
         "" => derive_short(name),
         given => given.to_owned(),
     };
     if bridge_net::names::check_short(&short).is_err() {
-        return Err((
-            "short",
-            "Kurzname: 2-24 Zeichen a-z, 0-9 und -, nicht mit - beginnend oder endend, kein --".into(),
-        ));
+        return Err(("short", texts::t("wizard.bad_short").into()));
     }
     let adult = match adult {
         "" | "forbidden" => false,
         "allowed" => true,
-        _ => return Err(("adult", "18+: allowed oder forbidden".into())),
+        _ => return Err(("adult", texts::t("wizard.bad_adult").into())),
     };
     Ok(NetOptions { short: Some(short), contact: Some(contact.to_owned()), adult })
 }
 
 fn live<'a>(open: &'a mut HashMap<String, Wizard>, id: &str, now: i64) -> Result<&'a mut Wizard, String> {
     open.retain(|_, wizard| now.saturating_sub(wizard.created) < WIZARD_TTL_MS);
-    open.get_mut(id).ok_or_else(|| "Assistent abgelaufen - bitte neu beginnen.".to_owned())
+    open.get_mut(id).ok_or_else(|| texts::t("wizard.expired").to_owned())
 }
 
 /// Three different positions 1-24, ascending (uniform: rejection sampling on a byte).

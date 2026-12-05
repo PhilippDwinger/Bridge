@@ -36,6 +36,7 @@ use serde_json::{Map, Value, json};
 use crate::config::{self, AppConfig, NodeEntry, NodeRole, PublicConfig, check_host};
 use crate::ops::{self, admin_client, entry_of, patient, save};
 use crate::supervisor::{Launch, RunState};
+use crate::texts;
 use crate::{App, now_ms};
 
 /// The gate's ID at the supervisor (no node ID has this form).
@@ -56,22 +57,6 @@ const MAX_NODE_KEY: usize = 24;
 const MAX_SERVE_SESSIONS: usize = 64;
 /// Shown in a preview instead of the network's ID (a new network has none yet).
 const NET_ID_LATER: &str = "(network-id)";
-
-const ADULT: &str = "This network allows 18+ content – such networks never go public (youth protection).";
-const ADULT_UNKNOWN: &str = "The network's rules (its 18+ policy) are not known yet, so it cannot go public. Use “Make \
-                             reachable” in the dashboard once the node has loaded the network.";
-const NOT_RUNNING: &str = "The node is not running or does not know its network yet – start it and try again.";
-const ALREADY: &str = "This node is public already.";
-const NOT_PUBLIC: &str = "This node is not public.";
-const NO_NODE: &str = "This node does not exist (any more).";
-const NO_ADDRESS: &str = "The node has no public https address – first “Make public” (this PC) or “Make reachable” \
-                          (another PC); the users' passkeys live there.";
-const FUNNEL_NOT_ALLOWED: &str = "Tailscale Funnel is not allowed for this PC. Allow it in the Tailscale admin console \
-                                  (Access controls: node attribute “funnel”, https://login.tailscale.com/admin/acls), \
-                                  then try again.";
-const ALL_PORTS_PRIVATE: &str = "All Funnel ports (443, 8443, 10000) have Tailscale Serve entries that are only for \
-                                 your tailnet – Funnel would make them public. Free one of these ports in Tailscale \
-                                 Serve, or enter your own address under “Advanced”.";
 
 /// What a `tailscale` command printed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -96,10 +81,7 @@ pub trait TailscaleCli: Send + Sync + std::fmt::Debug {
 /// The message when `tailscale` cannot be started at all.
 #[must_use]
 pub fn not_installed(error: &str) -> String {
-    format!(
-        "Tailscale is not installed or could not be started ({error}). Install it from https://tailscale.com/download, \
-         sign in, then try again."
-    )
+    texts::fill("public.tailscale_missing", &[("error", error)])
 }
 
 /// The real `tailscale`: `BRIDGECONTROLL_TAILSCALE` if set, else `C:\Program Files\Tailscale\tailscale.exe` on
@@ -141,10 +123,7 @@ impl TailscaleCli for SystemTailscale {
             }
             let output = tokio::time::timeout(TAILSCALE_TIMEOUT, command.output())
                 .await
-                .map_err(|_| {
-                    "Tailscale did not answer within 40 s. Open Tailscale, check that it runs, then try again."
-                        .to_owned()
-                })?
+                .map_err(|_| texts::t("public.tailscale_slow").to_owned())?
                 .map_err(|e| not_installed(&e.to_string()))?;
             let text = |bytes: &[u8]| String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_OUTPUT)]).into_owned();
             Ok(CliOutput {
@@ -168,23 +147,18 @@ fn args(list: &[&str]) -> Vec<String> {
 /// Not running, not signed in, no name, Funnel not allowed, odd output - each with the step that helps (English).
 pub fn host_from_status(output: &CliOutput) -> Result<String, String> {
     if output.code != 0 {
-        return Err(format!(
-            "Tailscale is not signed in or not running ({}). Open Tailscale and sign in, then try again.",
-            short(&output.stderr, &output.stdout)
+        return Err(texts::fill(
+            "public.tailscale_signed_out",
+            &[("error", &(short(&output.stderr, &output.stdout)).to_string())],
         ));
     }
-    let value: Value = serde_json::from_str(&output.stdout).map_err(
-        |_| "Tailscale gave an answer BridgeControll does not understand. Update Tailscale, then try again.",
-    )?;
+    let value: Value = serde_json::from_str(&output.stdout).map_err(|_| texts::t("public.tailscale_garbled"))?;
     if value.get("BackendState").and_then(Value::as_str) != Some("Running") {
-        return Err("Tailscale is not connected. Open Tailscale and sign in, then try again.".into());
+        return Err(texts::t("public.tailscale_offline").into());
     }
     let name = value.pointer("/Self/DNSName").and_then(Value::as_str).unwrap_or_default();
     let host = name.trim_end_matches('.').to_ascii_lowercase();
-    check_host(&host).map_err(|_| {
-        "Tailscale gives this PC no valid name. Turn on MagicDNS in the Tailscale admin console (DNS), then try again."
-            .to_owned()
-    })?;
+    check_host(&host).map_err(|_| texts::t("public.tailscale_no_name").to_owned())?;
     let listed = |pointer: &str| value.pointer(pointer).filter(|caps| !caps.is_null());
     let funnel = match (listed("/Self/CapMap"), listed("/Self/Capabilities")) {
         (Some(Value::Object(caps)), _) => caps.contains_key("funnel"),
@@ -192,7 +166,7 @@ pub fn host_from_status(output: &CliOutput) -> Result<String, String> {
         _ => true, // not said - `tailscale funnel` tells if it is not allowed
     };
     if !funnel {
-        return Err(FUNNEL_NOT_ALLOWED.into());
+        return Err(texts::t("public.funnel_not_allowed").into());
     }
     Ok(host)
 }
@@ -201,7 +175,7 @@ pub fn host_from_status(output: &CliOutput) -> Result<String, String> {
 fn short(stderr: &str, stdout: &str) -> String {
     let text = if stderr.trim().is_empty() { stdout } else { stderr };
     let text: String = text.trim().chars().take(400).collect();
-    if text.is_empty() { "no message".into() } else { text }
+    if text.is_empty() { texts::t("public.no_message").into() } else { text }
 }
 
 /// What Tailscale Serve has on one Funnel port (from `tailscale serve status --json`).
@@ -281,20 +255,15 @@ fn note_ports(serve: &Map<String, Value>, ports: &mut [PortUse; 3]) {
 pub fn choose_port(set: Option<u16>, wanted: Option<u16>, ports: Option<&[PortUse; 3]>) -> Result<u16, String> {
     if let Some(set) = set {
         return match wanted {
-            Some(other) if other != set => Err(format!(
-                "Funnel uses port {set} already (the other public nodes of this PC) – this node shares it."
-            )),
+            Some(other) if other != set => Err(texts::fill("public.funnel_port_set", &[("port", &set.to_string())])),
             _ => Ok(set),
         };
     }
     let at = |port: u16| config::FUNNEL_PORTS.iter().position(|p| *p == port);
     if let Some(wanted) = wanted {
-        let index = at(wanted).ok_or("Funnel port: 443, 8443 or 10000")?;
+        let index = at(wanted).ok_or(texts::t("config.funnel_port"))?;
         if ports.is_some_and(|ports| !ports[index].safe()) {
-            return Err(format!(
-                "Port {wanted} has Tailscale Serve entries that are only for your tailnet – Funnel would make them \
-                 public. Choose another port."
-            ));
+            return Err(texts::fill("public.port_private", &[("port", &wanted.to_string())]));
         }
         return Ok(wanted);
     }
@@ -305,7 +274,7 @@ pub fn choose_port(set: Option<u16>, wanted: Option<u16>, ports: Option<&[PortUs
     pick(&|used| used.bridge4)
         .or_else(|| pick(&|used| used.funnel))
         .or_else(|| pick(&|used| !used.others && !used.bridge4))
-        .ok_or_else(|| ALL_PORTS_PRIVATE.to_owned())
+        .ok_or_else(|| texts::t("public.all_ports_private").to_owned())
 }
 
 /// The node part of a key from a node's name (docs/11 §19.4): lower case `a-z 0-9`, umlauts spelled out, anything else
@@ -414,8 +383,8 @@ pub async fn plan(
 ) -> Result<Plan, String> {
     match facts.adult {
         Some(AdultPolicy::Forbidden) => {}
-        Some(_) => return Err(ADULT.into()),
-        None => return Err(ADULT_UNKNOWN.into()),
+        Some(_) => return Err(texts::t("public.adult").into()),
+        None => return Err(texts::t("public.adult_unknown").into()),
     }
     let host = host_from_status(&app.options.tailscale.run(args(&["status", "--json"])).await?)?;
     let (funnel_on, set_port) = {
@@ -476,7 +445,7 @@ async fn facts_of(app: &App, id: &str) -> Option<NetFacts> {
 /// The key or port changed meanwhile, the gate or Funnel failed (with Tailscale's message and the next step).
 pub async fn apply(app: &App, id: &str, plan: &Plan) -> Result<(), String> {
     if !valid_key(&plan.key) {
-        return Err("No address for this node yet.".into());
+        return Err(texts::t("public.no_address").into());
     }
     let previous = entry_of(app, id).await?.public_url;
     let ui_port = app.port;
@@ -504,19 +473,19 @@ async fn save_public(app: &App, id: &str, plan: &Plan, ui_port: u16) -> Result<b
     save(app, |config| {
         funnel_on = config.public.funnel_on;
         if funnel_on && config.public.funnel_port != plan.port {
-            return Err("Funnel changed meanwhile – please try again.".into());
+            return Err(texts::t("public.funnel_changed").into());
         }
         if config.nodes.iter().any(|node| node.id != id && node.public_key.as_deref() == Some(plan.key.as_str())) {
-            return Err("Another node took this address meanwhile – please try again.".into());
+            return Err(texts::t("public.address_taken").into());
         }
         config.public.funnel_port = plan.port;
         config.public.host = Some(plan.host.clone());
         if config.public.gate_port.is_none() {
             config.public.gate_port = Some(ops::free_port(config, FIRST_GATE_PORT, false, &[ui_port]));
         }
-        let node = config.node_mut(id).ok_or(NO_NODE)?;
+        let node = config.node_mut(id).ok_or(texts::t("ops.no_node"))?;
         if node.public_key.is_some() {
-            return Err(ALREADY.into());
+            return Err(texts::t("public.already").into());
         }
         node.public_key = Some(plan.key.clone());
         node.public_url = Some(plan.url.clone());
@@ -544,11 +513,7 @@ async fn funnel(app: &App, port: u16, gate_port: Option<u16>) -> Result<(), Stri
     if output.code == 0 {
         Ok(())
     } else {
-        Err(format!(
-            "Tailscale Funnel refused: {}. If the message names a link (e.g. to allow Funnel in your tailnet), follow \
-             it, then try again.",
-            short(&output.stderr, &output.stdout)
-        ))
+        Err(texts::fill("public.funnel_refused", &[("error", &(short(&output.stderr, &output.stdout)).to_string())]))
     }
 }
 
@@ -619,11 +584,11 @@ pub async fn apply_gate(app: &App) -> Result<(), String> {
 pub async fn make_public(app: &App, id: &str, funnel_port: Option<u16>) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     if entry.public_key.is_some() {
-        return Err(ALREADY.into());
+        return Err(texts::t("public.already").into());
     }
     // A member's node may become reachable too (docs/11 §13): for the protocol of the other nodes (storage, gateway,
     // logins); websites it shows only once the owner seals it with level 3 - the node itself decides that.
-    let facts = facts_of(app, id).await.ok_or(NOT_RUNNING)?;
+    let facts = facts_of(app, id).await.ok_or(texts::t("public.not_running"))?;
     let plan = plan(app, &facts, Some(id), &entry.name, funnel_port).await?;
     let owner = owner_here(app, &entry).await;
     apply(app, id, &plan).await?;
@@ -654,16 +619,16 @@ async fn preview_plan(app: &App, body: &Map<String, Value>) -> Result<Plan, Stri
                 .as_u64()
                 .and_then(|port| u16::try_from(port).ok())
                 .filter(|port| config::FUNNEL_PORTS.contains(port))
-                .ok_or("Funnel port: 443, 8443 or 10000")?,
+                .ok_or(texts::t("config.funnel_port"))?,
         ),
     };
     let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::trim);
     if let Some(id) = text("node") {
         let entry = entry_of(app, id).await?;
         if entry.public_key.is_some() {
-            return Err(ALREADY.into());
+            return Err(texts::t("public.already").into());
         }
-        let facts = facts_of(app, id).await.ok_or(NOT_RUNNING)?;
+        let facts = facts_of(app, id).await.ok_or(texts::t("public.not_running"))?;
         return plan(app, &facts, Some(id), &entry.name, wanted).await;
     }
     if let Some(wizard) = text("wizard") {
@@ -672,7 +637,7 @@ async fn preview_plan(app: &App, body: &Map<String, Value>) -> Result<Plan, Stri
         let facts = NetFacts { net: None, short: options.short, adult: Some(adult) };
         return plan(app, &facts, None, &ops::host_name(), wanted).await;
     }
-    let net = text("net").filter(|net| Id::parse(net).is_ok()).ok_or("net: a network ID")?;
+    let net = text("net").filter(|net| Id::parse(net).is_ok()).ok_or(texts::t("public.bad_net"))?;
     let short = text("short").filter(|short| bridge_net::names::check_short(short).is_ok());
     let facts = NetFacts { net: Some(net.to_owned()), short: short.map(str::to_owned), adult: adult_of(text("adult")) };
     let name = text("name").filter(|name| config::check_name(name, "name").is_ok()).unwrap_or("node");
@@ -711,10 +676,10 @@ async fn rollback(app: &App, id: &str, previous_url: Option<String>, error: Stri
 pub async fn set_web(app: &App, id: &str, on: bool) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     if entry.public_key.is_none() {
-        return Err(NOT_PUBLIC.into());
+        return Err(texts::t("public.not_public").into());
     }
     save(app, |config| {
-        let node = config.node_mut(id).ok_or(NO_NODE)?;
+        let node = config.node_mut(id).ok_or(texts::t("ops.no_node"))?;
         node.public_web = on;
         Ok(())
     })
@@ -728,11 +693,11 @@ pub async fn set_web(app: &App, id: &str, on: bool) -> Result<Value, String> {
 pub async fn make_private(app: &App, id: &str) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     if entry.public_key.is_none() {
-        return Err(NOT_PUBLIC.into());
+        return Err(texts::t("public.not_public").into());
     }
     let owner = owner_here(app, &entry).await;
     save(app, |config| {
-        let node = config.node_mut(id).ok_or(NO_NODE)?;
+        let node = config.node_mut(id).ok_or(texts::t("ops.no_node"))?;
         node.public_key = None;
         node.public_url = None;
         node.public_web = true;
@@ -754,7 +719,7 @@ pub async fn make_private(app: &App, id: &str) -> Result<Value, String> {
                 })
                 .await?;
             }
-            Err(error) => warning = Some(format!("Funnel not removed: {error}")),
+            Err(error) => warning = Some(texts::fill("public.funnel_not_removed", &[("error", &error.to_string())])),
         }
     }
     let changed = entry_of(app, id).await?;
@@ -819,7 +784,7 @@ async fn reseal(app: &App, owner: &NodeEntry, entry: &NodeEntry) -> Result<bool,
     let (_, state) = patient(|| admin.load_state()).await?;
     let (level, services) = (state.level(&node, now_ms()), state.services(&node, now_ms()));
     let Some(level) = level.filter(|level| *level >= 1) else {
-        return if own { Err("the owner node has no seal".into()) } else { Ok(false) };
+        return if own { Err(texts::t("public.owner_no_seal").into()) } else { Ok(false) };
     };
     patient(|| admin.seal_card(card.clone(), &node, level, services)).await?;
     Ok(true)
@@ -838,21 +803,21 @@ async fn wait_card(admin: &AdminClient, entry: &NodeEntry) -> Result<KeyCard, St
             }
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err("The node did not come back with its new address in time.".into());
+            return Err(texts::t("public.not_back").into());
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
 
-/// "Login hier einschalten" (docs/11 §18.4): the public owner node becomes the network's one login node - also the
-/// one click for networks from before §18 whose owner node holds the accounts already ("Weiter wie bisher").
+/// "Switch Bridge Login on here" (docs/11 §18.4): the public owner node becomes the network's one login node - also the
+/// one click for networks from before §18 whose owner node holds the accounts already ("Carry on as before").
 pub async fn login_on(app: &App, id: &str) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     if entry.role != NodeRole::Owner {
-        return Err("Only the owner node of a network can do this.".into());
+        return Err(texts::t("ops.owner_only").into());
     }
     if entry.public_key.is_none() {
-        return Err("Bridge Login needs a public address – first “Make public”.".into());
+        return Err(texts::t("login.needs_public").into());
     }
     ops::wait_ready(&entry).await?;
     let admin = admin_client(app, &entry)?;
@@ -866,10 +831,13 @@ pub async fn login_on(app: &App, id: &str) -> Result<Value, String> {
 pub async fn set_login_node(app: &App, id: &str, body: &serde_json::Map<String, Value>) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     if entry.role != NodeRole::Owner {
-        return Err("The owner chooses the login node.".into());
+        return Err(texts::t("login.owner_chooses").into());
     }
-    let node =
-        body.get("node").and_then(Value::as_str).and_then(|text| Id::parse(text).ok()).ok_or("node: not a node ID")?;
+    let node = body
+        .get("node")
+        .and_then(Value::as_str)
+        .and_then(|text| Id::parse(text).ok())
+        .ok_or(texts::t("login.bad_node"))?;
     ops::wait_ready(&entry).await?;
     make_login_node(app, &entry, node).await
 }
@@ -899,21 +867,21 @@ async fn make_login_node(app: &App, entry: &NodeEntry, node: Id) -> Result<Value
             break;
         }
     }
-    let card = card.ok_or("The network does not know this node (no card in its log).")?;
+    let card = card.ok_or(texts::t("login.no_card"))?;
     if state.is_banned(&node, now) {
-        return Err("This node is banned.".into());
+        return Err(texts::t("login.banned").into());
     }
     if &node != admin.node_id() && state.level(&node, now).is_none() {
-        return Err("This node has no seal yet – seal it first.".into());
+        return Err(texts::t("login.no_seal").into());
     }
-    let address = login_address(&card).ok_or(NO_ADDRESS)?;
+    let address = login_address(&card).ok_or(texts::t("public.no_https"))?;
     let old = state.login_node(now).map(|(id, _)| id);
     if old.as_ref() == Some(&node) {
         return Ok(json!({"ok": true, "already": true, "node": node.as_str(), "address": address}));
     }
     if let Some(old) = &old {
         // The old login node keeps a copy: its services without `login`, with `storage` (level stays 3).
-        let old_card = state.card_of(old).cloned().ok_or("The current login node has no card in the log.")?;
+        let old_card = state.card_of(old).cloned().ok_or(texts::t("login.old_no_card"))?;
         let services: Vec<Service> = state
             .services(old, now)
             .iter()

@@ -1,8 +1,9 @@
-// BridgeControll v2 – Oberfläche (ADR 0017). Kein Framework, kein HTML aus Daten: alles, was von Knoten
-// kommt (Namen, Beschreibungen, Meldungen, IDs, Adressen), landet nur als Text im DOM (textContent). Die 24 Wörter gibt
-// es nur in der Antwort eines POST und nur, solange Schritt 2 des Assistenten offen ist; danach werden sie aus DOM und
-// Speicher entfernt. Der Bridge-Browser zeigt Apps nur in einem iframe mit sandbox="allow-scripts allow-forms
-// allow-popups allow-downloads" (nie allow-same-origin), geladen vom Leser des eigenen Knotens (docs/08 §8, §12).
+// BridgeControll v2 – the screens (ADR 0017). No framework, no HTML from data: everything that comes from nodes
+// (names, descriptions, reports, IDs, addresses) only lands as text in the DOM (textContent). The 24 words exist only in
+// the answer of a POST and only while step 2 of the wizard is open; afterwards they are removed from the DOM and from
+// memory. The Bridge Browser shows apps only in an iframe with sandbox="allow-scripts allow-forms allow-popups
+// allow-downloads" (never allow-same-origin), loaded from the reader of the own node (docs/08 §8, §12). Every visible
+// text comes from the catalog (t(), ADR 0034).
 'use strict';
 
 (() => {
@@ -19,7 +20,23 @@
   // made, joined or changed a node, the browser screen loads the page again first.
   let framesStale = false;
 
-  // ---------- Bausteine ----------
+  // ---------- Texts (docs/03 §7a, ADR 0034) ----------
+
+  // Every visible text comes from the catalog (/ui/texts.js, built from texts/en.json). `values` fill `{name}` once,
+  // as text. A missing key shows itself and is reported in the console (the UI test fails on console errors).
+  const TEXTS = window.BridgeTexts || {};
+  function t(key, values) {
+    if (!Object.prototype.hasOwnProperty.call(TEXTS, key)) {
+      console.error('missing text: ' + key);
+      return key;
+    }
+    const text = TEXTS[key];
+    if (!values) return text;
+    return text.replace(/\{([a-z_]{1,32})\}/g, (whole, name) =>
+      Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : whole);
+  }
+
+  // ---------- Building blocks ----------
 
   function h(tag, attrs, ...children) {
     const el = document.createElement(tag);
@@ -166,7 +183,8 @@
   const chip = (text) => h('span', { class: 'b-chip' }, text);
   const short = (id) => (id && id.length > 16 ? id.slice(0, 8) + '…' + id.slice(-4) : id || '');
   const nr = (index) => String(index + 1).padStart(2, '0');
-  const plural = (n, one, many) => (n === 1 ? '1 ' + one : n.toLocaleString('de-DE') + ' ' + many);
+  // `one`/`many`: catalog texts with `{count}`.
+  const plural = (n, one, many) => (n === 1 ? one : many).replace('{count}', n.toLocaleString('en-GB'));
 
   function shortUrl(url) {
     const text = url.replace(/^https?:\/\//, '');
@@ -178,7 +196,7 @@
     if (s < 120) return s + ' s';
     if (s < 7200) return Math.round(s / 60) + ' min';
     if (s < 172800) return Math.round(s / 3600) + ' h';
-    return Math.round(s / 86400) + ' Tagen';
+    return t('time.days', { count: Math.round(s / 86400) });
   }
 
   async function api(method, path, body) {
@@ -192,10 +210,10 @@
     try { data = await response.json(); } catch (_) { data = {}; }
     if (response.status === 401) {
       showLoggedOut();
-      throw new Error(data.error || 'Nicht angemeldet');
+      throw new Error(data.error || t('page.not_logged_in'));
     }
     if (!response.ok) {
-      const error = new Error(data.error || 'Fehler ' + response.status);
+      const error = new Error(data.error || t('common.error_status', { status: response.status }));
       error.field = typeof data.field === 'string' ? data.field : null;
       throw error;
     }
@@ -206,8 +224,8 @@
     stopTimer();
     app.replaceChildren(h('main', { class: 'bc-login' }, h('div', { class: 'b-empty' },
       h('img', { class: 'bc-login__mark', src: '/ui/logo/bridge4-bildmarke.svg', alt: '' }),
-      h('h3', { text: 'Nicht angemeldet' }),
-      h('p', { text: 'Öffne BridgeControll noch einmal (Doppelklick) – es öffnet sich dann mit einem neuen Anmelde-Link.' }))));
+      h('h3', { text: t('page.not_logged_in') }),
+      h('p', { text: t('page.open_again') }))));
   }
 
   function toast(kind, title, text) {
@@ -216,7 +234,7 @@
       h('span', { class: 'b-toast__ic b-toast__ic--' + kind }, icon(icons[kind] || 'info')),
       h('span', { class: 'b-toast__body' }, h('span', { class: 'b-toast__title', text: title }),
         text ? h('span', { class: 'b-toast__text', text }) : null),
-      h('button', { class: 'b-toast__x', type: 'button', 'aria-label': 'Schließen', onclick: () => el.remove() }, icon('x')));
+      h('button', { class: 'b-toast__x', type: 'button', 'aria-label': t('common.close'), onclick: () => el.remove() }, icon('x')));
     toasts.append(el);
     setTimeout(() => { el.classList.add('is-out'); setTimeout(() => el.remove(), 400); }, kind === 'err' ? 9000 : 4500);
   }
@@ -241,7 +259,7 @@
       if (okTitle) toast('ok', okTitle);
       return result;
     } catch (error) {
-      toast('err', 'Nicht geklappt', error.message);
+      toast('err', t('common.failed'), error.message);
       return null;
     } finally {
       busy(button, false);
@@ -249,7 +267,7 @@
   }
 
   function copyField(value, label) {
-    const button = h('button', { class: 'b-copy__btn', type: 'button' }, icon('copy'), 'Kopieren');
+    const button = h('button', { class: 'b-copy__btn', type: 'button' }, icon('copy'), t('common.copy'));
     button.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(value);
@@ -262,8 +280,8 @@
         document.execCommand('copy');
       }
       button.classList.add('is-done');
-      button.replaceChildren(icon('check'), 'Kopiert');
-      setTimeout(() => { button.classList.remove('is-done'); button.replaceChildren(icon('copy'), 'Kopieren'); }, 1600);
+      button.replaceChildren(icon('check'), t('common.copied'));
+      setTimeout(() => { button.classList.remove('is-done'); button.replaceChildren(icon('copy'), t('common.copy')); }, 1600);
     });
     const valueEl = h('span', { class: 'b-copy__val', title: value, 'aria-label': label || null }, value);
     return h('div', { class: 'b-copy' }, valueEl, button);
@@ -278,7 +296,7 @@
     return box;
   }
 
-  // ---------- Dialoge ----------
+  // ---------- Dialogs ----------
 
   function openDialog(content, options) {
     const opts = options || {};
@@ -303,7 +321,7 @@
     const ok = h('button', { class: danger === false ? 'b-btn b-btn--primary' : 'b-btn b-btn--danger-solid', type: 'button', text: okLabel });
     const dialog = h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlg-title' },
       h('h3', { id: 'dlg-title', text: title }), h('p', { text }),
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Abbrechen', onclick: () => close() }), ok));
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.cancel'), onclick: () => close() }), ok));
     const close = openDialog(dialog);
     ok.addEventListener('click', async () => {
       const done = await act(ok, onOk);
@@ -317,7 +335,7 @@
     const form = h('form', { class: 'b-form bc-dialog-form' + (opts.wide ? ' bc-dialog-wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'form-title', novalidate: true },
       h('div', { class: 'b-form__head' }, h('h2', { id: 'form-title', text: title }), lead ? h('p', { text: lead }) : null),
       h('div', { class: 'b-form__body' }, body),
-      h('div', { class: 'b-form__foot' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Abbrechen', onclick: () => close() }), ok));
+      h('div', { class: 'b-form__foot' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.cancel'), onclick: () => close() }), ok));
     const close = openDialog(form, { onclose: opts.onclose });
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -327,7 +345,7 @@
     return { form, ok, close };
   }
 
-  // ---------- Routen ----------
+  // ---------- Routes ----------
 
   function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 
@@ -349,35 +367,37 @@
 
   window.addEventListener('hashchange', route);
 
-  // ---------- N01 Deine Netze ----------
+  // ---------- N01 Your networks ----------
 
   function runPill(run) {
     switch (run.state) {
-      case 'ready': return pill('ok', 'Läuft', 'live');
-      case 'starting': return pill('info', 'Startet …', 'spin');
-      case 'stopping': return pill('neutral', 'Stoppt …', 'spin');
-      case 'waiting': return pill('warn', 'Neustart in ' + age(run.retry_in_ms || 0) + (run.restarts ? ' (' + run.restarts + '×)' : ''));
-      case 'failed': return pill('err', 'Abgestürzt');
-      default: return pill('neutral', 'Aus', 'hollow');
+      case 'ready': return pill('ok', t('run.ready'), 'live');
+      case 'starting': return pill('info', t('run.starting'), 'spin');
+      case 'stopping': return pill('neutral', t('run.stopping'), 'spin');
+      case 'waiting': return pill('warn', run.restarts
+        ? t('run.waiting_again', { time: age(run.retry_in_ms || 0), count: run.restarts })
+        : t('run.waiting', { time: age(run.retry_in_ms || 0) }));
+      case 'failed': return pill('err', t('run.failed'));
+      default: return pill('neutral', t('run.off'), 'hollow');
     }
   }
 
   function rolePills(node) {
     const out = [];
     const me = node.me;
-    if (node.role === 'owner') out.push(pill('info', 'Owner'));
-    else if (node.joining && !node.net) out.push(pill('info', 'Tritt bei …', 'spin'));
+    if (node.role === 'owner') out.push(pill('info', t('role.owner')));
+    else if (node.joining && !node.net) out.push(pill('info', t('role.joining'), 'spin'));
     else if (me) {
       const level = me.level === null || me.level === undefined ? null : me.level;
       const roles = me.roles.length ? me.roles.join(' · ') + ' · ' : '';
-      if (level === null) out.push(pill('neutral', 'Mein Knoten: folgt dem Netz'));
-      else out.push(pill('neutral', 'Mein Knoten: ' + roles + 'Stufe ' + level));
-      if (node.offer_gateway && (level === null || level < 2)) out.push(pill('warn', 'Wartet auf Siegel'));
-    } else if (node.role === 'member') out.push(pill('neutral', 'Mein Knoten: neu'));
+      if (level === null) out.push(pill('neutral', t('role.mine_following')));
+      else out.push(pill('neutral', t('role.mine_level', { roles, level })));
+      if (node.offer_gateway && (level === null || level < 2)) out.push(pill('warn', t('role.waiting_for_seal')));
+    } else if (node.role === 'member') out.push(pill('neutral', t('role.mine_new')));
     if (node.net) {
-      if (node.net.evidence > 0) out.push(pill('err', 'Beweis gegen Log-Führer'));
-      else if (node.net.witnessed) out.push(pill('ok', 'Log bezeugt', 'check'));
-      else if (node.run.state === 'ready') out.push(pill('info', 'Log wird bezeugt …', 'spin'));
+      if (node.net.evidence > 0) out.push(pill('err', t('log.evidence')));
+      else if (node.net.witnessed) out.push(pill('ok', t('log.witnessed'), 'check'));
+      else if (node.run.state === 'ready') out.push(pill('info', t('log.witnessing'), 'spin'));
     }
     return out;
   }
@@ -385,16 +405,16 @@
   function nodeChips(node) {
     const out = [];
     if (node.role === 'owner' && node.net) {
-      out.push(chip(plural(node.net.gateways, 'Empfänger', 'Empfänger')));
-      out.push(chip(plural(node.net.members, 'Mitglied', 'Mitglieder')));
-      if (node.apps !== null && node.apps !== undefined) out.push(chip(plural(node.apps, 'App', 'Apps')));
+      out.push(chip(plural(node.net.gateways, t('chip.gateways_one'), t('chip.gateways_many'))));
+      out.push(chip(plural(node.net.members, t('chip.members_one'), t('chip.members_many'))));
+      if (node.apps !== null && node.apps !== undefined) out.push(chip(plural(node.apps, t('chip.apps_one'), t('chip.apps_many'))));
     } else if (node.net) {
-      out.push(chip('Log ' + node.net.log_size.toLocaleString('de-DE') + ' Einträge'));
+      out.push(chip(t('chip.log', { count: node.net.log_size.toLocaleString('en-GB') })));
     }
-    out.push(chip('Knoten ' + node.name));
-    out.push(node.lan_port ? chip('LAN ' + node.lan_port) : chip(node.public_url ? 'kein LAN' : 'nur dieser PC'));
+    out.push(chip(t('chip.node', { name: node.name })));
+    out.push(node.lan_port ? chip(t('chip.lan', { port: node.lan_port })) : chip(node.public_url ? t('chip.no_lan') : t('chip.this_pc_only')));
     if (node.public_url) out.push(chip(shortUrl(node.public_url)));
-    out.push(chip('Port ' + node.listen_port));
+    out.push(chip(t('chip.port', { port: node.listen_port })));
     return out;
   }
 
@@ -410,24 +430,24 @@
       const first = !app.querySelector('.hs');
       // Entries of the settings file that were skipped at the start (review 8) - the app runs without them.
       const warnings = (data.warnings || []).map((text) => h('div', { class: 'b-banner b-banner--warn', role: 'alert' },
-        icon('warn'), h('span', { class: 'b-banner__text' }, h('b', { text: 'Einstellungen: ' }), text)));
-      const list = h('section', { class: 'hs__list', 'aria-label': 'Netze' }, warnings, updateBanners(data.update),
+        icon('warn'), h('span', { class: 'b-banner__text' }, h('b', { text: t('home.settings_warning') }), ' ', text)));
+      const list = h('section', { class: 'hs__list', 'aria-label': t('home.networks') }, warnings, updateBanners(data.update),
         data.nodes.length ? data.nodes.map((node, index) => nodeRow(node, index)) : emptyState());
       const autostart = autostartSwitch(data);
       const main = h('main', { class: 'hs' + (first ? ' b-page-in' : '') },
         h('aside', { class: 'hs__aside' },
           h('div', { class: 'bc-stack' },
             h('img', { class: 'start__wordmark bc-wordmark', src: '/ui/logo/bridge4-wortmarke.svg', alt: 'Bridge 4' }),
-            h('p', { class: 'start__lead bc-p0' }, 'Deine BridgeNetze auf ', h('strong', { text: data.host }), '. Erstell ein eigenes Netz oder tritt einem bei.'),
+            h('p', { class: 'start__lead bc-p0' }, t('home.lead_before'), ' ', h('strong', { text: data.host }), t('home.lead_after')),
             h('div', { class: 'b-stats' },
-              h('div', { class: 'b-stat' }, h('span', { class: 'b-stat__val', text: String(data.nodes.length ? nets.size : 0) }), h('span', { class: 'b-stat__lbl', text: 'Netze' })),
-              h('div', { class: 'b-stat' }, h('span', { class: 'b-stat__val b-stat__val--ok', text: String(running) }), h('span', { class: 'b-stat__lbl', text: 'Knoten laufen' })),
-              h('div', { class: 'b-stat' }, h('span', { class: 'b-stat__val' + (waiting ? ' b-stat__val--warn' : ''), text: String(waiting) }), h('span', { class: 'b-stat__lbl', text: 'wartet' }))),
+              h('div', { class: 'b-stat' }, h('span', { class: 'b-stat__val', text: String(data.nodes.length ? nets.size : 0) }), h('span', { class: 'b-stat__lbl', text: t('home.networks') })),
+              h('div', { class: 'b-stat' }, h('span', { class: 'b-stat__val b-stat__val--ok', text: String(running) }), h('span', { class: 'b-stat__lbl', text: t('home.nodes_running') })),
+              h('div', { class: 'b-stat' }, h('span', { class: 'b-stat__val' + (waiting ? ' b-stat__val--warn' : ''), text: String(waiting) }), h('span', { class: 'b-stat__lbl', text: t('home.waiting') }))),
             h('div', { class: 'hs__actions' },
-              h('a', { class: 'b-btn b-btn--sticker', href: '#/neu' }, icon('plus'), 'Neues BridgeNet'),
-              h('a', { class: 'b-btn b-btn--ghost', href: '#/beitreten' }, icon('link'), 'Netz beitreten (Link)'),
-              h('button', { class: 'b-btn b-btn--ghost', type: 'button', onclick: restoreDialog }, icon('back'), 'Netz wiederherstellen'),
-              data.nodes.some((n) => n.net) ? h('a', { class: 'b-btn b-btn--ghost', href: '#/browser' }, icon('globe'), 'Bridge-Browser') : null)),
+              h('a', { class: 'b-btn b-btn--sticker', href: '#/neu' }, icon('plus'), t('home.new_network')),
+              h('a', { class: 'b-btn b-btn--ghost', href: '#/beitreten' }, icon('link'), t('home.join')),
+              h('button', { class: 'b-btn b-btn--ghost', type: 'button', onclick: restoreDialog }, icon('back'), t('home.restore')),
+              data.nodes.some((n) => n.net) ? h('a', { class: 'b-btn b-btn--ghost', href: '#/browser' }, icon('globe'), t('home.browser')) : null)),
           h('div', { class: 'bc-foot' },
             h('div', { class: 'start__foot' },
               h('img', { class: 'start__mark', src: '/ui/logo/bridge4-bildmarke.svg', alt: '' }),
@@ -435,10 +455,10 @@
             updateRow(data.update),
             h('div', { class: 'bc-foot__row' }, autostart,
               data.startmenu && data.startmenu.supported ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button',
-                text: data.startmenu.exists ? 'Startmenü' : 'Ins Startmenü', title: 'Eintrag „BridgeControll“ im Startmenü auf dieses Programm setzen',
+                text: data.startmenu.exists ? t('home.startmenu') : t('home.startmenu_add'), title: t('home.startmenu_hint'),
                 onclick: () => startmenuDialog(data.autostart.windows) }) : null,
-              h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/einstellungen' }, 'Einstellungen'),
-              h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Beenden', onclick: quitDialog })))),
+              h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/einstellungen' }, t('home.settings')),
+              h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('home.quit'), onclick: quitDialog })))),
         list);
       app.replaceChildren(main);
     };
@@ -447,7 +467,7 @@
       try {
         const data = await api('GET', '/api/overview');
         if (gen === routeGen) render(data);
-      } catch (error) { if (gen === routeGen && !lastKey) toast('err', 'Status nicht abrufbar', error.message); }
+      } catch (error) { if (gen === routeGen && !lastKey) toast('err', t('home.status_failed'), error.message); }
     };
     load().then(() => { if (openJoin) joinDialog(); });
     timer = setInterval(load, 2000);
@@ -455,19 +475,19 @@
 
   function autostartSwitch(data) {
     if (!data.autostart.supported) return null;
-    return switchBox(data.autostart.windows ? 'Mit Windows starten' : 'Mit dem PC starten', {
+    return switchBox(data.autostart.windows ? t('autostart.windows') : t('autostart.pc'), {
       checked: data.autostart.enabled,
       onchange: async (event) => {
         const on = event.target.checked;
         try {
           await api('POST', '/api/settings', { login_autostart: on });
-          toast('ok', on ? 'Startet ab jetzt mit dem PC' : 'Startet nicht mehr mit dem PC');
-        } catch (error) { event.target.checked = !on; toast('err', 'Nicht geklappt', error.message); }
+          toast('ok', on ? t('autostart.on') : t('autostart.off'));
+        } catch (error) { event.target.checked = !on; toast('err', t('common.failed'), error.message); }
       },
     });
   }
 
-  // ---------- Einstellungen (ADR 0017 Nachtrag 6) ----------
+  // ---------- Settings (ADR 0017 Nachtrag 6) ----------
 
   function applyTheme(id) {
     if (!id || id === 'standard') delete document.documentElement.dataset.theme;
@@ -481,28 +501,28 @@
     try {
       data = await api('GET', '/api/overview');
     } catch (error) {
-      toast('err', 'Einstellungen nicht abrufbar', error.message);
+      toast('err', t('settings.load_failed'), error.message);
       return;
     }
     const look = data.appearance;
     let current = look.theme;
-    const presets = h('div', { class: 'bc-designs', role: 'radiogroup', 'aria-labelledby': 'set-theme-label' }, look.themes.map((t) => {
-      const radio = h('input', { type: 'radio', name: 'set-theme', value: t.id, checked: t.id === current });
+    const presets = h('div', { class: 'bc-designs', role: 'radiogroup', 'aria-labelledby': 'set-theme-label' }, look.themes.map((theme) => {
+      const radio = h('input', { type: 'radio', name: 'set-theme', value: theme.id, checked: theme.id === current });
       radio.addEventListener('change', async () => {
         const before = current;
-        current = t.id;
-        applyTheme(t.id);
+        current = theme.id;
+        applyTheme(theme.id);
         try {
-          await api('POST', '/api/settings', { theme: t.id });
-          toast('ok', 'Aussehen „' + t.name + '“');
+          await api('POST', '/api/settings', { theme: theme.id });
+          toast('ok', t('settings.theme_set', { name: theme.name }));
         } catch (error) {
           current = before;
           applyTheme(before);
           presets.querySelector('input[value="' + before + '"]').checked = true;
-          toast('err', 'Nicht geklappt', error.message);
+          toast('err', t('common.failed'), error.message);
         }
       });
-      const [bg, card, fg, accent] = t.preview;
+      const [bg, card, fg, accent] = theme.preview;
       const swatch = h('span', { class: 'bc-design__swatch', 'aria-hidden': 'true' });
       swatch.style.background = bg;
       const inner = h('span', { class: 'bc-design__card' });
@@ -514,50 +534,50 @@
       dot.style.background = accent;
       inner.append(line, dot);
       swatch.append(inner);
-      return h('label', { class: 'bc-design', 'data-theme-id': t.id }, radio, swatch, h('span', { class: 'bc-design__name', text: t.name }));
+      return h('label', { class: 'bc-design', 'data-theme-id': theme.id }, radio, swatch, h('span', { class: 'bc-design__name', text: theme.name }));
     }));
     const u = data.update;
     const updates = u && u.enabled ? updateRow(u)
-      : h('p', { class: 'bc-muted bc-p0', text: 'Selbst-Update ist in dieser Version noch aus – neue Versionen gibt es bis dahin über GitHub.' });
+      : h('p', { class: 'bc-muted bc-p0', text: t('settings.update_off') });
     main.replaceChildren(
       h('div', { class: 'bc-dash__head' },
         h('div', { class: 'bc-dash__title' },
-          h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), 'Alle Netze'),
-          h('h1', { class: 'bc-hero', text: 'Einstellungen' }),
-          h('p', { class: 'bc-lead', text: 'Wie BridgeControll aussieht und startet. Am Netz und an den Knoten ändert sich dadurch nichts.' }))),
+          h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), t('common.all_networks')),
+          h('h1', { class: 'bc-hero', text: t('settings.title') }),
+          h('p', { class: 'bc-lead', text: t('settings.lead') }))),
       h('section', { class: 'bc-card', 'aria-labelledby': 'set-theme-label' },
-        h('h2', { class: 'bc-card__title', id: 'set-theme-label', text: 'Aussehen' }),
-        h('p', { class: 'bc-muted bc-p0', text: 'Nur die Farben ändern sich. „Wie Windows“ wird hell oder dunkel, je nachdem, was in Windows eingestellt ist.' }),
+        h('h2', { class: 'bc-card__title', id: 'set-theme-label', text: t('settings.look') }),
+        h('p', { class: 'bc-muted bc-p0', text: t('settings.look_hint') }),
         presets),
       h('section', { class: 'bc-card' },
-        h('h2', { class: 'bc-card__title', text: 'Start' }),
+        h('h2', { class: 'bc-card__title', text: t('settings.startup') }),
         h('div', { class: 'bc-foot__row' }, autostartSwitch(data),
           data.startmenu && data.startmenu.supported ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button',
-            text: data.startmenu.exists ? 'Startmenü-Eintrag erneuern' : 'Ins Startmenü', onclick: () => startmenuDialog(data.autostart.windows) }) : null)),
-      h('section', { class: 'bc-card' }, h('h2', { class: 'bc-card__title', text: 'Updates' }), updates),
+            text: data.startmenu.exists ? t('settings.startmenu_renew') : t('home.startmenu_add'), onclick: () => startmenuDialog(data.autostart.windows) }) : null)),
+      h('section', { class: 'bc-card' }, h('h2', { class: 'bc-card__title', text: t('settings.updates') }), updates),
       h('section', { class: 'bc-card' },
-        h('h2', { class: 'bc-card__title', text: 'Über' }),
-        h('p', { class: 'bc-text bc-p0', text: 'BridgeControll v2 · Version ' + data.version + ' · auf ' + data.host }),
-        data.app_dir ? copyField(data.app_dir, 'App-Ordner') : null,
-        h('p', { class: 'bc-muted bc-p0', text: 'Im App-Ordner liegen deine Knoten (Schlüssel, Datenbanken). Das Programm selbst kannst du verschieben oder ersetzen – der Ordner bleibt.' }),
-        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'BridgeControll beenden', onclick: quitDialog }))));
+        h('h2', { class: 'bc-card__title', text: t('settings.about') }),
+        h('p', { class: 'bc-text bc-p0', text: t('settings.about_line', { version: data.version, host: data.host }) }),
+        data.app_dir ? copyField(data.app_dir, t('settings.app_folder')) : null,
+        h('p', { class: 'bc-muted bc-p0', text: t('settings.app_folder_hint') }),
+        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('settings.quit'), onclick: quitDialog }))));
   }
 
   function emptyState() {
     return h('div', { class: 'b-empty' },
       h('img', { class: 'bc-login__mark', src: '/ui/logo/bridge4-bildmarke.svg', alt: '' }),
-      h('h3', { text: 'Noch kein Netz' }),
-      h('p', { text: 'Erstell dein erstes BridgeNet oder tritt mit einem Einladungslink einem Netz bei. Jeder Knoten läuft als eigenes Programm auf diesem PC.' }),
-      h('a', { class: 'b-btn b-btn--primary', href: '#/neu' }, icon('plus'), 'Erstes Netz erstellen'));
+      h('h3', { text: t('home.empty_title') }),
+      h('p', { text: t('home.empty_text') }),
+      h('a', { class: 'b-btn b-btn--primary', href: '#/neu' }, icon('plus'), t('home.empty_create')));
   }
 
   function nodeRow(node, index) {
     const title = node.net ? node.net.name : (node.net_name || node.name);
     const running = ['ready', 'starting', 'waiting'].includes(node.run.state);
     const power = running
-      ? h('button', { class: 'b-btn b-btn--secondary', type: 'button', onclick: () => stopDialog(node) }, filledIcon('stop'), 'Stop')
+      ? h('button', { class: 'b-btn b-btn--secondary', type: 'button', onclick: () => stopDialog(node) }, filledIcon('stop'), t('node.stop'))
       : h('button', { class: 'b-btn b-btn--primary', type: 'button', disabled: node.run.state === 'stopping',
-        onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + node.id + '/start')).then(refresh) }, filledIcon('play'), 'Starten');
+        onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + node.id + '/start')).then(refresh) }, filledIcon('play'), t('node.start'));
     const meta = [runPill(node.run), rolePills(node), nodeChips(node)];
     if (node.run.state === 'failed' && node.run.last_exit) meta.push(h('span', { class: 'srv__step', text: node.run.last_exit }));
     return h('div', { class: 'srv', 'data-node': node.id },
@@ -566,18 +586,18 @@
         h('a', { class: 'srv__name', href: '#/netz/' + node.id, text: title }),
         h('div', { class: 'srv__meta' }, meta)),
       h('div', { class: 'srv__actions' }, power,
-        h('button', { class: 'b-icon', type: 'button', 'aria-label': 'Mehr zu ' + title, onclick: () => nodeMenu(node) }, filledIcon('more')),
-        h('a', { class: 'b-go', href: '#/netz/' + node.id, 'aria-label': title + ' öffnen' }, icon('arrow'))));
+        h('button', { class: 'b-icon', type: 'button', 'aria-label': t('node.more', { name: title }), onclick: () => nodeMenu(node) }, filledIcon('more')),
+        h('a', { class: 'b-go', href: '#/netz/' + node.id, 'aria-label': t('node.open', { name: title }) }, icon('arrow'))));
   }
 
   function refresh() { lastKey = ''; route(); }
 
   function stopDialog(node) {
     const owner = node.role === 'owner';
-    confirmDialog(node.name + ' stoppen?',
-      owner ? 'Das ist der Owner-Knoten: Solange er aus ist, nimmt das Netz keine neuen Einträge an (Log-Führer). Clients anderer Empfänger merken nichts.'
-        : 'Clients, die bei diesem Knoten wohnen, verlieren kurz die Verbindung. Die Post bleibt gespeichert.',
-      'Stoppen', () => api('POST', '/api/nodes/' + node.id + '/stop').then(refresh));
+    confirmDialog(t('node.stop_title', { name: node.name }),
+      owner ? t('node.stop_owner')
+        : t('node.stop_other'),
+      t('node.stop'), () => api('POST', '/api/nodes/' + node.id + '/stop').then(refresh));
   }
 
   // Self-update (docs/12): banners above the networks, the switch and "Nach Updates suchen" in the footer.
@@ -586,73 +606,73 @@
     const out = [];
     const banner = (kind, text, button) => h('div', { class: 'b-banner b-banner--' + kind, role: 'status' }, icon(kind === 'warn' ? 'warn' : 'info'),
       h('span', { class: 'b-banner__text' }, ...text), button || null);
-    const now = h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Jetzt aktualisieren', onclick: () => updateDialog(u) });
+    const now = h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: t('update.now'), onclick: () => updateDialog(u) });
     if (u.installing) {
-      out.push(banner('info', [h('b', { text: 'BridgeControll wird aktualisiert … ' }), 'Gleich startet es neu.']));
+      out.push(banner('info', [h('b', { text: t('update.installing') }), ' ', t('update.restarting_soon')]));
     } else if (u.available && u.failed === u.available.version) {
-      out.push(banner('warn', [h('b', { text: 'Update auf ' + u.failed + ' ging schief. ' }), 'BridgeControll läuft weiter mit ' + u.version + '.'], now));
+      out.push(banner('warn', [h('b', { text: t('update.failed', { version: u.failed }) }), ' ', t('update.still_running', { version: u.version })], now));
     } else if (u.available) {
-      out.push(banner('info', [h('b', { text: 'BridgeControll ' + u.available.version + ' ist da. ' }), u.available.notes || ''], now));
+      out.push(banner('info', [h('b', { text: t('update.available', { version: u.available.version }) }), ' ', u.available.notes || ''], now));
     }
     if (u.last && u.last.ok && Date.now() - u.last.at < 24 * 3600 * 1000) {
-      out.push(banner('info', [h('b', { text: 'Aktualisiert ' }), 'von ' + u.last.from + ' auf ' + u.last.to + '.']));
+      out.push(banner('info', [h('b', { text: t('update.done') }), ' ', t('update.done_from_to', { from: u.last.from, to: u.last.to })]));
     }
     return out;
   }
 
   function updateRow(u) {
     if (!u || !u.enabled) return null;
-    const auto = switchBox('Automatisch aktualisieren', {
+    const auto = switchBox(t('update.auto'), {
       checked: u.auto,
       onchange: async (event) => {
         const on = event.target.checked;
         try {
           await api('POST', '/api/update/auto', { on });
-          toast('ok', on ? 'Updates kommen automatisch' : 'Updates nur noch per Knopf');
-        } catch (error) { event.target.checked = !on; toast('err', 'Nicht geklappt', error.message); }
+          toast('ok', on ? t('update.auto_on') : t('update.auto_off'));
+        } catch (error) { event.target.checked = !on; toast('err', t('common.failed'), error.message); }
       },
     });
-    const search = h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Nach Updates suchen' });
+    const search = h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('update.check') });
     search.addEventListener('click', () => act(search, async () => {
       const state = await api('POST', '/api/update/check', {});
       refresh();
-      if (state.available) toast('info', 'BridgeControll ' + state.available.version + ' ist da');
-      else toast('ok', 'BridgeControll ist aktuell', 'Version ' + state.version);
+      if (state.available) toast('info', t('update.available', { version: state.available.version }));
+      else toast('ok', t('update.current'), t('update.version', { version: state.version }));
     }));
     return h('div', { class: 'bc-foot__row' }, auto, search);
   }
 
   function updateDialog(u) {
-    const size = u.available.size >= 1048576 ? ' (' + Math.round(u.available.size / 1048576) + ' MB)' : '';
-    confirmDialog('Auf ' + u.available.version + ' aktualisieren?',
-      'BridgeControll lädt die neue Version' + size + ', prüft Paddys Unterschrift und startet neu. Die Knoten sind dafür ein paar Sekunden aus; danach öffnet sich ein neues Fenster.',
-      'Aktualisieren', async () => {
+    const size = u.available.size >= 1048576 ? ' ' + t('update.size', { mb: Math.round(u.available.size / 1048576) }) : '';
+    confirmDialog(t('update.confirm_title', { version: u.available.version }),
+      t('update.confirm', { size }),
+      t('update.button'), async () => {
         await api('POST', '/api/update/install', {});
         stopTimer();
-        app.replaceChildren(h('main', { class: 'bc-login' }, h('div', { class: 'b-empty' }, h('h3', { text: 'BridgeControll startet neu' }),
-          h('p', { text: 'Gleich öffnet sich ein neues Fenster mit der neuen Version. Dieses kannst du schließen.' }))));
+        app.replaceChildren(h('main', { class: 'bc-login' }, h('div', { class: 'b-empty' }, h('h3', { text: t('update.restarting') }),
+          h('p', { text: t('update.restarting_text') }))));
       }, false);
   }
 
   function quitDialog() {
-    confirmDialog('BridgeControll beenden?', 'Alle Knoten dieses PCs werden sauber gestoppt. Beim nächsten Start laufen die mit Autostart wieder an.',
-      'Beenden', async () => {
+    confirmDialog(t('quit.title'), t('quit.text'),
+      t('home.quit'), async () => {
         await api('POST', '/api/quit');
         stopTimer();
-        app.replaceChildren(h('main', { class: 'bc-login' }, h('div', { class: 'b-empty' }, h('h3', { text: 'BridgeControll ist beendet' }), h('p', { text: 'Du kannst dieses Fenster schließen.' }))));
+        app.replaceChildren(h('main', { class: 'bc-login' }, h('div', { class: 'b-empty' }, h('h3', { text: t('quit.done') }), h('p', { text: t('quit.done_text') }))));
       });
   }
 
   function nodeMenu(node) {
     const close = openDialog(h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'menu-title' },
       h('h3', { id: 'menu-title', text: node.name }),
-      h('p', { text: (node.net ? node.net.name : node.net_name || 'Netz') + ' · ' + (node.role === 'owner' ? 'Owner-Knoten' : 'Knoten') }),
+      h('p', { text: (node.net ? node.net.name : node.net_name || t('common.network')) + ' · ' + (node.role === 'owner' ? t('node.owner_node') : t('node.node')) }),
       h('div', { class: 'bc-stack--tight' },
-        h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Einstellungen', onclick: () => { close(); settingsDialog(node); } }),
-        h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Speicher fürs Netz', onclick: (event) => storageDialog(node, event.currentTarget, close) }),
-        h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Protokoll', onclick: () => { close(); logDialog(node); } }),
-        h('button', { class: 'b-btn b-btn--danger', type: 'button', text: 'Löschen', onclick: () => { close(); deleteDialog(node); } })),
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--ghost', type: 'button', text: 'Schließen', onclick: () => close() }))));
+        h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('home.settings'), onclick: () => { close(); settingsDialog(node); } }),
+        h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('storage.title'), onclick: (event) => storageDialog(node, event.currentTarget, close) }),
+        h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('log.file'), onclick: () => { close(); logDialog(node); } }),
+        h('button', { class: 'b-btn b-btn--danger', type: 'button', text: t('common.delete'), onclick: () => { close(); deleteDialog(node); } })),
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--ghost', type: 'button', text: t('common.close'), onclick: () => close() }))));
   }
 
   // "Make reachable from the internet" (docs/11 §19): the address BridgeControll works out with Tailscale - shown
@@ -670,9 +690,9 @@
     const line = h('div', { class: 'bc-stack--tight', id: prefix + '-ts', 'aria-live': 'polite', 'data-tailscale': prefix });
     const own = h('input', { class: 'b-input b-input--mono', placeholder: 'https://bridge.example.org/mynet', value: o.url || '', autocomplete: 'off', spellcheck: 'false' });
     const ownField = o.ownUrl === false ? null
-      : field(prefix + '-url', 'Own public address', own, 'Your own domain or proxy (https). It wins over Tailscale – leave it empty to use Tailscale.');
+      : field(prefix + '-url', t('public.own_address'), own, t('public.own_address_hint'));
     const extra = h('div', { class: 'bc-stack--tight', hidden: !o.url }, ownField, o.advanced || null);
-    const more = h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', 'aria-expanded': o.url ? 'true' : 'false', text: o.url ? 'Hide advanced' : 'Advanced' });
+    const more = h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', 'aria-expanded': o.url ? 'true' : 'false', text: o.url ? t('common.advanced_hide') : t('common.advanced') });
     let active = !!o.on;
     let gen = 0;
     let lastKey = null;
@@ -685,7 +705,7 @@
       if (o.blocked) { line.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: o.blocked })); return; }
       if (ownValue()) {
         lastKey = null;
-        line.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: 'Your own address is used – Tailscale is not asked.' }));
+        line.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: t('public.own_used') }));
         return;
       }
       if (!on()) { lastKey = null; line.replaceChildren(); return; }
@@ -696,23 +716,23 @@
       const key = JSON.stringify(body);
       if (!force && key === lastKey) return;
       lastKey = key;
-      line.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: 'Asking Tailscale for the address …' }));
+      line.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: t('public.asking') }));
       let result;
       try { result = await api('POST', '/api/public/preview', body); } catch (error) { result = { ok: false, error: error.message }; }
       if (mine !== gen) return;
       if (result.ok) {
-        line.replaceChildren(note('info', [h('b', { text: 'Public address: ' }), h('span', { class: 'bc-mono', 'data-public-url': result.url, text: result.url + '/' }),
-          h('br'), 'Tailscale Funnel on port ' + result.port + (result.shared ? ' (shared with your other public nodes)' : '') + '. Nothing changes before you confirm.']));
+        line.replaceChildren(note('info', [h('b', { text: t('public.address') }), ' ', h('span', { class: 'bc-mono', 'data-public-url': result.url, text: result.url + '/' }),
+          h('br'), result.shared ? t('public.funnel_shared', { port: result.port }) : t('public.funnel', { port: result.port })]));
       } else {
         lastKey = null;
-        line.replaceChildren(note('warn', [h('b', { text: 'Not reachable from the internet yet. ' }), result.error || '',
+        line.replaceChildren(note('warn', [h('b', { text: t('public.not_reachable') }), ' ', result.error || '',
           o.fallback ? h('br') : null, o.fallback || null]));
       }
     };
     more.addEventListener('click', () => {
       extra.hidden = !extra.hidden;
       more.setAttribute('aria-expanded', String(!extra.hidden));
-      more.textContent = extra.hidden ? 'Advanced' : 'Hide advanced';
+      more.textContent = extra.hidden ? t('common.advanced') : t('common.advanced_hide');
     });
     if (input) input.addEventListener('change', () => show());
     let ownTimer = null;
@@ -734,17 +754,17 @@
     const lanOn = h('input', { type: 'checkbox', checked: values.lan_port !== null && values.lan_port !== undefined });
     const lan = h('input', { class: 'b-input b-input--mono', inputmode: 'numeric', value: String(values.lan_port || values.suggested_lan || 7443) });
     const url = h('input', { class: 'b-input b-input--mono', placeholder: 'https://bridge.example.org/node1', value: values.public_url || '', autocomplete: 'off', spellcheck: 'false', disabled: !!opts.urlLocked });
-    const lanField = field(prefix + '-lan', 'LAN port (TLS, mDNS)', lan, opts.compact ? null : 'In the same Wi-Fi the nodes find each other without the internet.');
+    const lanField = field(prefix + '-lan', t('reach.lan_port'), lan, opts.compact ? null : t('reach.lan_port_hint'));
     const sync = () => { lanField.hidden = !lanOn.checked; };
     lanOn.addEventListener('change', sync);
     sync();
-    const lanSwitch = h('label', { class: 'b-switch' }, lanOn, h('span', { class: 'b-switch__track' }, h('span', { class: 'b-switch__knob' })), 'Reachable in the LAN');
+    const lanSwitch = h('label', { class: 'b-switch' }, lanOn, h('span', { class: 'b-switch__track' }, h('span', { class: 'b-switch__knob' })), t('reach.lan_switch'));
     // With `tailscale` the address is worked out (the block above); otherwise a field, e.g. in the settings.
     const block = opts.tailscale ? tailscaleBlock(prefix, Object.assign({ url: values.public_url }, opts.tailscale)) : null;
-    const urlField = block ? null : field(prefix + '-url', 'Public address (optional)', url,
-      opts.urlLocked || 'Empty: only this PC and the LAN. For your own domain or proxy, e.g. https://bridge.example.org/node1');
+    const urlField = block ? null : field(prefix + '-url', t('reach.url'), url,
+      opts.urlLocked || t('reach.url_hint'));
     return {
-      nodes: [lanSwitch, h('div', { class: 'bc-fieldrow' }, field(prefix + '-listen', 'Port on this PC', listen, opts.compact ? null : 'Only 127.0.0.1 – from outside through the LAN or the public address.'), lanField),
+      nodes: [lanSwitch, h('div', { class: 'bc-fieldrow' }, field(prefix + '-listen', t('reach.listen'), listen, opts.compact ? null : t('reach.listen_hint')), lanField),
         block ? block.nodes : urlField],
       block,
       lanSwitchInput: lanOn,
@@ -764,43 +784,43 @@
 
   function settingsDialog(node) {
     const name = h('input', { class: 'b-input', value: node.name, maxlength: '64', autocomplete: 'off' });
-    const reach = reachFields('set', node, { urlLocked: node.public ? 'Comes from “Make public” – first “Not public any more”.' : null });
-    const autostart = switchBox('Start with BridgeControll', { checked: node.autostart });
+    const reach = reachFields('set', node, { urlLocked: node.public ? t('settings.url_locked') : null });
+    const autostart = switchBox(t('settings.node_autostart'), { checked: node.autostart });
     // Which addresses other nodes chose this node calls (docs/06 §2 "Adress-Schutz").
-    const rules = [['public', 'Public'], ['tailnet', 'Public + tailnet'], ['any', 'All (unsafe)']];
+    const rules = [['public', t('peers.public')], ['tailnet', t('peers.tailnet')], ['any', t('peers.any')]];
     let rule = node.peer_addresses || 'tailnet';
     const peers = h('div', { class: 'b-field' },
-      h('span', { class: 'b-flabel', id: 'set-peers-label', text: 'Addresses of other nodes' }),
+      h('span', { class: 'b-flabel', id: 'set-peers-label', text: t('peers.label') }),
       h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-labelledby': 'set-peers-label' },
         rules.map(([value, label]) => h('label', {}, h('input', { type: 'radio', name: 'set-peers', value, checked: value === rule,
           onchange: () => { rule = value; } }), h('span', { text: label })))),
-      h('span', { class: 'b-hint', text: 'Which addresses the node calls that another node chose itself. “All” also allows addresses in your home network and on this PC.' }));
+      h('span', { class: 'b-hint', text: t('peers.hint') }));
     // The reader serves the Bridge-Browser (docs/08 §8).
-    const readers = [['off', 'Off'], ['local', 'This PC only'], ['lan', 'Home network (LAN)'], ['tailnet', 'Tailnet']];
+    const readers = [['off', t('reader.off')], ['local', t('reader.local')], ['lan', t('reader.lan')], ['tailnet', t('reader.tailnet')]];
     let reader = node.reader || 'local';
     const readerField = h('div', { class: 'b-field' },
-      h('span', { class: 'b-flabel', id: 'set-reader-label', text: 'Reader for the Bridge-Browser' }),
+      h('span', { class: 'b-flabel', id: 'set-reader-label', text: t('reader.label') }),
       h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-labelledby': 'set-reader-label' },
         readers.map(([value, label]) => h('label', {}, h('input', { type: 'radio', name: 'set-reader', value, checked: value === reader,
           onchange: () => { reader = value; } }), h('span', { text: label })))),
-      h('span', { class: 'b-hint', text: 'The reader loads apps of other PCs for your Bridge-Browser and checks every file itself. “This PC only” is the default; “Home network” also lets devices in the LAN in, “Tailnet” your devices in the Tailscale network. With a public address the node gets its own entrance for this PC only.' }));
-    const body = [field('set-name', 'Name of the node', name), reach.nodes, peers, readerField, autostart,
-      h('p', { class: 'bc-muted bc-p0', text: 'A running node restarts with the new values. A new address or LAN: the owner seals the node again (the dashboard shows “Karte veraltet”).' })];
-    formDialog('Settings of ' + node.name, null, body, 'Save', async () => {
+      h('span', { class: 'b-hint', text: t('reader.hint') }));
+    const body = [field('set-name', t('settings.node_name'), name), reach.nodes, peers, readerField, autostart,
+      h('p', { class: 'bc-muted bc-p0', text: t('settings.node_hint') })];
+    formDialog(t('settings.node_title', { name: node.name }), null, body, t('common.save'), async () => {
       const values = Object.assign({ name: name.value.trim(), autostart: autostart.querySelector('input').checked, peer_addresses: rule, reader }, reach.value());
       const result = await api('POST', '/api/nodes/' + node.id + '/settings', values);
       framesStale = true;
-      toast('ok', 'Saved', result.restarted ? 'The node restarts.' : null);
+      toast('ok', t('common.saved'), result.restarted ? t('settings.node_restarts') : null);
       refresh();
       return true;
     });
   }
 
-  // ---------- Speicher fürs Netz (docs/09 §4a) ----------
+  // ---------- Storage for the network (docs/09 §4a) ----------
 
   function gbText(bytes) {
     const gb = bytes / 1073741824;
-    return (gb >= 10 ? Math.round(gb).toString() : gb.toFixed(1).replace('.', ',')) + ' GB';
+    return (gb >= 10 ? Math.round(gb).toString() : gb.toFixed(1)) + ' GB';
   }
 
   async function storageDialog(node, button, closeMenu) {
@@ -815,52 +835,52 @@
       const fill = h('span', { class: 'b-bar__fill' });
       fill.style.width = Math.min(100, Math.round((info.used / (info.limit_gib * 1073741824)) * 100)) + '%';
       usage = h('div', { class: 'bc-stack--tight', id: 'storage-usage' },
-        h('div', { class: 'b-barhead' }, h('span', { text: 'Belegt' }), h('b', { text: gbText(info.used) + ' von ' + info.limit_gib + ' GB' })),
-        h('div', { class: 'b-bar', role: 'img', 'aria-label': gbText(info.used) + ' von ' + info.limit_gib + ' GB belegt' }, fill));
+        h('div', { class: 'b-barhead' }, h('span', { text: t('storage.used') }), h('b', { text: t('storage.used_of', { used: gbText(info.used), limit: info.limit_gib }) })),
+        h('div', { class: 'b-bar', role: 'img', 'aria-label': t('storage.used_of_aria', { used: gbText(info.used), limit: info.limit_gib }) }, fill));
     } else {
-      usage = h('p', { class: 'bc-muted bc-p0', text: 'Der Knoten läuft gerade nicht – wie viel belegt ist, steht hier, sobald er läuft.' });
+      usage = h('p', { class: 'bc-muted bc-p0', text: t('storage.not_running') });
     }
     const services = (node.me && node.me.services) || [];
     const statusBox = h('div', { class: 'bc-stack--tight' });
     const showStatus = (isStorage) => {
       if (isStorage) {
-        statusBox.replaceChildren(h('p', { class: 'bc-p0' }, pill('ok', 'Speicher-Knoten'), ' Das Netz legt hier Stücke von Dateien ab.'));
+        statusBox.replaceChildren(h('p', { class: 'bc-p0' }, pill('ok', t('storage.node')), ' ', t('storage.is_storage')));
       } else if (node.role === 'owner') {
-        const seal = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Als Speicher-Knoten siegeln' });
+        const seal = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('storage.seal') });
         seal.addEventListener('click', async () => {
-          const done = await act(seal, () => api('POST', '/api/nodes/' + node.id + '/storage-seal', {}), 'Der Knoten ist Speicher-Knoten');
+          const done = await act(seal, () => api('POST', '/api/nodes/' + node.id + '/storage-seal', {}), t('storage.sealed'));
           if (done) { showStatus(true); refresh(); }
         });
-        statusBox.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: 'Noch kein Speicher-Knoten: Erst mit dem Dienst „Speicher“ im Siegel legt das Netz hier Stücke ab. Als Owner kannst du ihn gleich siegeln (Stufe und Dienste bleiben, ein Eintrag im Transparenz-Log).' }),
+        statusBox.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: t('storage.not_yet_owner') }),
           h('div', { class: 'bc-row' }, seal));
       } else {
-        statusBox.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: 'Noch kein Speicher-Knoten. Das entscheidet der Owner des Netzes: Schick ihm den Knoten-Ausweis dieses Knotens – er siegelt ihn mit „Speicher“.' }));
+        statusBox.replaceChildren(h('p', { class: 'bc-muted bc-p0', text: t('storage.not_yet_member') }));
       }
     };
     showStatus(services.includes('storage'));
     const hint = tooFull
-      ? 'Auf dem Laufwerk ist zu wenig frei (' + gbText(info.disk_free || 0) + '): Ein Knoten gibt mindestens ' + info.min_gib + ' GB, und 1 GB bleibt immer für den PC.'
-      : 'Mindestens ' + info.min_gib + ' GB – sonst passen keine ganzen Stücke von Dateien. Höchstens ' + info.max_gib + ' GB' +
-        (typeof info.disk_free === 'number' ? ' (frei auf dem Laufwerk: ' + gbText(info.disk_free) + '; 1 GB bleibt immer für den PC).' : '.') +
-        (info.limit_gib > info.max_gib ? ' Eingestellt ist mehr, als frei ist: Der Knoten nimmt nur Stücke an, solange 1 GB frei bleibt.' : '');
+      ? t('storage.too_full', { free: gbText(info.disk_free || 0), min: info.min_gib })
+      : t('storage.range', { min: info.min_gib, max: info.max_gib }) +
+        (typeof info.disk_free === 'number' ? ' ' + t('storage.free', { free: gbText(info.disk_free) }) : '') +
+        (info.limit_gib > info.max_gib ? ' ' + t('storage.over') : '');
     const body = [
-      h('p', { class: 'bc-muted bc-p0', text: 'So viel Platz gibt „' + node.name + '“ dem Netz: für verschlüsselte Stücke von Dateien anderer Mitglieder und für die Websites, die er hostet. Lesen kann der Knoten davon nichts – jedes Stück ist nur ein Teil einer verschlüsselten Datei.' }),
+      h('p', { class: 'bc-muted bc-p0', text: t('storage.lead', { name: node.name }) }),
       usage,
-      field('storage-gib', 'Platz fürs Netz (GB)', amount, hint),
-      h('div', { class: 'bc-stack--tight' }, h('span', { class: 'b-flabel', text: 'Hier liegen die Daten' }), copyField(info.folder, 'Ordner der Daten')),
+      field('storage-gib', t('storage.amount'), amount, hint),
+      h('div', { class: 'bc-stack--tight' }, h('span', { class: 'b-flabel', text: t('storage.folder') }), copyField(info.folder, t('storage.folder_label'))),
       statusBox,
     ];
-    formDialog('Speicher fürs Netz', null, body, 'Speichern', async () => {
+    formDialog(t('storage.title'), null, body, t('common.save'), async () => {
       setFieldError('storage-gib', null);
       const gib = Number(amount.value);
       if (!Number.isInteger(gib)) {
-        setFieldError('storage-gib', 'Bitte eine ganze Zahl (GB).');
+        setFieldError('storage-gib', t('storage.whole_number'));
         return false;
       }
       if (gib === info.limit_gib) return true;
       try {
         const result = await api('POST', '/api/nodes/' + node.id + '/storage', { gib });
-        toast('ok', 'Gespeichert', result.restarted ? 'Der Knoten startet mit ' + gib + ' GB neu.' : null);
+        toast('ok', t('common.saved'), result.restarted ? t('storage.restarts', { gib }) : null);
         refresh();
         return true;
       } catch (error) {
@@ -871,41 +891,41 @@
   }
 
   function logDialog(node, path) {
-    const box = h('div', { class: 'b-log bc-log', role: 'log', 'aria-label': 'Protokoll' });
+    const box = h('div', { class: 'b-log bc-log', role: 'log', 'aria-label': t('log.file') });
     const load = async () => {
       try {
         const data = await api('GET', (path || '/api/nodes/' + node.id + '/log') + '?lines=300');
-        box.replaceChildren(...(data.lines.length ? data.lines : ['(noch leer)']).map((line) => h('div', { class: 'b-log__line', text: line })));
+        box.replaceChildren(...(data.lines.length ? data.lines : [t('log.empty')]).map((line) => h('div', { class: 'b-log__line', text: line })));
         box.scrollTop = box.scrollHeight;
-      } catch (error) { toast('err', 'Protokoll nicht lesbar', error.message); }
+      } catch (error) { toast('err', t('log.failed'), error.message); }
     };
     const close = openDialog(h('div', { class: 'b-dialog bc-dialog-log', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'log-title' },
-      h('h3', { id: 'log-title', text: 'Protokoll von ' + node.name }), box,
+      h('h3', { id: 'log-title', text: t('log.title', { name: node.name }) }), box,
       h('div', { class: 'b-dialog__btns' },
-        h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Neu laden', onclick: load }),
-        h('button', { class: 'b-btn b-btn--primary', type: 'button', text: 'Schließen', onclick: () => close() }))));
+        h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.reload'), onclick: load }),
+        h('button', { class: 'b-btn b-btn--primary', type: 'button', text: t('common.close'), onclick: () => close() }))));
     load();
   }
 
   function deleteDialog(node) {
     const input = h('input', { class: 'b-input', autocomplete: 'off', spellcheck: 'false' });
-    const ok = h('button', { class: 'b-btn b-btn--danger-solid', type: 'button', text: 'Löschen', disabled: true });
+    const ok = h('button', { class: 'b-btn b-btn--danger-solid', type: 'button', text: t('common.delete'), disabled: true });
     input.addEventListener('input', () => { ok.disabled = input.value.trim() !== node.name; });
     const text = node.role === 'owner'
-      ? 'Das ist der Owner-Knoten mit dem Admin-Schlüssel. Er verschwindet aus BridgeControll; sein Ordner (mit allen Schlüsseln) wird in den Ordner „backup“ verschoben, nicht gelöscht. Ohne ihn steht das Netz, bis du ihn zurückholst.'
-      : 'Der Knoten verschwindet aus BridgeControll. Sein Ordner (mit seinem Schlüssel) wird in den Ordner „backup“ verschoben, nicht gelöscht.';
+      ? t('node.delete_owner')
+      : t('node.delete_other');
     const close = openDialog(h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'del-title' },
-      h('h3', { id: 'del-title', text: node.name + ' löschen?' }), h('p', { text }),
-      h('label', { for: 'del-confirm', class: 'bc-muted' }, 'Tippe ', h('span', { class: 'bc-mono', text: node.name }), ' zum Bestätigen'),
+      h('h3', { id: 'del-title', text: t('node.delete_title', { name: node.name }) }), h('p', { text }),
+      h('label', { for: 'del-confirm', class: 'bc-muted' }, t('node.delete_type'), ' ', h('span', { class: 'bc-mono', text: node.name }), ' ', t('node.delete_confirm')),
       Object.assign(input, { id: 'del-confirm' }),
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Abbrechen', onclick: () => close() }), ok)));
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.cancel'), onclick: () => close() }), ok)));
     ok.addEventListener('click', async () => {
-      const done = await act(ok, () => api('POST', '/api/nodes/' + node.id + '/delete', { confirm: input.value }), 'Knoten entfernt');
+      const done = await act(ok, () => api('POST', '/api/nodes/' + node.id + '/delete', { confirm: input.value }), t('node.deleted'));
       if (done) { close(); location.hash = '#/'; refresh(); }
     });
   }
 
-  // ---------- N04 Netz beitreten ----------
+  // ---------- N04 Join a network ----------
 
   function joinDialog() {
     const suggested = (overviewData && overviewData.suggested) || { listen_port: 7401, lan_port: 7443 };
@@ -917,13 +937,13 @@
       compact: true,
       tailscale: {
         body: () => (found ? { net: found.net, short: found.short, adult: found.adult, name: name.value.trim() || 'node' } : null),
-        waiting: 'Paste the invite link – the address shows here.',
-        fallback: 'The node is made anyway, reachable in your LAN; “Make reachable” in its dashboard tries again.',
+        waiting: t('join.waiting'),
+        fallback: t('join.fallback'),
       },
     });
-    const modes = [['lan', 'LAN only'], ['both', 'LAN + Tailscale'], ['public', 'Tailscale only']];
+    const modes = [['lan', t('reach.lan')], ['both', t('reach.both')], ['public', t('reach.public')]];
     let mode = 'lan';
-    const seg = h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-label': 'Reachability' },
+    const seg = h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-label': t('reach.label') },
       modes.map(([value, label]) => h('label', {}, h('input', { type: 'radio', name: 'join-reach', value, checked: value === mode,
         onchange: () => { mode = value; syncMode(); } }), h('span', { text: label }))));
     const tailscaleNodes = h('div', { class: 'bc-stack--tight' }, reach.nodes[2]);
@@ -933,11 +953,11 @@
       reach.block.setActive(mode !== 'lan');
       reach.lanSwitchInput.closest('label').hidden = true;
     };
-    const offer = switchBox('Offer as receiver (the owner must seal)', { checked: true });
-    const host = switchBox('Co-host apps (service “web”) – the network’s watchers check the node', {});
+    const offer = switchBox(t('join.offer'), { checked: true });
+    const host = switchBox(t('join.host'), {});
     const auto = overviewData && overviewData.autostart.supported
-      ? switchBox(overviewData.autostart.windows ? 'Start with Windows' : 'Start with the PC', { checked: overviewData.autostart.enabled }) : null;
-    const linkField = field('join-link', 'Invite link', link, 'You get the link from the network’s owner.');
+      ? switchBox(overviewData.autostart.windows ? t('autostart.windows') : t('autostart.pc'), { checked: overviewData.autostart.enabled }) : null;
+    const linkField = field('join-link', t('join.link'), link, t('join.link_hint'));
     let checkTimer = null;
     let lastLink = '';
     const check = async () => {
@@ -949,7 +969,7 @@
       const hint = document.getElementById('join-link-hint');
       hint.hidden = false;
       hint.className = 'b-hint';
-      hint.replaceChildren('Checking the link …');
+      hint.replaceChildren(t('join.checking'));
       try {
         const result = await api('POST', '/api/join/check', { link: value });
         if (!result.ok) { setFieldError('join-link', result.error); return; }
@@ -957,9 +977,11 @@
         hint.hidden = false;
         hint.className = 'b-hint';
         const parts = [];
-        parts.push(result.name ? 'Found: “' + result.name + '”' + (result.mode ? ' (' + result.mode + ')' : '') : 'Network ' + short(result.net));
-        parts.push(result.reachable ? 'the receiver answers at its address' : (result.lan ? 'address not reachable – in the same LAN it works anyway (fingerprint in the link)' : 'receiver not reachable right now'));
-        if (result.code) parts.push('with invite code');
+        parts.push(result.name
+          ? (result.mode ? t('join.found_mode', { name: result.name, mode: result.mode }) : t('join.found', { name: result.name }))
+          : t('join.found_id', { id: short(result.net) }));
+        parts.push(result.reachable ? t('join.reachable') : (result.lan ? t('join.lan_only') : t('join.unreachable')));
+        if (result.code) parts.push(t('join.with_code'));
         hint.replaceChildren(parts.join(' · '));
         // Short name and 18+ policy only from a network that answered (not known: the server keeps the node private).
         found = { net: result.net, short: result.short || null, adult: result.adult || null };
@@ -969,9 +991,9 @@
     link.addEventListener('input', () => { clearTimeout(checkTimer); checkTimer = setTimeout(check, 400); });
     let nameTimer = null;
     name.addEventListener('input', () => { clearTimeout(nameTimer); nameTimer = setTimeout(() => reach.block.refresh(), 400); });
-    const body = [linkField, field('join-name', 'Name of the node', name),
-      h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Reachability' }), seg), reach.nodes[0], reach.nodes[1], tailscaleNodes, offer, host, auto];
-    const dlg = formDialog('Join network', 'Paste the invite link. This PC gets its own node for it.', body, 'Join', async () => {
+    const body = [linkField, field('join-name', t('settings.node_name'), name),
+      h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('reach.label') }), seg), reach.nodes[0], reach.nodes[1], tailscaleNodes, offer, host, auto];
+    const dlg = formDialog(t('join.title'), t('join.lead'), body, t('join.button'), async () => {
       const values = reach.value();
       if (mode === 'lan') { values.public_url = null; values.tailscale = false; }
       const request = Object.assign({
@@ -982,9 +1004,9 @@
       const result = await api('POST', '/api/join', request);
       framesStale = true;
       if (result.public_error) {
-        toast('warn', 'Node created – LAN only', result.public_error);
+        toast('warn', t('join.created_lan'), result.public_error);
       } else {
-        toast('ok', 'Node created', (result.public ? 'Public address: ' + result.public + '/ · ' : '') + 'It is loading the network’s log now.');
+        toast('ok', t('join.created'), result.public ? t('join.created_public', { url: result.public + '/' }) : t('join.loading'));
       }
       joined = result.node;
       return true;
@@ -1001,7 +1023,7 @@
     return dlg.close;
   }
 
-  // ---------- N02 Assistent ----------
+  // ---------- N02 Assistant ----------
 
   const wizardState = { step: 1, name: '', template: 'invite', contact: '', short: '', shortTouched: false, adult: 'forbidden',
     id: null, words: null, quiz: null, result: null, reach: null, uses: 5 };
@@ -1017,7 +1039,7 @@
   }
 
   function steps(now) {
-    const labels = ['Name and kind', 'Recovery words', 'Reachability', 'Invite'];
+    const labels = [t('wizard.step_name'), t('wizard.step_words'), t('reach.label'), t('wizard.step_invite')];
     return h('div', { class: 'b-steps' }, labels.map((label, index) => {
       const n = index + 1;
       const state = n < now ? ' is-done' : (n === now ? ' is-now' : '');
@@ -1043,7 +1065,7 @@
   function renderWizard() {
     const s = wizardState;
     const top = h('div', { class: 'bc-top' },
-      h('button', { class: 'b-btn b-btn--ghost', type: 'button', onclick: cancelWizard }, icon('back'), s.step === 4 ? 'All networks' : 'Cancel'),
+      h('button', { class: 'b-btn b-btn--ghost', type: 'button', onclick: cancelWizard }, icon('back'), s.step === 4 ? t('common.all_networks') : t('common.cancel')),
       steps(s.step));
     let content;
     if (s.step === 1) content = wizardStep1();
@@ -1057,23 +1079,23 @@
 
   function wizardStep1() {
     const s = wizardState;
-    const name = h('input', { class: 'b-input', value: s.name, maxlength: '64', autocomplete: 'off', placeholder: 'z. B. Testnetz' });
+    const name = h('input', { class: 'b-input', value: s.name, maxlength: '64', autocomplete: 'off', placeholder: t('wizard.name_example') });
     const templates = [
-      ['open', 'Offen', 'Jeder mit dem Link wird Mitglied.'],
-      ['invite', 'Mit Einladung', 'Nur mit einem Einladungscode (empfohlen).'],
-      ['closed', 'Geschlossen', 'Nur Admins nehmen Mitglieder auf.'],
+      ['open', t('wizard.open'), t('wizard.open_hint')],
+      ['invite', t('wizard.invite'), t('wizard.invite_hint')],
+      ['closed', t('wizard.closed'), t('wizard.closed_hint')],
     ];
-    const hint = h('span', { class: 'b-hint' }, templates.find((t) => t[0] === s.template)[2]);
-    const seg = h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-label': 'Art des Netzes' },
+    const hint = h('span', { class: 'b-hint' }, templates.find((entry) => entry[0] === s.template)[2]);
+    const seg = h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-label': t('wizard.kind_aria') },
       templates.map(([value, label, text]) => h('label', {}, h('input', { type: 'radio', name: 'template', value, checked: s.template === value,
         onchange: () => { s.template = value; hint.replaceChildren(text); } }), h('span', { text: label }))));
     // Operator rules (docs/08 §2, ADR 0018): Meldeweg (required), short name for addresses, 18+ policy.
-    const contact = h('input', { class: 'b-input', value: s.contact, maxlength: '200', autocomplete: 'email', placeholder: 'z. B. meldungen@beispiel.de' });
+    const contact = h('input', { class: 'b-input', value: s.contact, maxlength: '200', autocomplete: 'email', placeholder: t('wizard.contact_example') });
     const short = h('input', { class: 'mono', id: 'wiz-short', value: s.short, maxlength: '24', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-describedby': 'wiz-short-hint' });
-    const shortHint = h('span', { class: 'b-hint', id: 'wiz-short-hint' }, 'So heißen Adressen in deinem Netz: shop.' + (s.short || 'kurzname') + ' – 2–24 Zeichen a–z, 0–9 und -.');
-    const shortField = h('div', { class: 'b-field' }, h('label', { for: 'wiz-short', text: 'Kurzname für Adressen' }),
+    const shortHint = h('span', { class: 'b-hint', id: 'wiz-short-hint' }, t('wizard.short_hint', { short: s.short || t('wizard.short_example') }));
+    const shortField = h('div', { class: 'b-field' }, h('label', { for: 'wiz-short', text: t('wizard.short') }),
       h('div', { class: 'b-wrap' }, h('span', { class: 'b-affix', text: 'shop.' }), short), shortHint);
-    const syncShortHint = () => shortHint.replaceChildren('So heißen Adressen in deinem Netz: shop.' + (short.value.trim() || 'kurzname') + ' – 2–24 Zeichen a–z, 0–9 und -.');
+    const syncShortHint = () => shortHint.replaceChildren(t('wizard.short_hint', { short: short.value.trim() || t('wizard.short_example') }));
     let shortTimer = null;
     const suggest = () => {
       clearTimeout(shortTimer);
@@ -1090,25 +1112,25 @@
     short.addEventListener('input', () => { s.shortTouched = true; s.short = short.value.trim(); syncShortHint(); });
     const adultHint = h('span', { class: 'b-hint' });
     const adultTexts = {
-      forbidden: 'Standard: Namen und Apps mit 18+-Inhalten werden abgelehnt; gekennzeichnete Apps liefert kein Knoten aus.',
-      allowed: 'Nur gekennzeichnet und nie in der sicheren Suche. Als Betreiber bist du für eine nötige Altersprüfung verantwortlich (in Deutschland z. B. JMStV).',
+      forbidden: t('wizard.adult_forbidden_hint'),
+      allowed: t('wizard.adult_allowed_hint'),
     };
     adultHint.replaceChildren(adultTexts[s.adult]);
-    const adultSeg = h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-label': 'Inhalte ab 18' },
-      [['forbidden', 'Nicht erlaubt'], ['allowed', 'Erlaubt (gekennzeichnet)']].map(([value, label]) => h('label', {},
+    const adultSeg = h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-label': t('wizard.adult') },
+      [['forbidden', t('wizard.adult_forbidden')], ['allowed', t('wizard.adult_allowed')]].map(([value, label]) => h('label', {},
         h('input', { type: 'radio', name: 'adult', value, checked: s.adult === value, onchange: () => { s.adult = value; adultHint.replaceChildren(adultTexts[value]); } }),
         h('span', { text: label }))));
-    const next = h('button', { class: 'b-btn b-btn--primary', type: 'submit', text: 'Weiter zu den Wörtern' });
+    const next = h('button', { class: 'b-btn b-btn--primary', type: 'submit', text: t('wizard.to_words') });
     const form = h('form', { class: 'bc-stack', novalidate: true },
-      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: 'Neues BridgeNet' }),
-        h('p', { class: 'bc-lead', text: 'Wie soll dein Netz heißen, und wer darf hinein? Dieser PC wird der erste Knoten: Log-Führer, Zeuge und Empfänger.' })),
-      h('div', { class: 'bc-card' }, field('wiz-name', 'Name des Netzes', name), h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Art' }), seg, hint)),
+      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: t('home.new_network') }),
+        h('p', { class: 'bc-lead', text: t('wizard.lead') })),
+      h('div', { class: 'bc-card' }, field('wiz-name', t('wizard.name'), name), h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('wizard.kind') }), seg, hint)),
       h('div', { class: 'bc-card' },
-        h('strong', { class: 'bc-card__title', text: 'Du bist der Betreiber' }),
-        h('p', { class: 'bc-text', text: 'Wer ein Netz erstellt, ist für dieses Netz verantwortlich – auch dafür, auf Meldungen zu reagieren (NUTZUNGSREGELN.md). Bridge selbst hat keinen zentralen Betreiber.' }),
-        field('wiz-contact', 'Meldeweg (Pflicht)', contact, 'Wie man dich erreicht, wenn in deinem Netz etwas Verbotenes auftaucht – z. B. eine E-Mail-Adresse. Er steht öffentlich im Netz; jeder Bridge-Browser zeigt ihn.'),
+        h('strong', { class: 'bc-card__title', text: t('wizard.operator') }),
+        h('p', { class: 'bc-text', text: t('wizard.operator_text') }),
+        field('wiz-contact', t('wizard.contact'), contact, t('wizard.contact_hint')),
         shortField,
-        h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Inhalte ab 18' }), adultSeg, adultHint)),
+        h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('wizard.adult') }), adultSeg, adultHint)),
       h('div', { class: 'bc-row bc-row--end' }, next));
     if (!s.short && !s.shortTouched && s.name) suggest();
     form.addEventListener('submit', async (event) => {
@@ -1117,8 +1139,8 @@
       s.contact = contact.value.trim();
       s.short = short.value.trim();
       ['wiz-name', 'wiz-contact', 'wiz-short'].forEach((id) => setFieldError(id, null));
-      if (!s.name) { setFieldError('wiz-name', 'Bitte einen Namen eingeben'); return; }
-      if (!s.contact) { setFieldError('wiz-contact', 'Bitte einen Meldeweg angeben – ohne ihn kann dich niemand auf Missbrauch hinweisen.'); return; }
+      if (!s.name) { setFieldError('wiz-name', t('wizard.name_missing')); return; }
+      if (!s.contact) { setFieldError('wiz-contact', t('wizard.contact_missing')); return; }
       busy(next, true);
       let result = null;
       try {
@@ -1126,7 +1148,7 @@
       } catch (error) {
         const fields = { name: 'wiz-name', contact: 'wiz-contact', short: 'wiz-short' };
         if (error.field && fields[error.field]) setFieldError(fields[error.field], error.message);
-        else toast('err', 'Nicht geklappt', error.message);
+        else toast('err', t('common.failed'), error.message);
       } finally { busy(next, false); }
       if (!result) return;
       s.id = result.wizard;
@@ -1140,29 +1162,29 @@
 
   function wizardStep2() {
     const s = wizardState;
-    const words = h('ol', { class: 'bc-words', id: 'words', 'aria-label': 'Die 24 Wörter' },
+    const words = h('ol', { class: 'bc-words', id: 'words', 'aria-label': t('wizard.words_aria') },
       (s.words || []).map((word, index) => h('li', { class: 'bc-word' }, h('span', { class: 'bc-word__nr', text: String(index + 1) }), h('span', { class: 'bc-word__w', text: word }))));
-    const inputs = s.quiz.map((position) => h('input', { class: 'b-input', placeholder: 'eintippen', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-position': String(position) }));
+    const inputs = s.quiz.map((position) => h('input', { class: 'b-input', placeholder: t('wizard.type_in'), autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-position': String(position) }));
     const written = h('input', { type: 'checkbox' });
-    const next = h('button', { class: 'b-btn b-btn--primary', type: 'submit', text: 'Weiter zu Erreichbarkeit', disabled: true });
+    const next = h('button', { class: 'b-btn b-btn--primary', type: 'submit', text: t('wizard.to_reach'), disabled: true });
     const sync = () => { next.disabled = !(written.checked && inputs.every((input) => input.value.trim())); };
     inputs.forEach((input) => input.addEventListener('input', sync));
     written.addEventListener('change', sync);
-    const back = h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Zurück', onclick: () => {
+    const back = h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.back'), onclick: () => {
       api('POST', '/api/wizard/cancel', { wizard: s.id }).catch(() => {});
       wipeWords();
       Object.assign(s, { step: 1, id: null, quiz: null });
       renderWizard();
     } });
     const form = h('form', { class: 'bc-stack', novalidate: true, autocomplete: 'off' },
-      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: 'Schreib diese 24 Wörter auf Papier' }),
-        h('p', { class: 'bc-lead', text: 'Sie sind der Hauptschlüssel von „' + s.name + '“. Nur damit kannst du Admins einsetzen und das Netz retten. BridgeControll speichert sie nicht – sie werden nur jetzt einmal gezeigt. Zurück heißt: neue Wörter.' })),
+      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: t('wizard.words_title') }),
+        h('p', { class: 'bc-lead', text: t('wizard.words_lead', { name: s.name }) })),
       h('div', { class: 'b-banner b-banner--warn', role: 'status' }, icon('warn'),
-        h('span', { class: 'b-banner__text' }, h('b', { text: 'Kein Foto, keine Datei, keine Cloud.' }), ' Wer die Wörter hat, besitzt das Netz.')),
+        h('span', { class: 'b-banner__text' }, h('b', { text: t('wizard.words_warn') }), ' ', t('wizard.words_warn_text'))),
       words,
-      h('div', { class: 'bc-card' }, h('strong', { class: 'bc-card__title', text: 'Kurzer Test' }),
-        h('div', { class: 'bc-grid3' }, inputs.map((input, index) => field('quiz-' + s.quiz[index], 'Wort ' + s.quiz[index], input))),
-        h('label', { class: 'b-check' }, written, h('span', { class: 'b-check__box' }, icon('check3')), 'Ich habe alle 24 Wörter auf Papier und weiß, wo es liegt.')),
+      h('div', { class: 'bc-card' }, h('strong', { class: 'bc-card__title', text: t('wizard.quiz') }),
+        h('div', { class: 'bc-grid3' }, inputs.map((input, index) => field('quiz-' + s.quiz[index], t('wizard.word_nr', { nr: s.quiz[index] }), input))),
+        h('label', { class: 'b-check' }, written, h('span', { class: 'b-check__box' }, icon('check3')), t('wizard.written'))),
       h('div', { class: 'bc-row bc-row--end' }, back, next));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -1184,20 +1206,20 @@
     const values = s.reach || { listen_port: suggested.listen_port, lan_port: suggested.lan_port, suggested_lan: suggested.lan_port, public_url: null, tailscale: false };
     const reach = reachFields('wiz', values, {
       tailscale: {
-        label: 'Make reachable from the internet (Tailscale)',
+        label: t('wizard.tailscale'),
         on: values.tailscale,
-        blocked: s.adult === 'allowed' ? 'This network allows 18+ content – such networks are never public.' : null,
+        blocked: s.adult === 'allowed' ? t('wizard.adult_never_public') : null,
         body: () => (s.id ? { wizard: s.id } : null),
-        fallback: 'The network is made anyway, reachable in your LAN; “Make public” in the dashboard tries again.',
+        fallback: t('wizard.fallback'),
       },
     });
     const uses = h('input', { class: 'b-input b-input--mono', inputmode: 'numeric', value: String(s.uses) });
-    const create = h('button', { class: 'b-btn b-btn--primary', type: 'submit', text: 'Create network' });
+    const create = h('button', { class: 'b-btn b-btn--primary', type: 'submit', text: t('wizard.create') });
     const form = h('form', { class: 'bc-stack', novalidate: true },
-      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: 'How is your network reachable?' }),
-        h('p', { class: 'bc-lead', text: 'The node listens on this PC only. Others reach it in the LAN (encrypted, with a fingerprint) or from the internet – BridgeControll sets up Tailscale Funnel for you.' })),
+      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: t('wizard.reach_title') }),
+        h('p', { class: 'bc-lead', text: t('wizard.reach_lead') })),
       h('div', { class: 'bc-card' }, reach.nodes,
-        s.template === 'invite' ? field('wiz-uses', 'Invite: how often it can be used', uses, '1–1000 joins, valid for 30 days. More links in the dashboard.') : null),
+        s.template === 'invite' ? field('wiz-uses', t('wizard.uses'), uses, t('wizard.uses_hint')) : null),
       h('div', { class: 'bc-row bc-row--end' }, create));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -1216,7 +1238,7 @@
         s.step = 4;
         renderWizard();
       } catch (error) {
-        toast('err', 'Network not created', error.message);
+        toast('err', t('wizard.not_created'), error.message);
       } finally {
         busy(create, false);
       }
@@ -1228,35 +1250,35 @@
     const s = wizardState;
     const r = s.result || {};
     const modeText = {
-      invite: 'The link holds an invite code for ' + (r.uses || 1) + ' joins (30 days). Clients and nodes join with it.',
-      open: 'Open network: anyone with this link can join.',
-      closed: 'Closed network: with the link, nodes follow the network; an admin admits members.',
+      invite: t('wizard.done_invite', { uses: r.uses || 1 }),
+      open: t('wizard.done_open'),
+      closed: t('wizard.done_closed'),
     }[s.template];
     const text = [h('p', { class: 'bc-lead', text: modeText })];
     if (r.public) {
       text.push(h('div', { class: 'b-banner b-banner--info', role: 'status', 'data-public': r.public }, icon('globe'), h('span', { class: 'b-banner__text' },
-        h('b', { text: 'Reachable from the internet: ' }), h('span', { class: 'bc-mono', text: r.public + '/' }), ' – the link names this address.')));
+        h('b', { text: t('wizard.done_public') }), ' ', h('span', { class: 'bc-mono', text: r.public + '/' }), ' ', t('wizard.done_public_link'))));
     }
     if (r.public_error) {
       text.push(h('div', { class: 'b-banner b-banner--warn', role: 'status', 'data-public-error': '' }, icon('warn'), h('span', { class: 'b-banner__text' },
-        h('b', { text: 'Not reachable from the internet yet. ' }), r.public_error, h('br'),
-        'The network works in your LAN' + (r.lan_port ? ' (switched on, port ' + r.lan_port + ')' : '') + '; “Make public” in the dashboard tries again.')));
+        h('b', { text: t('public.not_reachable') }), ' ', r.public_error, h('br'),
+        r.lan_port ? t('wizard.done_lan_port', { port: r.lan_port }) : t('wizard.done_lan'))));
     }
-    if (r.lan) text.push(h('p', { class: 'bc-text', text: 'The link carries the LAN fingerprint: in the same Wi-Fi, joining works without the internet too.' }));
+    if (r.lan) text.push(h('p', { class: 'bc-text', text: t('wizard.done_fingerprint') }));
     if (r.link && r.link.includes('gw=http%3A%2F%2F127.0.0.1')) {
-      text.push(h('p', { class: 'bc-muted bc-p0', text: 'Without a public address the link names 127.0.0.1: other PCs find the node in the same LAN only. “Make public” in the dashboard makes it reachable from the internet.' }));
+      text.push(h('p', { class: 'bc-muted bc-p0', text: t('wizard.done_local') }));
     }
-    if (s.short) text.push(h('p', { class: 'bc-text', text: 'Addresses in your network: <name>.' + s.short + ' – register names in the dashboard under “Namen”. Report channel: ' + s.contact }));
+    if (s.short) text.push(h('p', { class: 'bc-text', text: t('wizard.done_short', { short: s.short, contact: s.contact }) }));
     if (r.warning) text.push(h('div', { class: 'b-banner b-banner--warn', role: 'status' }, icon('warn'), h('span', { class: 'b-banner__text', text: r.warning })));
     return h('div', { class: 'bc-stack' },
-      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: '“' + s.name + '” is ready' }),
-        h('p', { class: 'bc-lead', text: 'The owner node is running. Send this link to the PCs and clients that should join.' })),
+      h('div', { class: 'bc-head' }, h('h1', { class: 'bc-h1', text: t('wizard.done_title', { name: s.name }) }),
+        h('p', { class: 'bc-lead', text: t('wizard.done_lead') })),
       h('div', { class: 'bc-result' },
-        h('div', { class: 'bc-result__text' }, r.link ? copyField(r.link, 'Invite link') : null, text),
+        h('div', { class: 'bc-result__text' }, r.link ? copyField(r.link, t('join.link')) : null, text),
         r.qr ? qrBox(r.qr) : null),
       h('div', { class: 'bc-row bc-row--end' },
-        h('a', { class: 'b-btn b-btn--secondary', href: '#/', text: 'Done' }),
-        r.node ? h('a', { class: 'b-btn b-btn--primary', href: '#/netz/' + r.node }, 'To the dashboard', icon('arrow')) : null));
+        h('a', { class: 'b-btn b-btn--secondary', href: '#/', text: t('common.done') }),
+        r.node ? h('a', { class: 'b-btn b-btn--primary', href: '#/netz/' + r.node }, t('wizard.to_dashboard'), icon('arrow')) : null));
   }
 
   // ---------- N03 Dashboard ----------
@@ -1299,11 +1321,11 @@
           }
         }
         const ageEl = document.getElementById('head-age');
-        if (ageEl && data.net && data.net.head) ageEl.textContent = 'letzter Kopf vor ' + age(data.net.head.age_ms);
+        if (ageEl && data.net && data.net.head) ageEl.textContent = t('log.head_age', { age: age(data.net.head.age_ms) });
       } catch (error) {
         if (gen === routeGen && !lastKey) {
-          app.replaceChildren(h('main', { class: 'bc-dash' }, h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), 'Alle Netze'),
-            h('div', { class: 'b-empty' }, h('h3', { text: 'Nicht gefunden' }), h('p', { text: error.message }))));
+          app.replaceChildren(h('main', { class: 'bc-dash' }, h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), t('common.all_networks')),
+            h('div', { class: 'b-empty' }, h('h3', { text: t('common.not_found') }), h('p', { text: error.message }))));
           lastKey = 'error';
         }
       }
@@ -1318,17 +1340,17 @@
     const title = net ? net.name : (node.net_name || node.name);
     const pills = [runPill(node.run)];
     if (net && net.witnesses !== undefined) {
-      if (net.evidence > 0) pills.push(pill('err', 'Beweis gegen Log-Führer'));
-      else if (net.head) pills.push(pill('ok', 'Log bezeugt · ' + net.head.cosigns + ' von ' + net.witnesses + ' Zeugen'));
-      else pills.push(pill('info', 'Log wird bezeugt …', 'spin'));
+      if (net.evidence > 0) pills.push(pill('err', t('log.evidence')));
+      else if (net.head) pills.push(pill('ok', t('log.witnessed_by', { cosigns: net.head.cosigns, witnesses: net.witnesses })));
+      else pills.push(pill('info', t('log.witnessing'), 'spin'));
       pills.push(pill('neutral', net.mode_name));
     } else rolePills(node).forEach((p) => pills.push(p));
-    if (net) pills.push(chip('Netz-ID ' + short(net.id)));
-    const browserLink = net ? h('a', { class: 'b-btn b-btn--secondary b-btn--sm', href: '#/browser/' + node.id }, icon('globe'), 'Bridge-Browser') : null;
+    if (net) pills.push(chip(t('chip.net_id', { id: short(net.id) })));
+    const browserLink = net ? h('a', { class: 'b-btn b-btn--secondary b-btn--sm', href: '#/browser/' + node.id }, icon('globe'), t('home.browser')) : null;
     return h('div', { class: 'bc-dash__head' },
       h('div', { class: 'bc-dash__title' },
-        h('div', { class: 'bc-row' }, h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), 'Alle Netze'), browserLink,
-          h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/einstellungen' }, 'Einstellungen')),
+        h('div', { class: 'bc-row' }, h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), t('common.all_networks')), browserLink,
+          h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/einstellungen' }, t('home.settings'))),
         h('h1', { class: 'bc-hero', text: title }),
         h('div', { class: 'bc-row' }, pills)),
       stats ? h('div', { class: 'b-stats' }, stats.map(([value, label, kind]) =>
@@ -1340,41 +1362,41 @@
     if (!net) {
       return h('main', { class: 'bc-dash' }, header(data, null),
         h('div', { class: 'b-banner b-banner--info', role: 'status' }, icon('info'),
-          h('span', { class: 'b-banner__text', text: data.node.run.state === 'off' ? 'Der Owner-Knoten ist aus. Starte ihn auf der Startseite.' : 'Der Owner-Knoten startet …' })));
+          h('span', { class: 'b-banner__text', text: data.node.run.state === 'off' ? t('dash.owner_off') : t('dash.owner_starting') })));
     }
     const sealedNodes = data.nodes.filter((n) => n.standing.level !== null && n.standing.level >= 1);
     const loginAt = data.login && data.login.node ? data.nodes.find((n) => n.id === data.login.node) : null;
     dashLogin = { node: data.login ? data.login.node : null, name: loginAt ? (loginAt.name || short(loginAt.id)) : (data.login && data.login.node ? short(data.login.node) : '') };
     const openReports = data.reports && data.reports.status === 'open' && !data.reports.error ? data.reports.reports.length : null;
     const stats = [
-      [sealedNodes.length, 'Knoten'],
-      [net.members, 'Mitglieder'],
-      [data.names.total, 'Namen'],
-      openReports === null ? [data.candidates.length, 'wartet auf Siegel', data.candidates.length ? 'warn' : null]
-        : [openReports, 'offene Meldungen', openReports ? 'warn' : null],
+      [sealedNodes.length, t('dash.nodes')],
+      [net.members, t('dash.members')],
+      [data.names.total, t('dash.names')],
+      openReports === null ? [data.candidates.length, t('dash.waiting_seal'), data.candidates.length ? 'warn' : null]
+        : [openReports, t('dash.open_reports'), openReports ? 'warn' : null],
     ];
     const banners = [];
     if (data.login && data.login.takeover) {
       // Networks from before docs/11 §18: the owner node holds the accounts, but nobody is the login node yet.
       banners.push(h('div', { class: 'b-banner b-banner--warn', role: 'alert' }, icon('warn'),
-        h('span', { class: 'b-banner__text' }, h('b', { text: 'Bridge Login ist aus.' }), ' Jedes Netz hat jetzt genau einen Anmelde-Knoten – dein Owner-Knoten hat die Konten schon.'),
-        h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Weiter wie bisher',
-          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/login-on', {}), 'Bridge Login läuft weiter').then(refresh) })));
+        h('span', { class: 'b-banner__text' }, h('b', { text: t('dash.login_off') }), ' ', t('dash.login_off_text')),
+        h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: t('dash.login_keep'),
+          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/login-on', {}), t('dash.login_kept')).then(refresh) })));
     }
     if (!net.contact) {
       banners.push(h('div', { class: 'b-banner b-banner--warn', role: 'alert' }, icon('warn'),
-        h('span', { class: 'b-banner__text' }, h('b', { text: 'Meldeweg fehlt.' }), ' Als Betreiber musst du für Meldungen erreichbar sein (NUTZUNGSREGELN.md). Bis dahin zeigt jeder Bridge-Browser dein Netz als „ohne Meldeweg“.'),
-        h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Meldeweg eintragen', onclick: () => contactDialog(id) })));
+        h('span', { class: 'b-banner__text' }, h('b', { text: t('dash.contact_missing') }), ' ', t('dash.contact_missing_text')),
+        h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: t('dash.contact_enter'), onclick: () => contactDialog(id) })));
     }
     if (net.evidence > 0) {
       banners.push(h('div', { class: 'b-banner b-banner--warn', role: 'alert' }, icon('warn'),
-        h('span', { class: 'b-banner__text' }, h('b', { text: 'Beweis gegen einen Log-Führer.' }), ' Ein Log-Führer hat zwei verschiedene Log-Versionen gezeigt und ist abgesetzt (docs/06 §5). Prüfe die Log-Regeln.')));
+        h('span', { class: 'b-banner__text' }, h('b', { text: t('dash.evidence') }), ' ', t('dash.evidence_text'))));
     }
     if (data.candidates.length) {
       const c = data.candidates[0];
       banners.push(h('div', { class: 'b-banner b-banner--info', role: 'status' }, icon('info'),
-        h('span', { class: 'b-banner__text' }, h('b', { text: '„' + (c.name || short(c.id)) + '“ ' + (c.offer_gateway ? 'möchte Empfänger werden.' : 'wartet auf ein Siegel.') }), ' Prüf die Knoten-ID, bevor du siegelst.'),
-        h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Siegeln', onclick: () => sealDialog(id, { local: c.local, id: c.id, name: c.name, offer: c.offer_gateway, urls: (data.nodes.find((n) => n.id === c.id) || {}).urls }) })));
+        h('span', { class: 'b-banner__text' }, h('b', { text: c.offer_gateway ? t('dash.candidate_offer', { name: c.name || short(c.id) }) : t('dash.candidate_wait', { name: c.name || short(c.id) }) }), ' ', t('dash.candidate_check')),
+        h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: t('seal.button'), onclick: () => sealDialog(id, { local: c.local, id: c.id, name: c.name, offer: c.offer_gateway, urls: (data.nodes.find((n) => n.id === c.id) || {}).urls }) })));
     }
     const rank = (n) => (n.self ? 9 : (n.standing.level === null ? -1 : n.standing.level));
     const sorted = data.nodes.slice().sort((a, b) => rank(b) - rank(a) || (a.name || a.id).localeCompare(b.name || b.id));
@@ -1386,116 +1408,116 @@
       return h('div', { class: 'srv', 'data-app': a.id },
         h('span', { class: 'srv__nr', text: nr(index) }),
         h('div', { class: 'srv__body' }, h('span', { class: 'srv__name', text: a.name || short(a.id) }),
-          h('div', { class: 'srv__meta' }, a.banned ? pill('err', 'Gesperrt') : (a.state === 'serving' ? pill('ok', 'Version ' + a.version) : pill('info', 'Holt Version ' + a.version, 'spin')),
-            a.address ? chip(a.address) : null, chip(plural(a.hosts, 'Host', 'Hosts')), chip('App ' + short(a.id)), chip('Owner ' + short(a.owner)))),
+          h('div', { class: 'srv__meta' }, a.banned ? pill('err', t('ban.banned')) : (a.state === 'serving' ? pill('ok', t('update.version', { version: a.version })) : pill('info', t('app.fetching', { version: a.version }), 'spin')),
+            a.address ? chip(a.address) : null, chip(plural(a.hosts, t('chip.hosts_one'), t('chip.hosts_many'))), chip(t('chip.app', { id: short(a.id) })), chip(t('chip.owner', { id: short(a.owner) })))),
         h('div', { class: 'srv__actions' },
-          serving && a.public ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.public, target: '_blank', rel: 'noopener noreferrer', title: 'Über die öffentliche Adresse – mit Bridge Login' }, icon('globe'), 'Öffentlich') : null,
-          serving && a.view ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.view, target: '_blank', rel: 'noopener noreferrer', title: 'Auf diesem PC (ohne Login)' }, icon('external'), 'Ansehen') : null,
-          !a.banned && own && key.records ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Einträge',
+          serving && a.public ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.public, target: '_blank', rel: 'noopener noreferrer', title: t('app.public_hint') }, icon('globe'), t('app.public')) : null,
+          serving && a.view ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.view, target: '_blank', rel: 'noopener noreferrer', title: t('app.view_hint') }, icon('external'), t('app.view')) : null,
+          !a.banned && own && key.records ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('app.entries'),
             onclick: (event) => entriesDialog(id, key, event.currentTarget) }) : null,
-          !a.banned && own && key.template ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Bearbeiten',
+          !a.banned && own && key.template ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('app.edit'),
             onclick: (event) => templateEdit(id, data, key, event.currentTarget) }) : null,
-          !a.banned && own && !key.template ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Neue Version',
+          !a.banned && own && !key.template ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('app.new_version'),
             onclick: () => siteDialog(id, data, key) }) : null,
-          !a.banned && own && a.state === 'serving' ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Hosts',
+          !a.banned && own && a.state === 'serving' ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('app.hosts'),
             onclick: () => hostsDialog(id, data, a) }) : null,
-          own ? h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: 'Löschen', onclick: () => deleteSiteDialog(id, a) })
-            : (a.banned ? null : h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: 'Sperren',
-              onclick: () => banDialog(id, a.id, a.name || 'diese App', true) })))); }) : [h('p', { class: 'bc-empty-line', text: data.app_keys.length
-      ? 'Keine App auf dem Owner-Knoten. Deine Apps (' + data.app_keys.map((a) => a.name).join(', ') + ') liegen auf anderen Hosts – im Bridge-Browser findest du sie über ihre Namen.'
-      : 'Noch keine Website. „Website aus Vorlage“ macht eine fertige Seite (Gästebuch, Umfrage, Termine …) mit ein paar Feldern; „Website hochladen“ macht einen Ordner auf diesem PC zur Website.' })];
+          own ? h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: t('common.delete'), onclick: () => deleteSiteDialog(id, a) })
+            : (a.banned ? null : h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: t('ban.button'),
+              onclick: () => banDialog(id, a.id, a.name || t('app.this_app'), true) })))); }) : [h('p', { class: 'bc-empty-line', text: data.app_keys.length
+      ? t('dash.apps_elsewhere', { names: data.app_keys.map((a) => a.name).join(', ') })
+      : t('dash.apps_none') })];
 
-    const searchInput = h('input', { class: 'b-input', id: 'member-search', placeholder: 'Name oder ID', value: search, autocomplete: 'off', spellcheck: 'false' });
+    const searchInput = h('input', { class: 'b-input', id: 'member-search', placeholder: t('dash.search_placeholder'), value: search, autocomplete: 'off', spellcheck: 'false' });
     let searchTimer = null;
     searchInput.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => onSearch(searchInput.value.trim()), 300); });
     const operatorId = data.operator ? data.operator.id : null;
     const members = data.members.list.length ? data.members.list.map((m) => h('div', { class: 'bc-member' },
-      h('span', { class: 'bc-member__name', title: m.id }, m.id === operatorId ? 'Du (Betreiber)' : (m.name || (m.node ? 'Knoten' : 'Mitglied')), ' ', h('span', { class: 'bc-member__id', text: short(m.id) })),
-      m.standing.banned ? pill('err', 'Gesperrt') : pill(m.standing.level >= 1 ? 'info' : 'neutral', 'Stufe ' + (m.standing.level === null ? '–' : m.standing.level)),
+      h('span', { class: 'bc-member__name', title: m.id }, m.id === operatorId ? t('dash.you_operator') : (m.name || (m.node ? t('node.node') : t('dash.member'))), ' ', h('span', { class: 'bc-member__id', text: short(m.id) })),
+      m.standing.banned ? pill('err', t('ban.banned')) : pill(m.standing.level >= 1 ? 'info' : 'neutral', t('dash.level', { level: m.standing.level === null ? '–' : m.standing.level })),
       m.id === operatorId ? null : m.standing.banned
-        ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Entsperren', onclick: () => confirmDialog('Sperre aufheben?', 'Die Sperre von ' + (m.name || short(m.id)) + ' wird widerrufen (Eintrag im Transparenz-Log).', 'Aufheben', () => api('POST', '/api/nodes/' + id + '/unban', { subject: m.id }).then(refresh), false) })
-        : h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Sperren', onclick: () => banDialog(id, m.id, m.name || short(m.id), false) })))
-      : [h('p', { class: 'bc-empty-line', text: search ? 'Niemand gefunden.' : 'Noch keine Mitglieder.' })];
-    if (data.members.more && !search) members.push(h('p', { class: 'bc-muted bc-p0', text: 'Gezeigt: ' + data.members.list.length + ' von ' + net.members + ' – suche nach Name oder ID.' }));
+        ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('ban.unban'), onclick: () => confirmDialog(t('ban.lift_title'), t('ban.lift_text', { name: m.name || short(m.id) }), t('ban.lift'), () => api('POST', '/api/nodes/' + id + '/unban', { subject: m.id }).then(refresh), false) })
+        : h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('ban.button'), onclick: () => banDialog(id, m.id, m.name || short(m.id), false) })))
+      : [h('p', { class: 'bc-empty-line', text: search ? t('dash.nobody') : t('dash.no_members') })];
+    if (data.members.more && !search) members.push(h('p', { class: 'bc-muted bc-p0', text: t('dash.members_shown', { shown: data.members.list.length, total: net.members }) }));
 
     const link = data.link;
     const invite = h('div', { class: 'bc-stack--tight' },
-      h('h2', { class: 'bc-h2', text: 'Einladen' }),
-      link ? copyField(link.link, 'Einladungslink') : h('p', { class: 'bc-muted bc-p0', text: net.mode === 'invite' ? 'Erstell einen Link mit Einladungscode.' : 'Erstell den Link für dieses Netz.' }),
+      h('h2', { class: 'bc-h2', text: t('dash.invite') }),
+      link ? copyField(link.link, t('join.link')) : h('p', { class: 'bc-muted bc-p0', text: net.mode === 'invite' ? t('dash.invite_create_code') : t('dash.invite_create') }),
       h('div', { class: 'bc-row' },
-        h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: net.mode === 'invite' ? 'Neuer Link (5×)' : 'Link erstellen',
-          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/invite', { uses: 5, days: 30 }), 'Link erstellt').then((r) => { if (r) refresh(); }) }),
-        link ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'QR-Code', onclick: () => qrDialog(link) }) : null,
+        h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: net.mode === 'invite' ? t('dash.invite_new') : t('dash.invite_button'),
+          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/invite', { uses: 5, days: 30 }), t('dash.invite_created')).then((r) => { if (r) refresh(); }) }),
+        link ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('dash.qr'), onclick: () => qrDialog(link) }) : null,
       ),
-      data.invites.length ? h('p', { class: 'bc-muted bc-p0', text: data.invites.map((i) => i.left + ' von ' + i.uses + ' frei').slice(0, 3).join(' · ') + ' (offene Einladungen)' }) : null);
+      data.invites.length ? h('p', { class: 'bc-muted bc-p0', text: data.invites.map((i) => t('dash.invite_left', { left: i.left, uses: i.uses })).slice(0, 3).join(' · ') + ' ' + t('dash.invites_open') }) : null);
 
     const logBox = h('div', { class: 'bc-stack--tight' },
-      h('h2', { class: 'bc-h2', text: 'Transparenz-Log' }),
-      h('p', { class: 'bc-text' }, net.log_size.toLocaleString('de-DE') + ' Einträge · ',
-        h('span', { id: 'head-age', text: net.head ? 'letzter Kopf vor ' + age(net.head.age_ms) : 'noch kein bezeugter Kopf' }),
-        ' · ' + (net.evidence ? net.evidence + ' Beweise gegen Log-Führer' : 'keine Beweise gegen Log-Führer')),
-      h('p', { class: 'bc-muted bc-p0', text: 'Manifest Version ' + net.manifest_version + ' · ' + net.witnesses + ' Zeugen, Schwelle ' + net.threshold + (net.truncated ? ' · Anzeige gekürzt' : '') }));
+      h('h2', { class: 'bc-h2', text: t('log.transparency') }),
+      h('p', { class: 'bc-text' }, t('log.entries', { count: net.log_size.toLocaleString('en-GB') }) + ' · ',
+        h('span', { id: 'head-age', text: net.head ? t('log.head_age', { age: age(net.head.age_ms) }) : t('log.no_head') }),
+        ' · ' + (net.evidence ? t('log.evidence_count', { count: net.evidence }) : t('log.evidence_none'))),
+      h('p', { class: 'bc-muted bc-p0', text: t('log.manifest', { version: net.manifest_version, witnesses: net.witnesses, threshold: net.threshold }) + (net.truncated ? ' · ' + t('log.truncated') : '') }));
     const rules = h('div', { class: 'bc-stack--tight' },
-      h('h2', { class: 'bc-h2', text: 'Regeln für Namen' }),
-      h('p', { class: 'bc-text', text: 'Adressen: <name>.' + (net.short || '–') + ' · Inhalte ab 18: ' + (net.adult === 'allowed' ? 'erlaubt (gekennzeichnet)' : 'nicht erlaubt') }),
-      h('p', { class: 'bc-muted bc-p0' }, 'Meldeweg: ', net.contact ? h('span', { class: 'bc-mono', text: net.contact }) : h('b', { text: 'fehlt' }),
+      h('h2', { class: 'bc-h2', text: t('dash.rules') }),
+      h('p', { class: 'bc-text', text: t('dash.rules_line', { short: net.short || '–', adult: net.adult === 'allowed' ? t('dash.adult_allowed') : t('dash.adult_forbidden') }) }),
+      h('p', { class: 'bc-muted bc-p0' }, t('dash.contact'), ' ', net.contact ? h('span', { class: 'bc-mono', text: net.contact }) : h('b', { text: t('dash.contact_none') }),
         net.contact ? ' · ' : null,
-        net.contact ? h('button', { class: 'bc-link-btn', type: 'button', text: 'ändern', onclick: () => contactDialog(id, net.contact) }) : null));
+        net.contact ? h('button', { class: 'bc-link-btn', type: 'button', text: t('common.change'), onclick: () => contactDialog(id, net.contact) }) : null));
     const watch = h('div', { class: 'bc-stack--tight' },
-      h('h2', { class: 'bc-h2', text: 'Wächter' }),
+      h('h2', { class: 'bc-h2', text: t('dash.watcher') }),
       h('p', { class: 'bc-text', text: data.watch
-        ? 'Der Owner-Knoten ist Wächter: ' + data.watch.nodes + ' angemeldete Knoten, ' + data.watch.seals + ' Stufe-1-Siegel, heute ' + data.watch.used_today + ' von ' + data.watch.per_day + '.'
-        : 'Kein Wächter auf dem Owner-Knoten. Stufe 1 vergeben nur Admins (oder ein Knoten mit Dienst „watch“).' }));
+        ? t('dash.watch', { nodes: data.watch.nodes, seals: data.watch.seals, used: data.watch.used_today, per_day: data.watch.per_day })
+        : t('dash.watch_none') }));
 
     return h('main', { class: 'bc-dash' },
       header(data, stats), banners,
       h('div', { class: 'bc-cols' },
-        h('section', { class: 'bc-cols__main', 'aria-label': 'Knoten' },
-          h('h2', { class: 'bc-h2 bc-list-title', text: 'Knoten' }), h('div', { class: 'bc-list' }, nodeRows),
-          h('div', { class: 'bc-row bc-list-after' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', onclick: () => sealDialog(id, null) }, icon('plus'), 'Knoten von einem anderen PC siegeln (Ausweis)')),
-          h('div', { class: 'bc-row bc-row--between bc-section-gap' }, h('h2', { class: 'bc-h2 bc-list-title', text: 'Apps' }),
+        h('section', { class: 'bc-cols__main', 'aria-label': t('dash.nodes') },
+          h('h2', { class: 'bc-h2 bc-list-title', text: t('dash.nodes') }), h('div', { class: 'bc-list' }, nodeRows),
+          h('div', { class: 'bc-row bc-list-after' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', onclick: () => sealDialog(id, null) }, icon('plus'), t('seal.other_pc'))),
+          h('div', { class: 'bc-row bc-row--between bc-section-gap' }, h('h2', { class: 'bc-h2 bc-list-title', text: t('dash.apps') }),
             h('div', { class: 'bc-row' },
-              h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', onclick: () => siteDialog(id, data, null) }, icon('plus'), 'Website hochladen'),
-              h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', onclick: (event) => templateChooser(id, data, event.currentTarget) }, icon('plus'), 'Website aus Vorlage'))),
+              h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', onclick: () => siteDialog(id, data, null) }, icon('plus'), t('site.upload')),
+              h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', onclick: (event) => templateChooser(id, data, event.currentTarget) }, icon('plus'), t('template.title')))),
           h('div', { class: 'bc-list' }, appRows),
           bridge3Section(data, id),
           reportsSection(data, id),
           namesSection(data, id)),
-        h('aside', { class: 'bc-cols__side', 'aria-label': 'Mitglieder und Einladungen' },
+        h('aside', { class: 'bc-cols__side', 'aria-label': t('dash.side_aria') },
           publicSection(data, id),
           abilitiesSection(data, id),
           backupSection(data, id),
           invite,
-          h('div', { class: 'bc-stack--tight' }, h('h2', { class: 'bc-h2', text: 'Mitglieder' }), field('member-search', 'Suchen', searchInput), members),
+          h('div', { class: 'bc-stack--tight' }, h('h2', { class: 'bc-h2', text: t('dash.members') }), field('member-search', t('common.search'), searchInput), members),
           rules, logBox, watch)));
   }
 
   function dashNodeRow(ownerId, n, index, net) {
     const level = n.standing.level;
     const meta = [];
-    if (n.running === true) meta.push(pill('ok', 'Läuft', 'live'));
-    else if (n.running === false) meta.push(pill('neutral', 'Aus', 'hollow'));
-    if (n.standing.banned) meta.push(pill('err', 'Gesperrt'));
-    else if (level !== null && level >= 1) meta.push(pill('info', 'Stufe ' + level));
-    else meta.push(pill('warn', 'Wartet auf Siegel'));
+    if (n.running === true) meta.push(pill('ok', t('run.ready'), 'live'));
+    else if (n.running === false) meta.push(pill('neutral', t('run.off'), 'hollow'));
+    if (n.standing.banned) meta.push(pill('err', t('ban.banned')));
+    else if (level !== null && level >= 1) meta.push(pill('info', t('dash.level', { level })));
+    else meta.push(pill('warn', t('role.waiting_for_seal')));
     n.standing.roles.forEach((role) => meta.push(chip(role)));
     if (n.lan) meta.push(chip('LAN'));
-    if (n.card_stale) meta.push(pill('warn', 'Karte veraltet'));
-    meta.push(chip('ID ' + short(n.id)));
+    if (n.card_stale) meta.push(pill('warn', t('seal.card_stale')));
+    meta.push(chip(t('chip.id', { id: short(n.id) })));
     const actions = [];
     if (!n.self && (level === null || level < 2) && n.local) {
-      actions.push(h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Siegeln', onclick: () => sealDialog(ownerId, { local: n.local, id: n.id, name: n.name, urls: n.urls }) }));
+      actions.push(h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: t('seal.button'), onclick: () => sealDialog(ownerId, { local: n.local, id: n.id, name: n.name, urls: n.urls }) }));
     }
     if (n.card_stale && n.local) {
-      actions.push(h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Neu siegeln',
+      actions.push(h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('seal.again'),
         onclick: () => sealDialog(ownerId, { local: n.local, id: n.id, name: n.name, level, services: n.standing.services, urls: n.urls }) }));
     }
-    const infra = n.standing.roles.includes('Log-Führer') || n.standing.roles.includes('Zeuge');
+    const infra = n.standing.roles.includes(t('role.log_leader')) || n.standing.roles.includes(t('role.witness'));
     if (!n.self && !infra && level !== null && level >= 1) {
-      actions.push(h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Siegel entziehen', onclick: () => confirmDialog(
-        'Siegel von ' + (n.name || short(n.id)) + ' entziehen?', 'Der Knoten verliert Stufe und Dienste im ganzen Netz (Eintrag im Transparenz-Log, wirkt in wenigen Sekunden).'
-          + (dashLogin.node === n.id ? ' Er ist der Anmelde-Knoten: Danach ist Bridge Login aus, bis du einen neuen festlegst.' : ''),
-        'Entziehen', () => api('POST', '/api/nodes/' + ownerId + '/unseal', { node: n.id }).then(() => { toast('ok', 'Siegel entzogen'); refresh(); })) }));
+      actions.push(h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('seal.withdraw'), onclick: () => confirmDialog(
+        t('seal.withdraw_title', { name: n.name || short(n.id) }), t('seal.withdraw_text')
+          + (dashLogin.node === n.id ? ' ' + t('seal.withdraw_login') : ''),
+        t('seal.withdraw_button'), () => api('POST', '/api/nodes/' + ownerId + '/unseal', { node: n.id }).then(() => { toast('ok', t('seal.withdrawn')); refresh(); })) }));
     }
     return h('div', { class: 'srv', 'data-id': n.id },
       h('span', { class: 'srv__nr', text: nr(index) }),
@@ -1506,98 +1528,98 @@
   function memberView(data) {
     const node = data.node;
     const me = node.me;
-    const stats = node.net ? [[node.net.log_size, 'Log-Einträge'], [node.net.gateways, 'Empfänger'], [node.net.members, 'Mitglieder']] : null;
+    const stats = node.net ? [[node.net.log_size, t('member.log_entries')], [node.net.gateways, t('member.receivers')], [node.net.members, t('dash.members')]] : null;
     const level = me && me.level !== null && me.level !== undefined ? me.level : null;
-    const status = !node.net ? 'Der Knoten lädt das Log des Netzes …'
-      : level !== null && level >= 2 ? 'Dein Knoten ist gesiegelt (Stufe ' + level + '): ' + (me.roles.join(', ') || 'ohne Dienste') + '.'
-        : 'Dein Knoten folgt dem Netz. Damit er Empfänger wird, siegelt ihn der Owner – schick ihm dafür den Knoten-Ausweis.';
+    const status = !node.net ? t('member.loading')
+      : level !== null && level >= 2 ? t('member.sealed', { level, roles: me.roles.join(', ') || t('member.no_services') })
+        : t('member.following');
     return h('main', { class: 'bc-dash' }, header(data, stats),
       h('div', { class: 'b-banner b-banner--info', role: 'status' }, icon('info'), h('span', { class: 'b-banner__text', text: status })),
       h('div', { class: 'bc-cols' },
-        h('section', { class: 'bc-cols__main bc-stack', 'aria-label': 'Dein Knoten' },
-          h('h2', { class: 'bc-h2', text: 'Knoten-Ausweis' }),
-          h('p', { class: 'bc-text', text: 'Der Owner fügt diesen Ausweis in seinem Dashboard ein („Knoten von einem anderen PC siegeln“) und vergleicht dabei die ersten 12 Zeichen der Knoten-ID mit dieser Anzeige – am besten am Telefon oder direkt am Bildschirm.' }),
-          node.ausweis ? copyField(node.ausweis, 'Knoten-Ausweis') : h('p', { class: 'bc-muted bc-p0', text: 'Erscheint, sobald der Knoten läuft.' }),
-          h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Knoten-ID' }),
+        h('section', { class: 'bc-cols__main bc-stack', 'aria-label': t('member.aria') },
+          h('h2', { class: 'bc-h2', text: t('member.card') }),
+          h('p', { class: 'bc-text', text: t('member.card_text') }),
+          node.ausweis ? copyField(node.ausweis, t('member.card')) : h('p', { class: 'bc-muted bc-p0', text: t('member.card_later') }),
+          h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('member.node_id') }),
             node.node_id ? h('span', { class: 'bc-mono', id: 'node-id', text: node.node_id }) : h('span', { class: 'bc-muted', text: '–' }))),
         h('aside', { class: 'bc-cols__side' },
           publicSection(data, node.id),
-          h('div', { class: 'bc-stack--tight' }, h('h2', { class: 'bc-h2', text: 'Erreichbarkeit' }),
+          h('div', { class: 'bc-stack--tight' }, h('h2', { class: 'bc-h2', text: t('reach.label') }),
             h('div', { class: 'bc-row' }, nodeChips(node))),
-          node.net ? h('div', { class: 'bc-stack--tight' }, h('h2', { class: 'bc-h2', text: 'Netz' }),
-            h('p', { class: 'bc-text', text: node.net.name + ' · ' + node.net.mode + ' · ' + (node.net.witnessed ? 'Log bezeugt' : 'Log wird bezeugt') }),
+          node.net ? h('div', { class: 'bc-stack--tight' }, h('h2', { class: 'bc-h2', text: t('common.network') }),
+            h('p', { class: 'bc-text', text: node.net.name + ' · ' + node.net.mode + ' · ' + (node.net.witnessed ? t('log.witnessed') : t('log.witnessing_plain')) }),
             h('p', { class: 'bc-mono', text: node.net.id })) : null)));
   }
 
-  // ---------- Bridge-3-Server (docs/11 §8) ----------
+  // ---------- Bridge 3 servers (docs/11 §8) ----------
 
   function bridge3Section(data, id) {
     const b3 = data.bridge3;
     if (!b3) return null;
-    const states = { running: ['ok', 'Läuft', 'live'], waiting: ['warn', 'Startet neu'], failed: ['err', 'Abgestürzt'], stopping: ['info', 'Stoppt', 'spin'], off: ['neutral', 'Aus', 'hollow'] };
+    const states = { running: ['ok', t('run.ready'), 'live'], waiting: ['warn', t('run.restarting')], failed: ['err', t('run.failed')], stopping: ['info', t('run.stopping'), 'spin'], off: ['neutral', t('run.off'), 'hollow'] };
     const setup = !b3.code_dir
-      ? h('p', { class: 'bc-muted bc-p0' }, 'Realms, Topics, Commands und Friends aus Bridge 3 laufen hier in echten Bridge-3-Servern. Dafür einmal den Bridge-3-Ordner einstellen. ',
-        h('button', { class: 'bc-link-btn', type: 'button', text: 'Einstellen', onclick: () => bridge3SettingsDialog(b3) }))
-      : h('p', { class: 'bc-muted bc-p0' }, 'Ordner: ', h('span', { class: 'bc-mono', text: b3.code_dir }),
-        b3.check && b3.check.ok ? ' · Python: ' + b3.check.python : '',
+      ? h('p', { class: 'bc-muted bc-p0' }, t('b3.setup'), ' ',
+        h('button', { class: 'bc-link-btn', type: 'button', text: t('b3.set_up'), onclick: () => bridge3SettingsDialog(b3) }))
+      : h('p', { class: 'bc-muted bc-p0' }, t('b3.folder'), ' ', h('span', { class: 'bc-mono', text: b3.code_dir }),
+        b3.check && b3.check.ok ? ' · ' + t('b3.python_found', { python: b3.check.python }) : '',
         b3.check && !b3.check.ok ? h('span', { class: 'bc-err-text', text: ' · ' + b3.check.problem }) : '',
-        ' · ', h('button', { class: 'bc-link-btn', type: 'button', text: 'ändern', onclick: () => bridge3SettingsDialog(b3) }));
+        ' · ', h('button', { class: 'bc-link-btn', type: 'button', text: t('common.change'), onclick: () => bridge3SettingsDialog(b3) }));
     const rows = b3.servers.length ? b3.servers.map((server, index) => {
       const state = states[server.state] || states.off;
       const running = server.state === 'running' || server.state === 'waiting';
       return h('div', { class: 'srv' },
         h('span', { class: 'srv__nr', text: nr(index) }),
         h('div', { class: 'srv__body' }, h('span', { class: 'srv__name', text: server.name }),
-          h('div', { class: 'srv__meta' }, pill(state[0], state[1], state[2]), chip('ID ' + server.id), chip('Port ' + server.port),
+          h('div', { class: 'srv__meta' }, pill(state[0], state[1], state[2]), chip(t('chip.id', { id: server.id })), chip(t('chip.port', { port: server.port })),
             server.last_exit && server.state !== 'running' ? h('span', { class: 'bc-muted', text: server.last_exit }) : null),
-          copyField(server.url, 'Adresse von ' + server.name)),
+          copyField(server.url, t('b3.address_of', { name: server.name }))),
         h('div', { class: 'srv__actions' },
           running
-            ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Stop',
-              onclick: (event) => act(event.currentTarget, () => api('POST', '/api/bridge3/' + server.id + '/stop', {}), 'Gestoppt').then(refresh) })
-            : h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Starten',
-              onclick: (event) => act(event.currentTarget, () => api('POST', '/api/bridge3/' + server.id + '/start', {}), 'Startet').then(refresh) }),
-          h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Protokoll', onclick: () => logDialog({ name: server.name }, '/api/bridge3/' + server.id + '/log') }),
-          h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: 'Löschen', onclick: () => bridge3DeleteDialog(server) })));
-    }) : [h('p', { class: 'bc-empty-line', text: 'Noch kein Bridge-3-Server in diesem Netz.' })];
-    return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': 'Bridge-3-Server' },
-      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2', text: 'Bridge-3-Server' }),
-        h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', onclick: () => (b3.code_dir ? bridge3AddDialog(id) : bridge3SettingsDialog(b3)) }, icon('plus'), 'Bridge-3-Server hinzufügen')),
+            ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('node.stop'),
+              onclick: (event) => act(event.currentTarget, () => api('POST', '/api/bridge3/' + server.id + '/stop', {}), t('b3.stopped')).then(refresh) })
+            : h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: t('node.start'),
+              onclick: (event) => act(event.currentTarget, () => api('POST', '/api/bridge3/' + server.id + '/start', {}), t('b3.starting')).then(refresh) }),
+          h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('log.file'), onclick: () => logDialog({ name: server.name }, '/api/bridge3/' + server.id + '/log') }),
+          h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: t('common.delete'), onclick: () => bridge3DeleteDialog(server) })));
+    }) : [h('p', { class: 'bc-empty-line', text: t('b3.none') })];
+    return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': t('b3.title') },
+      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2', text: t('b3.title') }),
+        h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', onclick: () => (b3.code_dir ? bridge3AddDialog(id) : bridge3SettingsDialog(b3)) }, icon('plus'), t('b3.add'))),
       setup, h('div', { class: 'bc-list' }, rows));
   }
 
   function bridge3SettingsDialog(b3) {
     const dir = h('input', { class: 'b-input b-input--mono', id: 'b3-dir', autocomplete: 'off', spellcheck: 'false', value: b3.code_dir || '', placeholder: 'C:\\Users\\name\\Documents\\Programmieren\\Projekte\\Bridge' });
-    const python = h('input', { class: 'b-input b-input--mono', id: 'b3-python', autocomplete: 'off', spellcheck: 'false', value: b3.python || '', placeholder: 'leer = automatisch' });
+    const python = h('input', { class: 'b-input b-input--mono', id: 'b3-python', autocomplete: 'off', spellcheck: 'false', value: b3.python || '', placeholder: t('b3.python_auto') });
     const body = [
-      field('b3-dir', 'Bridge-3-Ordner', dir, 'Der Ordner mit main.py (Branch bridge-3).'),
-      field('b3-python', 'Python (optional)', python, 'Leer: BridgeControll sucht selbst (.venv von BridgeControll 3, dann py -3). Es braucht die Pakete aus requirements.txt.')];
-    formDialog('Bridge-3-Server: Einstellungen', null, body, 'Speichern und prüfen', async () => {
+      field('b3-dir', t('b3.dir'), dir, t('b3.dir_hint')),
+      field('b3-python', t('b3.python'), python, t('b3.python_hint'))];
+    formDialog(t('b3.settings'), null, body, t('b3.save_check'), async () => {
       const result = await api('POST', '/api/bridge3/settings', { code_dir: dir.value, python: python.value });
-      if (result.ok) toast('ok', 'Bridge 3 bereit', 'Python: ' + result.python);
-      else toast('warn', 'Gespeichert, aber', result.problem);
+      if (result.ok) toast('ok', t('b3.ready'), t('b3.python_found', { python: result.python }));
+      else toast('warn', t('b3.saved_but'), result.problem);
       refresh();
       return true;
     });
   }
 
   function bridge3AddDialog(id) {
-    const sid = h('input', { class: 'b-input b-input--mono', id: 'b3-id', autocomplete: 'off', spellcheck: 'false', maxlength: '40', placeholder: 'z. B. spiel' });
-    const name = h('input', { class: 'b-input', id: 'b3-name', autocomplete: 'off', maxlength: '64', placeholder: 'z. B. Mein Spiel' });
+    const sid = h('input', { class: 'b-input b-input--mono', id: 'b3-id', autocomplete: 'off', spellcheck: 'false', maxlength: '40', placeholder: t('b3.id_example') });
+    const name = h('input', { class: 'b-input', id: 'b3-name', autocomplete: 'off', maxlength: '64', placeholder: t('b3.name_example') });
     const password = h('input', { class: 'b-input', id: 'b3-pw', type: 'password', autocomplete: 'new-password', maxlength: '200' });
     const body = [
-      field('b3-name', 'Name', name),
-      field('b3-id', 'Server-ID', sid, 'Teil der Adresse …/bridge3/<ID> – danach fest. a-z, 0-9 und -.'),
-      field('b3-pw', 'Admin-Passwort', password, 'Mindestens 8 Zeichen – damit meldest du dich im Dashboard des Bridge-3-Servers an.'),
-      h('p', { class: 'bc-muted bc-p0', text: 'Der Server läuft wie in Bridge 3 (alles im Arbeitsspeicher, Passwort-Schutz) und ist über die Adresse des Netzes erreichbar. Am besten das Netz zuerst öffentlich machen – sonst ändert sich die Adresse später.' })];
+      field('b3-name', t('common.name'), name),
+      field('b3-id', t('b3.id'), sid, t('b3.id_hint')),
+      field('b3-pw', t('b3.password'), password, t('b3.password_hint')),
+      h('p', { class: 'bc-muted bc-p0', text: t('b3.add_text') })];
     name.addEventListener('input', () => {
       if (!sid.dataset.touched) sid.value = name.value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
     });
     sid.addEventListener('input', () => { sid.dataset.touched = '1'; });
-    formDialog('Bridge-3-Server hinzufügen', null, body, 'Hinzufügen', async () => {
+    formDialog(t('b3.add'), null, body, t('b3.add_button'), async () => {
       const result = await api('POST', '/api/nodes/' + id + '/bridge3-add', { id: sid.value, name: name.value, password: password.value, autostart: true });
-      if (result.started) toast('ok', 'Bridge-3-Server startet', result.url);
-      else toast('warn', 'Angelegt, aber nicht gestartet', result.problem || '');
+      if (result.started) toast('ok', t('b3.started'), result.url);
+      else toast('warn', t('b3.not_started'), result.problem || '');
       refresh();
       return true;
     });
@@ -1605,72 +1627,70 @@
 
   function bridge3DeleteDialog(server) {
     const input = h('input', { class: 'b-input', autocomplete: 'off', spellcheck: 'false' });
-    const ok = h('button', { class: 'b-btn b-btn--danger-solid', type: 'button', text: 'Löschen', disabled: true });
+    const ok = h('button', { class: 'b-btn b-btn--danger-solid', type: 'button', text: t('common.delete'), disabled: true });
     input.addEventListener('input', () => { ok.disabled = input.value.trim() !== server.id; });
     const close = openDialog(h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'b3-del-title' },
-      h('h3', { id: 'b3-del-title', text: server.name + ' löschen?' }),
-      h('p', { text: 'Der Server stoppt und verschwindet. Was er im Arbeitsspeicher hatte (Realms, Nachrichten), ist danach weg. Tippe zum Bestätigen: ' + server.id }),
+      h('h3', { id: 'b3-del-title', text: t('node.delete_title', { name: server.name }) }),
+      h('p', { text: t('b3.delete_text', { id: server.id }) }),
       input,
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Abbrechen', onclick: () => close() }), ok)));
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.cancel'), onclick: () => close() }), ok)));
     ok.addEventListener('click', async () => {
-      const done = await act(ok, () => api('POST', '/api/bridge3/' + server.id + '/delete', { confirm: input.value }), 'Gelöscht');
+      const done = await act(ok, () => api('POST', '/api/bridge3/' + server.id + '/delete', { confirm: input.value }), t('common.deleted'));
       if (done !== null) { close(); refresh(); }
     });
   }
 
-  // ---------- Öffentlich (docs/11 §5) ----------
+  // ---------- Public (docs/11 §5) ----------
 
   function publicSection(data, id) {
     const node = data.node;
     const pub = node.public;
     const summary = data.public || {};
     const owner = node.role === 'owner';
-    const title = h('h2', { class: 'bc-h2', text: owner ? 'Public' : 'Over the internet' });
+    const title = h('h2', { class: 'bc-h2', text: owner ? t('public.title') : t('public.title_member') });
     if (!pub) {
       const adult = node.net && node.net.adult === 'allowed';
       return h('div', { class: 'bc-stack--tight' }, title,
-        h('p', { class: 'bc-text', text: owner
-          ? 'Make the websites and apps of this network reachable for everyone on the internet – through Tailscale Funnel, free of charge. BridgeControll works the address out itself; several networks and nodes share one port.'
-          : 'Make this node reachable from the internet – through Tailscale Funnel on this PC, free of charge. Then it helps the network outside your home network too, e.g. as a storage node. It shows websites only once the owner gives it level 3.' }),
-        adult ? h('p', { class: 'bc-muted bc-p0', text: 'This network allows 18+ content – such networks are never public.' })
-          : h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: owner ? 'Make public' : 'Make reachable', onclick: () => publicDialog(id, summary, owner) })));
+        h('p', { class: 'bc-text', text: owner ? t('public.lead_owner') : t('public.lead_member') }),
+        adult ? h('p', { class: 'bc-muted bc-p0', text: t('wizard.adult_never_public') })
+          : h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: owner ? t('public.make') : t('public.make_member'), onclick: () => publicDialog(id, summary, owner) })));
     }
     const base = pub.url + '/';
-    const stop = (question, text) => confirmDialog(question, text, 'Stop',
-      () => api('POST', '/api/nodes/' + id + '/public-off', {}).then((r) => { if (r && r.warning) toast('warn', 'Note', r.warning); refresh(); }));
+    const stop = (question, text) => confirmDialog(question, text, t('node.stop'),
+      () => api('POST', '/api/nodes/' + id + '/public-off', {}).then((r) => { if (r && r.warning) toast('warn', t('common.note'), r.warning); refresh(); }));
     if (!owner) {
       return h('div', { class: 'bc-stack--tight' }, title,
-        h('div', { class: 'bc-row' }, pill('ok', 'Reachable', 'live')),
-        copyField(base, 'Public address'),
-        h('p', { class: 'bc-muted bc-p0', text: 'If the owner node is on this PC, it has sealed the node with this address already. Otherwise send the owner your node card (Knoten-Ausweis – it holds the address now); they seal the node again with it, e.g. with “Storage” – then it also holds Bridge Login accounts.' }),
-        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Not reachable any more',
-          onclick: () => stop('Not reachable any more?', 'The node is then reachable on this PC and in your home network only. It restarts briefly.') })));
+        h('div', { class: 'bc-row' }, pill('ok', t('public.reachable'), 'live')),
+        copyField(base, t('public.address_label')),
+        h('p', { class: 'bc-muted bc-p0', text: t('public.member_text') }),
+        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('public.off_member'),
+          onclick: () => stop(t('public.off_member_title'), t('public.off_member_text')) })));
     }
     const parts = [title,
-      h('div', { class: 'bc-row' }, pub.web ? pill('ok', 'Websites public', 'live') : pill('warn', 'Websites off (emergency stop)')),
-      copyField(base, 'Public address'),
-      h('p', { class: 'bc-muted bc-p0' }, h('a', { href: base, target: '_blank', rel: 'noopener noreferrer', text: 'Open start page' }), ' · ',
-        h('a', { href: base.replace(/\/$/, '') + '/status', target: '_blank', rel: 'noopener noreferrer', text: 'Status' }),
-        summary.funnel_port && summary.funnel_port !== 443 ? ' · Port ' + summary.funnel_port : '')];
+      h('div', { class: 'bc-row' }, pub.web ? pill('ok', t('public.web_on'), 'live') : pill('warn', t('public.web_stopped'))),
+      copyField(base, t('public.address_label')),
+      h('p', { class: 'bc-muted bc-p0' }, h('a', { href: base, target: '_blank', rel: 'noopener noreferrer', text: t('public.open_start') }), ' · ',
+        h('a', { href: base.replace(/\/$/, '') + '/status', target: '_blank', rel: 'noopener noreferrer', text: t('public.status') }),
+        summary.funnel_port && summary.funnel_port !== 443 ? ' · ' + t('chip.port', { port: summary.funnel_port }) : '')];
     parts.push(h('div', { class: 'bc-row' },
       pub.web
-        ? h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: 'Websites off',
-          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/public-web', { on: false }), 'Websites are off').then(refresh) })
-        : h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Websites on',
-          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/public-web', { on: true }), 'Websites are public again').then(refresh) }),
-      h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Not public any more',
-        onclick: () => stop('Not public any more?', 'The network is then reachable on this PC and inside the network only. The node restarts briefly.') })));
+        ? h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: t('public.web_off'),
+          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/public-web', { on: false }), t('public.web_off_done')).then(refresh) })
+        : h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('public.web_on_button'),
+          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/public-web', { on: true }), t('public.web_on_done')).then(refresh) }),
+      h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('public.off'),
+        onclick: () => stop(t('public.off_title'), t('public.off_text')) })));
     return h('div', { class: 'bc-stack--tight' }, parts);
   }
 
   // "Make reachable now" next to an option that needs a public https address (docs/11 §19.5): the same function as
   // "Make public"/"Make reachable" (address worked out, Funnel, sealed again). `done(url)` once it worked.
   function reachNowButton(localId, done) {
-    const button = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Make reachable now', 'data-reach-now': localId });
+    const button = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('public.reach_now'), 'data-reach-now': localId });
     button.addEventListener('click', async () => {
       const result = await act(button, () => api('POST', '/api/nodes/' + localId + '/public', {}));
       if (!result) return;
-      toast('ok', 'Reachable', result.url + '/');
+      toast('ok', t('public.reachable'), result.url + '/');
       button.remove();
       done(result.url);
       refresh();
@@ -1678,19 +1698,19 @@
     return button;
   }
 
-  // ---------- Was kann mein Netz? (docs/11 §9) ----------
+  // ---------- What can my network do? (docs/11 §9) ----------
 
   function abilitiesSection(data, id) {
     const list = data.abilities;
     if (!list || !list.length) return null;
-    const looks = { green: ['ok', 'Bereit'], yellow: ['warn', 'Geht, aber schwach'], red: ['err', 'Fehlt'] };
+    const looks = { green: ['ok', t('ability.green')], yellow: ['warn', t('ability.yellow')], red: ['err', t('ability.red')] };
     const rows = list.map((a) => {
       const [kind, text] = looks[a.status] || looks.red;
       return h('div', { class: 'bc-stack--tight', 'data-ability': a.key },
         h('div', { class: 'bc-row bc-row--between' }, h('b', { text: a.name }), pill(kind, text)),
-        h('p', { class: 'bc-muted bc-p0', text: a.have + ' von ' + a.green + ' · braucht ' + a.needs }),
+        h('p', { class: 'bc-muted bc-p0', text: t('ability.count', { have: a.have, green: a.green, needs: a.needs }) }),
         a.key === 'storage' && data.node ? h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button',
-          text: 'Speicher fürs Netz', onclick: (event) => storageDialog(data.node, event.currentTarget) })) : null);
+          text: t('storage.title'), onclick: (event) => storageDialog(data.node, event.currentTarget) })) : null);
     });
     const login = data.login || {};
     const loginNode = login.node ? (data.nodes.find((n) => n.id === login.node) || { id: login.node }) : null;
@@ -1698,32 +1718,31 @@
     let action;
     if (loginNode) {
       const address = (loginNode.urls || []).find((url) => /^https:\/\//.test(url));
-      const where = (loginNode.self ? 'dieser Owner-Knoten' : '„' + (loginNode.name || short(loginNode.id)) + '“') + (address ? ' (' + address + ')' : '');
-      const count = typeof login.accounts === 'number' ? ' ' + plural(login.accounts, 'Konto', 'Konten') + ' bisher.' : '';
-      const backup = copies ? ' ' + plural(copies, 'Kopie', 'Kopien') + ' der Konten auf Speicher-Knoten.'
-        : ' Noch keine Kopie – mit einem Speicher-Knoten (Stufe 2) auf einem anderen PC gehen die Konten nicht verloren.';
+      const where = (loginNode.self ? t('login.this_owner') : t('login.named', { name: loginNode.name || short(loginNode.id) })) + (address ? ' (' + address + ')' : '');
+      const count = typeof login.accounts === 'number' ? ' ' + plural(login.accounts, t('login.accounts_one'), t('login.accounts_many')) : '';
+      const backup = ' ' + (copies ? plural(copies, t('login.copies_one'), t('login.copies_many')) : t('login.copies_none'));
       action = h('div', { class: 'bc-stack--tight', id: 'login-node' },
-        h('p', { class: 'bc-muted bc-p0', text: 'Anmelde-Knoten: ' + where + ' – alle Anmeldungen laufen dort, an seiner öffentlichen Adresse (Passkeys ohne Passwort und E-Mail).' + backup + count }),
-        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Anmelde-Knoten wechseln',
+        h('p', { class: 'bc-muted bc-p0', text: t('login.node_line', { where }) + backup + count }),
+        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('login.change'),
           onclick: () => loginNodeDialog(data, id, loginNode) })));
     } else if (login.takeover) {
       action = h('div', { class: 'bc-stack--tight', id: 'login-node' },
-        h('p', { class: 'bc-muted bc-p0', text: 'Bridge Login ist aus: Jedes Netz hat jetzt genau einen Anmelde-Knoten. Dein Owner-Knoten hat die Konten schon – ein Klick, und alles läuft weiter wie bisher (Adresse und Passkeys bleiben).' }),
-        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: 'Weiter wie bisher',
-          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/login-on', {}), 'Bridge Login läuft weiter').then(refresh) })));
+        h('p', { class: 'bc-muted bc-p0', text: t('login.takeover') }),
+        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: t('dash.login_keep'),
+          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/login-on', {}), t('dash.login_kept')).then(refresh) })));
     } else {
       action = h('div', { class: 'bc-stack--tight', id: 'login-node' },
-        h('p', { class: 'bc-muted bc-p0', text: 'Noch kein Anmelde-Knoten – Bridge Login ist aus. Wer sich auf einer Website anmelden will, sieht eine Warnung. Leg einen Knoten fest, der die Konten hält und alle Anmeldungen annimmt.' }),
-        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Anmelde-Knoten festlegen',
+        h('p', { class: 'bc-muted bc-p0', text: t('login.none') }),
+        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('login.choose'),
           onclick: () => loginNodeDialog(data, id, null) })));
     }
-    return h('div', { class: 'bc-stack--tight', id: 'abilities' }, h('h2', { class: 'bc-h2', text: 'Was kann mein Netz?' }), rows, action);
+    return h('div', { class: 'bc-stack--tight', id: 'abilities' }, h('h2', { class: 'bc-h2', text: t('ability.title') }), rows, action);
   }
 
   // The login node as the last owner dashboard showed it (for the seal dialog: only one, docs/11 §18).
   let dashLogin = { node: null, name: '' };
 
-  // Anmelde-Knoten festlegen / wechseln (docs/11 §18.4): one node takes every login, at its public address. A node
+  // Choose / change the login node (docs/11 §18.4): one node takes every login, at its public address. A node
   // without one stays in the list, greyed, with the reason and - on this PC - "Make reachable now" (docs/11 §19.5).
   function loginNodeDialog(data, ownerId, current) {
     const plain = (url) => typeof url === 'string' && /^https:\/\/[^\s"'<>\\`]+$/.test(url);
@@ -1735,9 +1754,9 @@
     const radios = choices.map((n) => {
       const now = current && current.id === n.id;
       const address = https(n);
-      const hint = now ? 'login node now' : (n.self ? 'this PC – good if it runs most of the time' : 'level ' + n.standing.level + ' → becomes level 3');
+      const hint = now ? t('login.choice_now') : (n.self ? t('login.choice_self') : t('login.choice_level', { level: n.standing.level }));
       const input = h('input', { type: 'radio', name: 'login-node', value: n.id, disabled: now || !address, onchange: () => { chosen = n.id; } });
-      const detail = h('span', { class: 'bc-muted bc-mono', text: address ? address + ' · ' + hint : 'Needs a public https address' });
+      const detail = h('span', { class: 'bc-muted bc-mono', text: address ? address + ' · ' + hint : t('login.needs_https') });
       const local = n.local || (n.self ? ownerId : null);
       const fix = address ? null
         : local ? reachNowButton(local, (url) => {
@@ -1747,25 +1766,25 @@
           detail.textContent = url + ' · ' + hint;
           row.classList.remove('is-disabled');
         })
-          : h('span', { class: 'bc-muted', text: 'On its PC: “Make reachable”, then seal it again with its node card.' });
+          : h('span', { class: 'bc-muted', text: t('login.fix_other') });
       const row = h('div', { class: 'bc-stack--tight' + (address ? '' : ' is-disabled'), 'data-login-choice': n.id },
         h('label', { class: 'b-radio' }, input, h('span', { class: 'b-radio__dot' }),
           h('span', { class: 'bc-stack--tight' }, h('b', { text: n.name || short(n.id) }), detail)),
-        fix ? h('div', { class: 'bc-row' }, fix, n.self && local ? h('span', { class: 'bc-muted', text: 'also makes this network’s websites public' }) : null) : null);
+        fix ? h('div', { class: 'bc-row' }, fix, n.self && local ? h('span', { class: 'bc-muted', text: t('login.fix_self') }) : null) : null);
       return row;
     });
-    const understood = checkBox('Understood: every user creates a new passkey at the new login node (with their recovery code).', { value: 'ok' });
+    const understood = checkBox(t('login.understood'), { value: 'ok' });
     const body = [
-      h('p', { class: 'bc-muted bc-p0', text: 'Every sign-in goes through this one node; the users’ passkeys belong to its address. Take a device that always runs. It is sealed with level 3 (trusted); storage nodes keep a copy of the accounts.' }),
-      h('div', { class: 'bc-stack--tight', role: 'radiogroup', 'aria-label': 'Login node' }, radios),
+      h('p', { class: 'bc-muted bc-p0', text: t('login.dialog_lead') }),
+      h('div', { class: 'bc-stack--tight', role: 'radiogroup', 'aria-label': t('login.node') }, radios),
       current ? h('div', { class: 'b-banner b-banner--warn', role: 'note' }, icon('warn'), h('span', { class: 'b-banner__text' },
-        h('b', { text: 'When switching, the accounts move along' }), ' (the previous login node keeps a copy) – the passkeys do not: they belong to the old address.')) : null,
+        h('b', { text: t('login.switch_warn') }), ' ', t('login.switch_warn_text'))) : null,
       current ? understood : null];
-    formDialog(current ? 'Switch login node' : 'Set login node', null, body, current ? 'Switch' : 'Set', async () => {
-      if (!chosen) throw new Error('Please choose a node.');
-      if (current && !understood.querySelector('input').checked) throw new Error('Please confirm that the users need new passkeys.');
+    formDialog(current ? t('login.switch_title') : t('login.set_title'), null, body, current ? t('login.switch_button') : t('login.set_button'), async () => {
+      if (!chosen) throw new Error(t('login.choose_missing'));
+      if (current && !understood.querySelector('input').checked) throw new Error(t('login.confirm_missing'));
       const result = await api('POST', '/api/nodes/' + ownerId + '/login-node', { node: chosen });
-      toast('ok', 'Login node set', result.address);
+      toast('ok', t('login.set_done'), result.address);
       refresh();
       return true;
     }, { wide: true });
@@ -1784,11 +1803,11 @@
       const now = n.self || current.includes(n.id);
       const box = checkBox(n.name || short(n.id), { value: n.id, checked: now, disabled: n.self || (!web && !now) });
       boxes.push(box);
-      const hint = n.self ? 'Owner node – always stays a host'
-        : !web ? (now ? 'Seal without “Apps (web)” – deselect' : 'Needs a seal with “Apps (web)”')
-          : (now ? 'Host' : 'can co-host');
+      const hint = n.self ? t('hosts.owner')
+        : !web ? (now ? t('hosts.no_web_now') : t('hosts.no_web'))
+          : (now ? t('hosts.host') : t('hosts.can'));
       const seal = !n.self && !web && !st.banned
-        ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Seal now', 'data-seal-now': n.id, onclick: () => {
+        ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('hosts.seal_now'), 'data-seal-now': n.id, onclick: () => {
           if (dlg) dlg.close();
           const services = Array.from(new Set((st.services && st.services.length ? st.services : ['gateway']).concat(['web'])));
           sealDialog(ownerId, { local: n.local, id: n.id, name: n.name, level: typeof st.level === 'number' && st.level >= 1 ? st.level : 2, services, urls: n.urls });
@@ -1796,69 +1815,69 @@
       return h('div', { class: 'bc-row bc-row--between', 'data-host': n.id }, box, h('span', { class: 'bc-row' }, h('span', { class: 'bc-muted', text: hint }), seal));
     });
     const body = [h('div', { class: 'bc-stack--tight' }, rows),
-      h('p', { class: 'bc-muted bc-p0', text: 'A node can co-host once you sealed it with the service “Apps (web)”. It fetches the files itself; then the website stays reachable when a PC is off.' })];
-    dlg = formDialog('Hosts of “' + (a.name || short(a.id)) + '”', 'These nodes serve the website – for every member’s Bridge-Browser and, for templates, with all entries.', body, 'Save', async () => {
+      h('p', { class: 'bc-muted bc-p0', text: t('hosts.hint') })];
+    dlg = formDialog(t('hosts.title', { name: a.name || short(a.id) }), t('hosts.lead'), body, t('common.save'), async () => {
       const hosts = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
       const result = await api('POST', '/api/nodes/' + ownerId + '/app-hosts', { app: a.id, hosts });
-      toast('ok', result.changed ? 'Hosts saved' : 'Nothing changed',
-        result.changed ? 'Version ' + result.version + ' – new hosts fetch the files in the next seconds.' : null);
+      toast('ok', result.changed ? t('hosts.saved') : t('common.unchanged'),
+        result.changed ? t('hosts.saved_text', { version: result.version }) : null);
       refresh();
       return true;
     }, { wide: true });
   }
 
-  // Owner backup (docs/12 §10): when it was last saved, on how many hosts; "Jetzt sichern".
+  // Owner backup (docs/12 §10): when it was last saved, on how many hosts; "Back up now".
   function backupSection(data, id) {
     const b = data.backup;
     if (!b) return null;
-    const when = b.at ? new Date(b.at).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : null;
+    const when = b.at ? new Date(b.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : null;
     const text = when
-      ? 'Gesichert am ' + when + ' auf ' + plural(b.hosts || 1, 'Host', 'Hosts') + '. Mit den 24 Wörtern holst du auf einem neuen PC alles zurück (Start → „Netz wiederherstellen“).'
-      : 'Noch nicht gesichert – BridgeControll sichert die Schlüssel des Owner-Knotens bald von selbst (verschlüsselt, nur mit den 24 Wörtern zu öffnen).';
-    const now = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Jetzt sichern' });
-    now.addEventListener('click', () => act(now, () => api('POST', '/api/nodes/' + id + '/backup', {}), 'Owner-Backup gesichert').then(refresh));
+      ? t('backup.done', { when, hosts: plural(b.hosts || 1, t('chip.hosts_one'), t('chip.hosts_many')) })
+      : t('backup.none');
+    const now = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('backup.now') });
+    now.addEventListener('click', () => act(now, () => api('POST', '/api/nodes/' + id + '/backup', {}), t('backup.now_done')).then(refresh));
     return h('div', { class: 'bc-stack--tight', id: 'backup' },
-      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2', text: 'Owner-Backup' }), when ? pill('ok', 'Gesichert') : pill('warn', 'Offen')),
+      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2', text: t('backup.title') }), when ? pill('ok', t('backup.saved')) : pill('warn', t('backup.open'))),
       h('p', { class: 'bc-muted bc-p0', text }),
-      b.error ? h('p', { class: 'bc-muted bc-p0', text: 'Zuletzt ging es nicht: ' + b.error }) : null,
+      b.error ? h('p', { class: 'bc-muted bc-p0', text: t('backup.error', { error: b.error }) }) : null,
       h('div', { class: 'bc-row' }, now));
   }
 
   function restoreDialog() {
-    const words = h('textarea', { class: 'b-input b-input--mono', rows: '3', autocomplete: 'off', spellcheck: 'false', placeholder: 'wort1 wort2 … wort24' });
-    const address = h('input', { class: 'b-input b-input--mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'https://pc.tail1234.ts.net/bridge4/meinnetz' });
+    const words = h('textarea', { class: 'b-input b-input--mono', rows: '3', autocomplete: 'off', spellcheck: 'false', placeholder: t('restore.words_example') });
+    const address = h('input', { class: 'b-input b-input--mono', autocomplete: 'off', spellcheck: 'false', placeholder: t('restore.address_example') });
     const body = [
-      field('restore-words', 'Die 24 Wörter', words, 'Sie werden nicht gespeichert.'),
-      field('restore-address', 'Adresse eines Knotens des Netzes', address, 'Ein Einladungslink oder die öffentliche Adresse eines Mitglieds-PCs – oder deine alte Adresse, wenn der neue PC in Tailscale denselben Namen hat.'),
+      field('restore-words', t('wizard.words_aria'), words, t('restore.words_hint')),
+      field('restore-address', t('restore.address'), address, t('restore.address_hint')),
       h('div', { class: 'b-banner b-banner--warn', role: 'note' }, icon('warn'),
-        h('span', { class: 'b-banner__text' }, h('b', { text: 'Nur, wenn der alte PC weg ist. ' }), 'Zwei Owner-Knoten mit demselben Schlüssel würden sich widersprechen.')),
+        h('span', { class: 'b-banner__text' }, h('b', { text: t('restore.warn') }), ' ', t('restore.warn_text'))),
     ];
-    formDialog('Netz wiederherstellen', 'Holt den Owner-Knoten mit seinen Schlüsseln aus dem Backup im Netz zurück.', body, 'Wiederherstellen', async () => {
+    formDialog(t('home.restore'), t('restore.lead'), body, t('restore.button'), async () => {
       const result = await api('POST', '/api/restore', { words: words.value, address: address.value });
       words.value = '';
-      toast('ok', 'Wiederhergestellt', 'Der Owner-Knoten startet und holt das Log.');
+      toast('ok', t('restore.done'), t('restore.done_text'));
       location.hash = '#/netz/' + result.node;
       return true;
     });
   }
 
   function deleteSiteDialog(ownerId, a) {
-    const what = '„' + (a.name || short(a.id)) + '“';
-    confirmDialog(what + ' löschen?',
-      'Die Website verschwindet im ganzen Netz: alle Hosts hören auf und geben ihre Dateien frei' + (a.address ? ', die Adresse ' + a.address + ' wird frei' : '') + '. Das kann man nicht rückgängig machen – für eine neue Website lädst du den Ordner einfach wieder hoch.',
-      'Endgültig löschen',
-      () => api('POST', '/api/nodes/' + ownerId + '/site-delete', { app: a.id }).then(() => { toast('ok', 'Gelöscht', what + ' ist im ganzen Netz weg.'); refresh(); }));
+    const name = a.name || short(a.id);
+    confirmDialog(t('site.delete_title', { name }),
+      a.address ? t('site.delete_text_address', { address: a.address }) : t('site.delete_text'),
+      t('site.delete_button'),
+      () => api('POST', '/api/nodes/' + ownerId + '/site-delete', { app: a.id }).then(() => { toast('ok', t('common.deleted'), t('site.deleted', { name })); refresh(); }));
   }
 
   // "Make public" (owner node) / "Make reachable" (a member's node): the address shown first (docs/11 §19.1); the port
   // is chosen by itself, "Advanced" lets you pick one while no network of this PC is public yet.
   function publicDialog(id, summary, owner) {
     const ports = summary.ports || [443, 8443, 10000];
-    const select = h('select', { class: 'b-input', id: 'pub-port', 'aria-label': 'Port' },
-      h('option', { value: '', text: 'Automatic', selected: true }),
-      ports.map((port) => h('option', { value: String(port), text: port === 443 ? '443 (no port in the address)' : String(port) })));
-    const portField = summary.funnel_on ? null : field('pub-port', 'Tailscale Funnel port', h('div', { class: 'b-selectwrap' }, select, icon('chevron')),
-      'Automatic: the port this app set before, else one with /bridge4 or Funnel on, else a free one – never one with entries only for your tailnet.');
+    const select = h('select', { class: 'b-input', id: 'pub-port', 'aria-label': t('common.port') },
+      h('option', { value: '', text: t('public.port_auto'), selected: true }),
+      ports.map((port) => h('option', { value: String(port), text: port === 443 ? t('public.port_443') : String(port) })));
+    const portField = summary.funnel_on ? null : field('pub-port', t('public.port'), h('div', { class: 'b-selectwrap' }, select, icon('chevron')),
+      t('public.port_hint'));
     const block = tailscaleBlock('pub', {
       on: true,
       ownUrl: false,
@@ -1868,16 +1887,14 @@
     });
     select.addEventListener('change', () => block.refresh());
     const body = [
-      h('p', { class: 'bc-text', text: owner
-        ? 'Everyone on the internet can then open the websites and apps of this network (owners from level 2). You are responsible for what your PC shows (terms of use). “Websites off” switches it off at once, at any time.'
-        : 'The other nodes of the network then reach your node over the internet (the Bridge protocol only). It shows websites only once the owner gives it level 3.' }),
-      h('p', { class: 'bc-muted bc-p0', text: 'Needs Tailscale, installed and signed in, with Funnel allowed in the tailnet. BridgeControll sets the path /bridge4 only – entries of BridgeControll 3 and your other Tailscale entries stay as they are.' }),
+      h('p', { class: 'bc-text', text: owner ? t('public.dialog_owner') : t('public.dialog_member') }),
+      h('p', { class: 'bc-muted bc-p0', text: t('public.needs') }),
       block.nodes];
-    const label = owner ? 'Make public' : 'Make reachable';
+    const label = owner ? t('public.make') : t('public.make_member');
     formDialog(label, null, body, label, async () => {
       const port = summary.funnel_on || !select.value ? null : Number(select.value);
       const result = await api('POST', '/api/nodes/' + id + '/public', { funnel_port: port });
-      toast('ok', owner ? 'Public' : 'Reachable', result.url + '/' + (result.sealed ? '' : ' – send the owner your node card (Knoten-Ausweis); they seal the node again'));
+      toast('ok', owner ? t('public.title') : t('public.reachable'), result.url + '/' + (result.sealed ? '' : ' ' + t('public.send_card')));
       refresh();
       return true;
     });
@@ -1888,10 +1905,10 @@
     const ausweis = h('textarea', { class: 'b-input bc-textarea', placeholder: 'bridge4://node?card=…', autocomplete: 'off', spellcheck: 'false' });
     const confirm = h('input', { class: 'b-input b-input--mono', autocomplete: 'off', spellcheck: 'false', value: local ? target.id : '' });
     let level = target && target.level ? target.level : 2;
-    const levels = h('div', { class: 'b-seg b-seg--sm', role: 'radiogroup', 'aria-label': 'Level' },
-      [1, 2, 3].map((n) => h('label', {}, h('input', { type: 'radio', name: 'seal-level', value: String(n), checked: n === level, onchange: () => { level = n; } }), h('span', { text: 'Level ' + n }))));
+    const levels = h('div', { class: 'b-seg b-seg--sm', role: 'radiogroup', 'aria-label': t('seal.level') },
+      [1, 2, 3].map((n) => h('label', {}, h('input', { type: 'radio', name: 'seal-level', value: String(n), checked: n === level, onchange: () => { level = n; } }), h('span', { text: t('dash.level', { level: n }) }))));
     const given = target && target.services ? target.services : ['gateway'];
-    const serviceList = [['gateway', 'Receiver'], ['web', 'Apps (web)'], ['storage', 'Storage (files, copy of the accounts)'], ['login', 'Sign-in (Bridge Login)'], ['compute', 'Compute'], ['watch', 'Watcher'], ['witness', 'Witness'], ['log', 'Log keeper']];
+    const serviceList = [['gateway', t('service.gateway')], ['web', t('service.web')], ['storage', t('service.storage')], ['login', t('service.login')], ['compute', t('service.compute')], ['watch', t('service.watch')], ['witness', t('service.witness')], ['log', t('service.log')]];
     // The one login node (docs/11 §18): while another node is it, the box is off.
     const loginElsewhere = dashLogin.node && !(target && target.id === dashLogin.node);
     // ... and it needs a public https address (the passkeys live there) - known for nodes of the dashboard.
@@ -1908,35 +1925,34 @@
         });
         if (taken) {
           // Why it is greyed - and, for a node of this PC without an address, the fix right here (docs/11 §19.5).
-          const text = loginElsewhere ? 'The login node is “' + dashLogin.name + '” already – switch it under “Was kann mein Netz?”.'
-            : 'Needs a public https address – the passkeys live there.';
+          const text = loginElsewhere ? t('seal.login_elsewhere', { name: dashLogin.name }) : t('seal.login_needs_https');
           why = h('div', { class: 'bc-row', 'data-login-why': '' }, h('span', { class: 'bc-muted', text }),
             !loginElsewhere && local ? reachNowButton(local, () => {
               box.querySelector('input').disabled = false;
               why.remove();
             }) : null,
-            !loginElsewhere && !local ? h('span', { class: 'bc-muted', text: 'On its PC: “Make reachable”, then paste its new node card here.' }) : null);
+            !loginElsewhere && !local ? h('span', { class: 'bc-muted', text: t('seal.fix_other') }) : null);
         }
       }
       return box;
     });
     const body = [];
     if (local) {
-      body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Node of this PC' }), h('span', { class: 'bc-text', text: target.name || 'Node' })));
-      body.push(field('seal-confirm', 'Node ID (read from the node itself)', confirm, 'A node of this PC: the ID comes from its own folder.'));
+      body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('seal.local') }), h('span', { class: 'bc-text', text: target.name || t('node.node') })));
+      body.push(field('seal-confirm', t('seal.local_id'), confirm, t('seal.local_id_hint')));
     } else {
-      body.push(field('seal-ausweis', 'Node card (Knoten-Ausweis)', ausweis, 'The other PC shows it in the dashboard of its node.'));
-      body.push(field('seal-confirm', 'The first 12 characters of the node ID', confirm, 'Read them on the other PC (not from the same message as the node card).'));
+      body.push(field('seal-ausweis', t('seal.card'), ausweis, t('seal.card_hint')));
+      body.push(field('seal-confirm', t('seal.confirm'), confirm, t('seal.confirm_hint')));
     }
-    body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Level' }), levels));
-    body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Services' }), h('div', { class: 'bc-checks' }, boxes), why));
-    formDialog(target && target.level ? 'Seal again' : 'Seal node', 'The seal is in the transparency log and lasts a year. It takes effect in the whole network within seconds.', body, 'Seal', async () => {
+    body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('seal.level') }), levels));
+    body.push(h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('seal.services') }), h('div', { class: 'bc-checks' }, boxes), why));
+    formDialog(target && target.level ? t('seal.again') : t('seal.title'), t('seal.lead'), body, t('seal.button'), async () => {
       const services = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
       const request = { confirm: confirm.value.trim(), level, services };
       if (local) request.local = target.local; else request.ausweis = ausweis.value.trim();
-      if (services.includes('login') && level !== 3) throw new Error('“Sign-in (Bridge Login)” needs level 3 (trusted).');
+      if (services.includes('login') && level !== 3) throw new Error(t('seal.login_level'));
       await api('POST', '/api/nodes/' + ownerId + '/seal', request);
-      toast('ok', 'Sealed', 'Level ' + level + (services.length ? ' · ' + services.join(', ') : ''));
+      toast('ok', t('seal.done'), t('dash.level', { level }) + (services.length ? ' · ' + services.join(', ') : ''));
       refresh();
       return true;
     }, { wide: true });
@@ -1944,12 +1960,12 @@
 
   function banDialog(ownerId, subject, name, isApp) {
     const days = h('input', { class: 'b-input b-input--mono', inputmode: 'numeric', value: '30' });
-    const reason = h('input', { class: 'b-input', maxlength: '200', autocomplete: 'off', placeholder: 'optional' });
-    const body = [h('p', { class: 'bc-text', text: isApp ? 'Die App wird auf keinem Host mehr ausgeliefert.' : 'Gesperrte kommen nicht mehr ins Netz; laufende Sitzungen enden. Die Sperre steht im Transparenz-Log.' }),
-      h('div', { class: 'bc-fieldrow' }, field('ban-days', 'Tage', days), field('ban-reason', 'Grund', reason))];
-    const dlg = formDialog(name + ' sperren?', null, body, 'Sperren', async () => {
+    const reason = h('input', { class: 'b-input', maxlength: '200', autocomplete: 'off', placeholder: t('common.optional') });
+    const body = [h('p', { class: 'bc-text', text: isApp ? t('ban.app_text') : t('ban.member_text') }),
+      h('div', { class: 'bc-fieldrow' }, field('ban-days', t('ban.days'), days), field('ban-reason', t('ban.reason'), reason))];
+    const dlg = formDialog(t('ban.title', { name }), null, body, t('ban.button'), async () => {
       await api('POST', '/api/nodes/' + ownerId + '/ban', { subject, days: Number(days.value.trim()), reason: reason.value.trim() });
-      toast('ok', 'Gesperrt');
+      toast('ok', t('ban.banned'));
       refresh();
       return true;
     });
@@ -1958,74 +1974,72 @@
 
   function qrDialog(link) {
     const close = openDialog(h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'qr-title' },
-      h('h3', { id: 'qr-title', text: 'Einladung als QR-Code' }),
-      h('p', { text: 'Mit dem Handy scannen oder den Link kopieren.' }),
-      qrBox(link.qr), copyField(link.link, 'Einladungslink'),
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--primary', type: 'button', text: 'Schließen', onclick: () => close() }))));
+      h('h3', { id: 'qr-title', text: t('dash.qr_title') }),
+      h('p', { text: t('dash.qr_text') }),
+      qrBox(link.qr), copyField(link.link, t('join.link')),
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--primary', type: 'button', text: t('common.close'), onclick: () => close() }))));
   }
 
-  // ---------- Namen, Meldungen, Meldeweg (Owner-Dashboard, docs/08 §12) ----------
+  // ---------- Names, reports, report channel (owner dashboard, docs/08 §12) ----------
 
-  const KIND_TEXT = { app: 'App', node: 'Knoten', member: 'Mitglied' };
+  const KIND_TEXT = { app: t('kind.app'), node: t('node.node'), member: t('dash.member') };
   const days = (ms) => Math.max(0, Math.round(ms / 86400000));
 
   function namesSection(data, ownerId) {
     const names = data.names;
     const net = data.net;
     const rows = names.list.length ? names.list.map((n, index) => {
-      const meta = [pill(n.resolves ? 'ok' : 'warn', n.resolves ? 'Gilt' : 'Löst nicht auf'), chip(KIND_TEXT[n.kind] || n.kind)];
+      const meta = [pill(n.resolves ? 'ok' : 'warn', n.resolves ? t('names.valid') : t('names.unresolved')), chip(KIND_TEXT[n.kind] || n.kind)];
       if (n.category === 'adult') meta.push(pill('warn', '18+'));
-      if (n.owner_level !== null && n.owner_level !== undefined) meta.push(chip('Inhaber Stufe ' + n.owner_level));
-      meta.push(chip('noch ' + plural(days(n.expires - Date.now()), 'Tag', 'Tage')));
+      if (n.owner_level !== null && n.owner_level !== undefined) meta.push(chip(t('names.owner_level', { level: n.owner_level })));
+      meta.push(chip(plural(days(n.expires - Date.now()), t('names.days_left_one'), t('names.days_left_many'))));
       return h('div', { class: 'srv bc-name-row', 'data-name': n.name },
         h('span', { class: 'srv__nr', text: nr(index) }),
         h('div', { class: 'srv__body' },
           h('span', { class: 'srv__name bc-name', text: n.address }),
           h('div', { class: 'srv__meta' }, meta),
           n.description ? h('p', { class: 'bc-text bc-p0', text: n.description }) : null,
-          n.why ? h('p', { class: 'bc-muted bc-p0', text: 'Warum nicht: ' + n.why }) : null),
+          n.why ? h('p', { class: 'bc-muted bc-p0', text: t('names.why', { why: n.why }) }) : null),
         h('div', { class: 'srv__actions' },
-          h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: 'Widerrufen', onclick: () => revokeNameDialog(ownerId, n) })));
-    }) : [h('p', { class: 'bc-empty-line', text: 'Noch keine Namen. Mit einem Namen findet man deine App im Bridge-Browser als „shop.' + (net.short || 'kurzname') + '“.' })];
-    if (names.more) rows.push(h('p', { class: 'bc-muted bc-p0', text: 'Gezeigt: ' + names.list.length + ' von ' + names.total + '.' }));
-    return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': 'Namen' },
-      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2', text: 'Namen' }),
-        h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', onclick: () => nameDialog(ownerId, data) }, icon('plus'), 'Name anmelden')),
+          h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: t('names.revoke'), onclick: () => revokeNameDialog(ownerId, n) })));
+    }) : [h('p', { class: 'bc-empty-line', text: t('names.none', { short: net.short || t('wizard.short_example') }) })];
+    if (names.more) rows.push(h('p', { class: 'bc-muted bc-p0', text: t('names.shown', { shown: names.list.length, total: names.total }) }));
+    return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': t('dash.names') },
+      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2', text: t('dash.names') }),
+        h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', onclick: () => nameDialog(ownerId, data) }, icon('plus'), t('names.register'))),
       h('div', { class: 'bc-list' }, rows));
   }
 
   function startmenuDialog(windows) {
-    const text = windows
-      ? 'Der Eintrag „BridgeControll“ im Startmenü (und damit die Windows-Suche) öffnet dann dieses Programm – Bridge 4. Eine Desktop-Verknüpfung „BridgeControll“ zur alten BridgeControll (Bridge 3) heißt danach „BridgeControll 3“ und funktioniert weiter.'
-      : 'Der Eintrag „BridgeControll“ im Anwendungsmenü öffnet dann dieses Programm – Bridge 4.';
-    confirmDialog('Ins Startmenü?', text, 'Eintragen', async () => {
+    const text = windows ? t('startmenu.text_windows') : t('startmenu.text');
+    confirmDialog(t('startmenu.title'), text, t('startmenu.button'), async () => {
       const result = await api('POST', '/api/startmenu', {});
-      toast('ok', 'Im Startmenü', result.renamed_old ? 'Die alte heißt jetzt „BridgeControll 3“.' : 'Suche „BridgeControll“ öffnet jetzt Bridge 4.');
+      toast('ok', t('startmenu.done'), result.renamed_old ? t('startmenu.renamed') : t('startmenu.search'));
       refresh();
       return true;
     }, false);
   }
 
-  // ---------- Website hochladen (docs/07 §8a) ----------
+  // ---------- Upload a website (docs/07 §8a) ----------
 
   function bytesText(bytes) {
-    if (bytes < 1024) return bytes + ' Bytes';
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1).replace('.', ',') + ' KB';
-    return (bytes / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB';
+    if (bytes < 1024) return t('size.bytes', { count: bytes });
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1024 / 1024).toFixed(1) + ' MB';
   }
 
   function siteDialog(ownerId, data, appKey) {
     const net = data.net;
-    const folder = h('input', { class: 'b-input b-input--mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'C:\\Users\\name\\Documents\\MeineSeite' });
-    const checkBtn = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: 'Ordner prüfen' });
+    const folder = h('input', { class: 'b-input b-input--mono', autocomplete: 'off', spellcheck: 'false', placeholder: t('site.folder_example') });
+    const checkBtn = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('site.check') });
     const checkOut = h('div', { class: 'bc-stack--tight', 'aria-live': 'polite' });
-    const name = h('input', { class: 'b-input', maxlength: '64', autocomplete: 'off', placeholder: 'z. B. Meine Testseite', value: appKey ? appKey.name : '' });
+    const name = h('input', { class: 'b-input', maxlength: '64', autocomplete: 'off', placeholder: t('site.name_example'), value: appKey ? appKey.name : '' });
     const entry = h('input', { class: 'b-input b-input--mono', maxlength: '200', autocomplete: 'off', spellcheck: 'false', value: 'index.html' });
-    const description = h('input', { class: 'b-input', maxlength: '500', autocomplete: 'off', placeholder: 'optional, öffentlich' });
-    const address = h('input', { class: 'mono', id: 'site-address', maxlength: '40', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', placeholder: 'meineseite' });
-    const addressField = h('div', { class: 'b-field' }, h('label', { for: 'site-address', text: 'Adresse (optional)' }),
+    const description = h('input', { class: 'b-input', maxlength: '500', autocomplete: 'off', placeholder: t('site.description_example') });
+    const address = h('input', { class: 'mono', id: 'site-address', maxlength: '40', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', placeholder: t('site.address_example') });
+    const addressField = h('div', { class: 'b-field' }, h('label', { for: 'site-address', text: t('site.address') }),
       h('div', { class: 'b-wrap' }, address, net.short ? h('span', { class: 'b-affix', text: '.' + net.short }) : null),
-      h('span', { class: 'b-hint', id: 'site-address-hint', text: 'Unter dieser Adresse findet man die Website im Bridge-Browser. 2–40 Zeichen a–z, 0–9 und -.' }));
+      h('span', { class: 'b-hint', id: 'site-address-hint', text: t('site.address_hint') }));
     let suggested = '';
     name.addEventListener('input', () => {
       const next = name.value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss')
@@ -2035,8 +2049,8 @@
     });
     const request = () => ({ folder: folder.value, entry: entry.value.trim() || 'index.html' });
     const showCheck = (result) => {
-      const lines = [h('p', { class: 'bc-p0' }, pill(result.ok ? 'ok' : 'err', result.ok ? 'Passt' : 'Geht so nicht'), ' ',
-        plural(result.files, 'Datei', 'Dateien') + ', ' + bytesText(result.bytes))];
+      const lines = [h('p', { class: 'bc-p0' }, pill(result.ok ? 'ok' : 'err', result.ok ? t('site.check_ok') : t('site.check_bad')), ' ',
+        plural(result.files, t('site.files_one'), t('site.files_many')) + ', ' + bytesText(result.bytes))];
       result.problems.forEach((problem) => lines.push(h('p', { class: 'b-hint b-hint--err bc-p0' }, icon('err'), problem)));
       checkOut.replaceChildren(...lines);
     };
@@ -2046,15 +2060,15 @@
       if (result) showCheck(result);
     });
     const body = [
-      field('site-folder', 'Ordner auf diesem PC', folder, 'Im Explorer: Rechtsklick auf den Ordner → „Als Pfad kopieren“, hier einfügen.'),
+      field('site-folder', t('site.folder'), folder, t('site.folder_hint')),
       h('div', { class: 'bc-row' }, checkBtn), checkOut,
-      appKey ? h('p', { class: 'bc-muted bc-p0', text: 'Neue Version von „' + appKey.name + '“ – dieselben Hosts, die Adresse bleibt.' }) : field('site-name', 'Name der Website', name),
-      field('site-entry', 'Startdatei', entry, 'Die Seite, die beim Öffnen kommt.'),
-      field('site-description', 'Beschreibung', description),
+      appKey ? h('p', { class: 'bc-muted bc-p0', text: t('site.new_version_of', { name: appKey.name }) }) : field('site-name', t('site.name'), name),
+      field('site-entry', t('site.entry'), entry, t('site.entry_hint')),
+      field('site-description', t('site.description'), description),
       appKey ? null : addressField,
-      h('p', { class: 'bc-muted bc-p0', text: 'Die Website liegt dann auf deinem Owner-Knoten und ist für alle im Netz sichtbar. Hat er noch keinen Dienst „Websites“, siegelt BridgeControll ihn dafür neu (ein Eintrag im Transparenz-Log). Dateien mit Schlüsseln werden nie hochgeladen.' }),
+      h('p', { class: 'bc-muted bc-p0', text: t('site.upload_text') }),
     ];
-    formDialog(appKey ? 'Neue Version hochladen' : 'Website hochladen', null, body, 'Hochladen', async () => {
+    formDialog(appKey ? t('site.upload_version') : t('site.upload'), null, body, t('site.upload_button'), async () => {
       setFieldError('site-folder', null);
       setFieldError('site-name', null);
       setFieldError('site-address', null);
@@ -2066,8 +2080,8 @@
         result = await api('POST', '/api/nodes/' + ownerId + '/site-publish', payload);
       } catch (error) {
         const message = error.message || '';
-        if (/^Adresse/.test(message)) setFieldError('site-address', message);
-        else if (/^Name der Website/.test(message)) setFieldError('site-name', message);
+        if (/^Address/.test(message)) setFieldError('site-address', message);
+        else if (/^Name of the website/.test(message)) setFieldError('site-name', message);
         else setFieldError('site-folder', message);
         return false;
       }
@@ -2078,23 +2092,23 @@
   }
 
   function siteDone(ownerId, result) {
-    const lines = [h('p', { text: 'Version ' + result.version + ' mit ' + plural(result.files, 'Datei', 'Dateien') + ' (' + bytesText(result.bytes) + ')' +
-      (result.active ? ' – sie ist sofort da.' : ' – dein Knoten holt die Dateien noch, gleich ist sie da.') })];
-    if (result.resealed) lines.push(h('p', { class: 'bc-muted', text: 'Dein Owner-Knoten hat dafür den Dienst „Websites“ bekommen (neues Siegel im Log).' }));
+    const facts = { version: result.version, files: plural(result.files, t('site.files_one'), t('site.files_many')), size: bytesText(result.bytes) };
+    const lines = [h('p', { text: result.active ? t('site.done_active', facts) : t('site.done_fetching', facts) })];
+    if (result.resealed) lines.push(h('p', { class: 'bc-muted', text: t('site.done_resealed') }));
     let close = () => {};
-    if (result.address) lines.push(h('p', {}, 'Adresse im Bridge-Browser: ', h('a', { href: '#/browser/' + ownerId + '/' + result.address, text: result.address, onclick: () => close() })));
-    if (result.address_error) lines.push(h('p', { class: 'b-hint b-hint--err' }, icon('err'), 'Adresse nicht angemeldet: ' + result.address_error + ' – die Website ist trotzdem online; einen Namen kannst du bei „Namen“ anmelden.'));
-    if (result.view) lines.push(h('div', { class: 'bc-stack--tight' }, h('p', { class: 'bc-p0', text: 'Auf diesem PC in jedem Browser (auch Brave):' }), copyField(result.view, 'Adresse der Website')));
-    const ok = h('button', { class: 'b-btn b-btn--primary', type: 'button', text: 'Fertig' });
-    const view = result.view ? h('a', { class: 'b-btn b-btn--secondary', href: result.view, target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Ansehen') : null;
+    if (result.address) lines.push(h('p', {}, t('site.done_address'), ' ', h('a', { href: '#/browser/' + ownerId + '/' + result.address, text: result.address, onclick: () => close() })));
+    if (result.address_error) lines.push(h('p', { class: 'b-hint b-hint--err' }, icon('err'), t('site.done_address_error', { error: result.address_error })));
+    if (result.view) lines.push(h('div', { class: 'bc-stack--tight' }, h('p', { class: 'bc-p0', text: t('site.done_view') }), copyField(result.view, t('site.view_label'))));
+    const ok = h('button', { class: 'b-btn b-btn--primary', type: 'button', text: t('common.done') });
+    const view = result.view ? h('a', { class: 'b-btn b-btn--secondary', href: result.view, target: '_blank', rel: 'noopener noreferrer' }, icon('external'), t('app.view')) : null;
     const dialog = h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'site-done-title' },
-      h('h3', { id: 'site-done-title', text: result.new ? 'Website ist online' : 'Neue Version ist online' }), ...lines,
+      h('h3', { id: 'site-done-title', text: result.new ? t('site.online') : t('site.version_online') }), ...lines,
       h('div', { class: 'b-dialog__btns' }, view, ok));
     close = openDialog(dialog);
     ok.addEventListener('click', () => close());
   }
 
-  // ---------- Website aus Vorlage (docs/13) ----------
+  // ---------- Website from a template (docs/13) ----------
 
   let templateCache = null;
   async function templateList() {
@@ -2106,17 +2120,17 @@
     const list = await act(button, () => templateList());
     if (!list) return;
     let close = () => {};
-    const rows = list.templates.map((t, index) => h('a', { class: 'area bc-tpl', href: '#', role: 'button', 'data-template': t.id,
-      onclick: (event) => { event.preventDefault(); close(); templateDialog(ownerId, data, list, t, null, null); } },
+    const rows = list.templates.map((tpl, index) => h('a', { class: 'area bc-tpl', href: '#', role: 'button', 'data-template': tpl.id,
+      onclick: (event) => { event.preventDefault(); close(); templateDialog(ownerId, data, list, tpl, null, null); } },
       h('span', { class: 'area__nr', text: nr(index) }),
-      h('span', { class: 'bc-tpl__body' }, h('span', { class: 'area__name bc-tpl__name', text: t.name }),
-        h('span', { class: 'bc-tpl__text', text: t.description })),
-      t.records ? chip('mit Einträgen') : null, h('span', { class: 'area__go' }, icon('arrow'))));
+      h('span', { class: 'bc-tpl__body' }, h('span', { class: 'area__name bc-tpl__name', text: tpl.name }),
+        h('span', { class: 'bc-tpl__text', text: tpl.description })),
+      tpl.records ? chip(t('template.records')) : null, h('span', { class: 'area__go' }, icon('arrow'))));
     const dialog = h('div', { class: 'b-dialog bc-dialog-wide', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tpl-title' },
-      h('h3', { id: 'tpl-title', text: 'Website aus Vorlage' }),
-      h('p', { class: 'bc-muted bc-p0', text: 'Wähl eine Vorlage, füll ein paar Felder aus, fertig – ohne Ordner und ohne Code. Dein Owner-Knoten hostet sie.' }),
+      h('h3', { id: 'tpl-title', text: t('template.title') }),
+      h('p', { class: 'bc-muted bc-p0', text: t('template.lead') }),
       h('div', { class: 'bc-tpls' }, rows),
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: 'Abbrechen', onclick: () => close() })));
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.cancel'), onclick: () => close() })));
     close = openDialog(dialog);
   }
 
@@ -2125,8 +2139,8 @@
       await api('POST', '/api/nodes/' + ownerId + '/template-load', { app: appKey.id })]);
     if (!both) return;
     const [list, saved] = both;
-    const template = list.templates.find((t) => t.id === saved.template);
-    if (!template) { toast('err', 'Vorlage fehlt', 'Diese Vorlage gibt es in dieser Version nicht mehr.'); return; }
+    const template = list.templates.find((entry) => entry.id === saved.template);
+    if (!template) { toast('err', t('template.missing'), t('template.missing_text')); return; }
     templateDialog(ownerId, data, list, template, appKey, saved);
   }
 
@@ -2157,7 +2171,7 @@
       const value = Object.prototype.hasOwnProperty.call(values, f.key) ? values[f.key] : f.default;
       const input = templateInput(f, id, value);
       inputs[f.key] = input;
-      const hint = f.hint || (f.type === 'list' ? 'Je Zeile ein Eintrag, höchstens ' + f.max + '.' : '');
+      const hint = f.hint || (f.type === 'list' ? t('template.list_hint', { max: f.max }) : '');
       if (f.type === 'switch') {
         const box = h('label', { class: 'b-switch' }, input, h('span', { class: 'b-switch__track' }, h('span', { class: 'b-switch__knob' })), f.label);
         return h('div', { class: 'b-field' }, box, h('span', { class: 'b-hint', id: id + '-hint', text: hint, hidden: hint ? null : true }));
@@ -2167,7 +2181,7 @@
         input.replaceWith(h('div', { class: 'b-selectwrap' }, input, icon('chevron')));
         return wrap;
       }
-      return field(id, f.label + (f.required ? '' : ' (optional)'), input, hint);
+      return field(id, f.required ? f.label : t('template.optional', { label: f.label }), input, hint);
     });
     let design = saved && list.designs.some((d) => d.id === saved.design) ? saved.design : list.designs[0].id;
     const designs = h('div', { class: 'bc-designs', role: 'radiogroup', 'aria-labelledby': 'tpl-design-label' }, list.designs.map((d) => {
@@ -2187,13 +2201,11 @@
       return h('label', { class: 'bc-design' }, radio, swatch, h('span', { class: 'bc-design__name', text: d.name }));
     }));
     const name = h('input', { class: 'b-input', maxlength: '64', autocomplete: 'off', value: appKey ? appKey.name : template.name });
-    const description = h('input', { class: 'b-input', maxlength: '500', autocomplete: 'off', placeholder: 'optional, öffentlich' });
-    const address = h('input', { class: 'mono', id: 'tpl-address', maxlength: '40', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', placeholder: 'meineseite' });
-    const addressField = h('div', { class: 'b-field' }, h('label', { for: 'tpl-address', text: template.records ? 'Adresse' : 'Adresse (optional)' }),
+    const description = h('input', { class: 'b-input', maxlength: '500', autocomplete: 'off', placeholder: t('site.description_example') });
+    const address = h('input', { class: 'mono', id: 'tpl-address', maxlength: '40', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', placeholder: t('site.address_example') });
+    const addressField = h('div', { class: 'b-field' }, h('label', { for: 'tpl-address', text: template.records ? t('template.address') : t('site.address') }),
       h('div', { class: 'b-wrap' }, address, net.short ? h('span', { class: 'b-affix', text: '.' + net.short }) : null),
-      h('span', { class: 'b-hint', id: 'tpl-address-hint', text: template.records
-        ? 'Über die Adresse öffnen andere die Website im Bridge-Rahmen – nur dort gibt es Bridge Login (zum Abstimmen, Zusagen …). 2–40 Zeichen a–z, 0–9 und -.'
-        : 'Unter dieser Adresse findet man die Website im Bridge-Browser. 2–40 Zeichen a–z, 0–9 und -.' }));
+      h('span', { class: 'b-hint', id: 'tpl-address-hint', text: template.records ? t('template.address_hint') : t('site.address_hint') }));
     const slug = (text) => text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss')
       .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
     let suggested = '';
@@ -2208,14 +2220,14 @@
     const body = [
       h('p', { class: 'bc-muted bc-p0' }, chip(template.name), ' ', template.description),
       fieldEls,
-      h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', id: 'tpl-design-label', text: 'Design' }), designs),
-      appKey ? h('p', { class: 'bc-muted bc-p0', text: 'Neue Version von „' + appKey.name + '“ – dieselbe Adresse, Einträge bleiben.' }) : field('tpl-name', 'Name der Website', name),
+      h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', id: 'tpl-design-label', text: t('template.design') }), designs),
+      appKey ? h('p', { class: 'bc-muted bc-p0', text: t('template.new_version_of', { name: appKey.name }) }) : field('tpl-name', t('site.name'), name),
       appKey ? null : addressField,
-      field('tpl-description', 'Beschreibung', description),
-      template.records ? h('p', { class: 'bc-muted bc-p0', text: 'Einträge (Grüße, Stimmen, Zusagen) speichern die Hosts der Website im Netz; alle, die die Website sehen, sehen sie auch.' }) : null,
+      field('tpl-description', t('site.description'), description),
+      template.records ? h('p', { class: 'bc-muted bc-p0', text: t('template.records_hint') }) : null,
       general,
     ];
-    formDialog(appKey ? 'Website bearbeiten' : 'Website aus Vorlage', null, body, appKey ? 'Speichern' : 'Veröffentlichen', async () => {
+    formDialog(appKey ? t('template.edit') : t('template.title'), null, body, appKey ? t('common.save') : t('template.publish'), async () => {
       const ids = ['tpl-name', 'tpl-address'].concat(template.fields.map((f) => 'tpl-' + f.key));
       ids.forEach((id) => setFieldError(id, null));
       general.hidden = true;
@@ -2234,8 +2246,8 @@
         const message = error.message || '';
         const hit = template.fields.find((f) => message.startsWith(f.label + ':') || message.startsWith(f.label + ','));
         if (hit && hit.type !== 'switch') setFieldError('tpl-' + hit.key, message);
-        else if (/^Adresse/.test(message)) setFieldError('tpl-address', message);
-        else if (/^Name der Website/.test(message)) setFieldError('tpl-name', message);
+        else if (/^Address/.test(message)) setFieldError('tpl-address', message);
+        else if (/^Name of the website/.test(message)) setFieldError('tpl-name', message);
         else { general.replaceChildren(icon('err'), message); general.hidden = false; }
         return false;
       }
@@ -2245,29 +2257,29 @@
     }, { wide: true });
   }
 
-  // Einträge einer Vorlagen-Website moderieren (docs/13 §6): fremde Einträge löschen, bei allen Hosts.
+  // Moderate the entries of a template website (docs/13 §6): delete other people's entries, at every host.
   async function entriesDialog(ownerId, appKey, button) {
     const first = await act(button, () => api('POST', '/api/nodes/' + ownerId + '/site-entries', { app: appKey.id }));
     if (!first) return;
     const list = h('div', { class: 'bc-list' });
-    const more = h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: 'Ältere Einträge', hidden: true });
+    const more = h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('entries.older'), hidden: true });
     const count = h('p', { class: 'bc-muted bc-p0' });
     let next = null;
     let total = first.total;
-    const showCount = () => { count.textContent = total === 1 ? '1 Eintrag' : total + ' Einträge'; };
+    const showCount = () => { count.textContent = plural(total, t('entries.one'), t('entries.many')); };
     const describe = (f) => Object.entries(f || {}).filter(([k]) => k !== 'name')
       .map(([k, v]) => (k === 'text' ? '' : k + ': ') + String(v)).join(' · ');
     const row = (e) => {
-      const remove = h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: 'Löschen' });
+      const remove = h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: t('common.delete') });
       const item = h('div', { class: 'srv', 'data-entry': e.id },
         h('div', { class: 'srv__body' }, h('span', { class: 'bc-text', text: describe(e.f).slice(0, 300) || '–' }),
-          h('div', { class: 'srv__meta' }, chip(e.c), chip(e.n || (e.f && e.f.name ? e.f.name + ' (ohne Login)' : (e.u ? 'Nutzer ' + short(e.u) : 'Gast'))),
-            chip(new Date(e.t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })))),
+          h('div', { class: 'srv__meta' }, chip(e.c), chip(e.n || (e.f && e.f.name ? t('entries.no_login', { name: e.f.name }) : (e.u ? t('entries.user', { id: short(e.u) }) : t('entries.guest')))),
+            chip(new Date(e.t).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })))),
         h('div', { class: 'srv__actions' }, remove));
       let armed = false;
       remove.addEventListener('click', async () => {
-        if (!armed) { armed = true; remove.textContent = 'Wirklich löschen?'; return; }
-        const done = await act(remove, () => api('POST', '/api/nodes/' + ownerId + '/site-entry-remove', { app: appKey.id, c: e.c, id: e.id }), 'Eintrag gelöscht');
+        if (!armed) { armed = true; remove.textContent = t('entries.really'); return; }
+        const done = await act(remove, () => api('POST', '/api/nodes/' + ownerId + '/site-entry-remove', { app: appKey.id, c: e.c, id: e.id }), t('entries.deleted'));
         if (done) { item.remove(); total = Math.max(0, total - 1); showCount(); }
       });
       return item;
@@ -2276,7 +2288,7 @@
       answer.entries.forEach((e) => list.append(row(e)));
       next = answer.next;
       more.hidden = next === null || next === undefined;
-      if (!list.children.length) list.append(h('p', { class: 'bc-empty-line', text: 'Noch keine Einträge.' }));
+      if (!list.children.length) list.append(h('p', { class: 'bc-empty-line', text: t('entries.none') }));
     };
     more.addEventListener('click', async () => {
       const answer = await act(more, () => api('POST', '/api/nodes/' + ownerId + '/site-entries', { app: appKey.id, before: next }));
@@ -2285,54 +2297,54 @@
     showCount();
     add(first);
     const dialog = h('div', { class: 'b-dialog bc-dialog-wide', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'entries-title' },
-      h('h3', { id: 'entries-title', text: 'Einträge von „' + appKey.name + '“' }),
-      h('p', { class: 'bc-muted bc-p0', text: 'Hier löschst du Einträge anderer – zum Beispiel Spam. Gelöscht wird bei allen Hosts der Website; der Eintrag kommt nicht zurück.' }),
+      h('h3', { id: 'entries-title', text: t('entries.title', { name: appKey.name }) }),
+      h('p', { class: 'bc-muted bc-p0', text: t('entries.lead') }),
       count, list, more,
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--primary', type: 'button', text: 'Fertig', onclick: () => close() })));
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--primary', type: 'button', text: t('common.done'), onclick: () => close() })));
     const close = openDialog(dialog);
   }
 
   function nameDialog(ownerId, data) {
     const net = data.net;
     const name = h('input', { class: 'mono', id: 'name-name', maxlength: '40', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', placeholder: 'shop' });
-    const nameField = h('div', { class: 'b-field' }, h('label', { for: 'name-name', text: 'Name' }),
+    const nameField = h('div', { class: 'b-field' }, h('label', { for: 'name-name', text: t('common.name') }),
       h('div', { class: 'b-wrap' }, name, net.short ? h('span', { class: 'b-affix', text: '.' + net.short }) : null),
-      h('span', { class: 'b-hint', id: 'name-name-hint', text: '2–40 Zeichen a–z, 0–9 und -. Wer zuerst kommt, bekommt ihn; verwechselbare und „offiziell“ klingende Namen (Bank, Login …) lehnt das Netz ab.' }));
+      h('span', { class: 'b-hint', id: 'name-name-hint', text: t('names.name_hint') }));
     let target = data.app_keys.length ? 'app' : 'node';
-    const select = h('select', { class: 'b-input', id: 'name-app', 'aria-label': 'App' },
+    const select = h('select', { class: 'b-input', id: 'name-app', 'aria-label': t('kind.app') },
       data.app_keys.map((a) => h('option', { value: a.id, text: a.name + ' (' + short(a.id) + ')' })));
-    const appField = h('div', { class: 'b-field' }, h('label', { for: 'name-app', text: 'App' }),
+    const appField = h('div', { class: 'b-field' }, h('label', { for: 'name-app', text: t('kind.app') }),
       data.app_keys.length ? h('div', { class: 'b-selectwrap' }, select, icon('chevron'))
-        : h('p', { class: 'bc-muted bc-p0', text: 'Noch keine eigene App. Lade erst eine Website hoch („Website hochladen“ bei Apps) – dort kannst du ihr auch gleich eine Adresse geben.' }));
+        : h('p', { class: 'bc-muted bc-p0', text: t('names.no_app') }));
     const targetHint = h('span', { class: 'b-hint' });
     const targetTexts = {
-      app: 'Der Name zeigt auf eine App – App-Schlüssel und dein Betreiber-Schlüssel unterschreiben ihn.',
-      node: 'Der Name zeigt auf den Owner-Knoten (z. B. als Empfänger).',
-      member: 'Der Name zeigt auf dich als Betreiber (z. B. zum Anschreiben).',
+      app: t('names.target_app_hint'),
+      node: t('names.target_node_hint'),
+      member: t('names.target_member_hint'),
     };
     const syncTarget = () => { appField.hidden = target !== 'app'; targetHint.replaceChildren(targetTexts[target]); };
-    const seg = h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-label': 'Ziel' },
-      [['app', 'App'], ['node', 'Owner-Knoten'], ['member', 'Du (Betreiber)']].map(([value, label]) => h('label', {},
+    const seg = h('div', { class: 'b-seg b-seg--full', role: 'radiogroup', 'aria-label': t('names.target') },
+      [['app', t('kind.app')], ['node', t('node.owner_node')], ['member', t('dash.you_operator')]].map(([value, label]) => h('label', {},
         h('input', { type: 'radio', name: 'name-target', value, checked: value === target, onchange: () => { target = value; syncTarget(); } }),
         h('span', { text: label }))));
-    const description = h('input', { class: 'b-input', maxlength: '200', autocomplete: 'off', placeholder: 'z. B. Mein Laden' });
-    const tags = h('input', { class: 'b-input', autocomplete: 'off', spellcheck: 'false', placeholder: 'laden, kleidung' });
-    const adult = net.adult === 'allowed' ? switchBox('Inhalte ab 18 (Kennzeichnung)', {}) : null;
-    const body = [nameField, h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: 'Ziel' }), seg, targetHint), appField,
-      field('name-description', 'Beschreibung (öffentlich)', description), field('name-tags', 'Schlagworte (Komma, höchstens 8)', tags), adult,
-      h('p', { class: 'bc-muted bc-p0', text: 'Der Name steht ein Jahr im Transparenz-Log. Für Namen von Apps und von dir bekommt dein Betreiber-Schlüssel Stufe 2 (ein Siegel im Log) – sonst zeigt die sichere Suche sie nicht.' })];
+    const description = h('input', { class: 'b-input', maxlength: '200', autocomplete: 'off', placeholder: t('names.description_example') });
+    const tags = h('input', { class: 'b-input', autocomplete: 'off', spellcheck: 'false', placeholder: t('names.tags_example') });
+    const adult = net.adult === 'allowed' ? switchBox(t('names.adult'), {}) : null;
+    const body = [nameField, h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('names.target') }), seg, targetHint), appField,
+      field('name-description', t('names.description'), description), field('name-tags', t('names.tags'), tags), adult,
+      h('p', { class: 'bc-muted bc-p0', text: t('names.lead') })];
     syncTarget();
-    formDialog('Name anmelden', null, body, 'Anmelden', async () => {
+    formDialog(t('names.register'), null, body, t('names.register_button'), async () => {
       setFieldError('name-name', null);
       const request = {
         name: name.value.trim().toLowerCase(), target, description: description.value.trim(),
-        tags: tags.value.split(',').map((t) => t.trim().toLowerCase()).filter((t) => t),
+        tags: tags.value.split(',').map((tag) => tag.trim().toLowerCase()).filter((tag) => tag),
         category: adult && adult.querySelector('input').checked ? 'adult' : 'general',
       };
       if (target === 'app') request.app = select.value;
       try {
         const result = await api('POST', '/api/nodes/' + ownerId + '/name-register', request);
-        toast('ok', 'Name angemeldet', result.address);
+        toast('ok', t('names.registered'), result.address);
       } catch (error) {
         setFieldError('name-name', error.message);
         return false;
@@ -2343,24 +2355,24 @@
   }
 
   function revokeNameDialog(ownerId, n) {
-    confirmDialog('„' + n.address + '“ widerrufen?', 'Der Name löst danach nirgends mehr auf und ist frei für andere. Der Widerruf steht im Transparenz-Log.',
-      'Widerrufen', async () => {
+    confirmDialog(t('names.revoke_title', { name: n.address }), t('names.revoke_text'),
+      t('names.revoke'), async () => {
         await api('POST', '/api/nodes/' + ownerId + '/name-revoke', { name: n.name });
-        toast('ok', 'Name widerrufen', n.address);
+        toast('ok', t('names.revoked'), n.address);
         refresh();
       });
   }
 
   function contactDialog(ownerId, current) {
-    const input = h('input', { class: 'b-input', maxlength: '200', autocomplete: 'email', value: current || '', placeholder: 'z. B. meldungen@beispiel.de' });
-    formDialog(current ? 'Meldeweg ändern' : 'Meldeweg eintragen', 'Wie man dich als Betreiber erreicht, wenn in deinem Netz etwas Verbotenes auftaucht. Er steht öffentlich im Manifest; jeder Bridge-Browser zeigt ihn.',
-      [field('contact-input', 'Meldeweg', input, 'Das Netz bekommt dafür eine neue Manifest-Version (signiert mit dem Admin-Schlüssel, Eintrag im Log).')],
-      'Speichern', async () => {
+    const input = h('input', { class: 'b-input', maxlength: '200', autocomplete: 'email', value: current || '', placeholder: t('wizard.contact_example') });
+    formDialog(current ? t('contact.change') : t('dash.contact_enter'), t('contact.lead'),
+      [field('contact-input', t('contact.label'), input, t('contact.hint'))],
+      t('common.save'), async () => {
         setFieldError('contact-input', null);
         try {
           await api('POST', '/api/nodes/' + ownerId + '/contact', { contact: input.value.trim() });
         } catch (error) { setFieldError('contact-input', error.message); return false; }
-        toast('ok', 'Meldeweg gespeichert');
+        toast('ok', t('contact.saved'));
         refresh();
         return true;
       });
@@ -2368,67 +2380,67 @@
 
   function reportsSection(data, ownerId) {
     const r = data.reports || { status: 'open', reports: [] };
-    const seg = h('div', { class: 'b-seg b-seg--sm', role: 'radiogroup', 'aria-label': 'Meldungen zeigen' },
-      [['open', 'Offen'], ['done', 'Erledigt'], ['all', 'Alle']].map(([value, label]) => h('label', {},
+    const seg = h('div', { class: 'b-seg b-seg--sm', role: 'radiogroup', 'aria-label': t('reports.show') },
+      [['open', t('reports.open')], ['done', t('reports.done')], ['all', t('reports.all')]].map(([value, label]) => h('label', {},
         h('input', { type: 'radio', name: 'reports-status', value, checked: r.status === value, onchange: async () => {
           reportState.status = value;
           await loadReports(ownerId, true);
           refresh();
         } }), h('span', { text: label }))));
     const rows = [];
-    if (r.error) rows.push(h('div', { class: 'b-banner b-banner--warn', role: 'status' }, icon('warn'), h('span', { class: 'b-banner__text', text: 'Meldungen nicht abrufbar: ' + r.error })));
+    if (r.error) rows.push(h('div', { class: 'b-banner b-banner--warn', role: 'status' }, icon('warn'), h('span', { class: 'b-banner__text', text: t('reports.failed', { error: r.error }) })));
     const operatorId = data.operator ? data.operator.id : null;
     for (const report of r.reports) rows.push(reportRow(ownerId, report, operatorId));
     if (!r.error && !r.reports.length) {
-      rows.push(h('p', { class: 'bc-empty-line', text: r.status === 'open' ? 'Keine offenen Meldungen.' : 'Keine Meldungen.' }));
+      rows.push(h('p', { class: 'bc-empty-line', text: r.status === 'open' ? t('reports.none_open') : t('reports.none') }));
     }
-    return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': 'Meldungen' },
-      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2', text: 'Meldungen' }), seg),
-      h('p', { class: 'bc-muted bc-p0', text: 'Mitglieder melden Namen und Apps deines Netzes. Eine Meldung löst nichts von selbst aus – du entscheidest und handelst (Kennzeichnen, Sperren, Widerrufen; alles steht im Transparenz-Log).' }),
+    return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': t('reports.title') },
+      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2', text: t('reports.title') }), seg),
+      h('p', { class: 'bc-muted bc-p0', text: t('reports.lead') }),
       h('div', { class: 'bc-list' }, rows));
   }
 
   function reportRow(ownerId, report, operatorId) {
     const severe = report.reason === 'illegal' || report.reason === 'phishing';
-    const when = 'vor ' + age(Date.now() - report.received);
+    const when = t('time.ago', { age: age(Date.now() - report.received) });
     const about = report.about || { actions: {} };
     const done = report.status === 'done';
     const quick = (label, action, title, text) => h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: label,
       onclick: () => confirmDialog(title, text, label, async () => {
-        await api('POST', '/api/nodes/' + ownerId + '/report-action', { target: report.target, action, report: report.id, reason: 'Meldung: ' + report.reason_text });
-        toast('ok', label + ' – erledigt', report.target);
+        await api('POST', '/api/nodes/' + ownerId + '/report-action', { target: report.target, action, report: report.id, reason: t('reports.reason', { reason: report.reason_text }) });
+        toast('ok', t('reports.action_done', { action: label }), report.target);
         await loadReports(ownerId, true);
         refresh();
       }) });
     const actions = [];
     if (!done) {
-      if (about.actions.label) actions.push(quick('Als 18+ kennzeichnen', 'label_adult', report.target + ' als 18+ kennzeichnen?',
-        'Die Admins kennzeichnen ' + (about.app ? 'den Namen und seine App' : 'das Ziel') + ' als 18+ (ein Jahr, Eintrag im Log). In einem Netz ohne 18+ löst der Name nicht mehr auf und kein Knoten liefert die App aus.'));
-      if (about.actions.ban_app) actions.push(quick('App sperren', 'ban_app', 'App von ' + report.target + ' sperren?',
-        'Die ID ' + short(about.app || '') + ' ist ' + (about.id_kind_text || 'eine App') + '. Sie wird für 365 Tage gesperrt: Kein Host liefert sie mehr aus, ihre Namen lösen nicht mehr auf. Die Sperre steht im Transparenz-Log.'));
-      if (about.actions.revoke_name) actions.push(quick('Namen widerrufen', 'revoke_name', '„' + report.target + '“ widerrufen?',
-        'Der Name löst danach nirgends mehr auf und ist wieder frei. Der Widerruf steht im Transparenz-Log.'));
+      if (about.actions.label) actions.push(quick(t('reports.label'), 'label_adult', t('reports.label_title', { target: report.target }),
+        about.app ? t('reports.label_text_app') : t('reports.label_text')));
+      if (about.actions.ban_app) actions.push(quick(t('reports.ban'), 'ban_app', t('reports.ban_title', { target: report.target }),
+        t('reports.ban_text', { id: short(about.app || ''), kind: about.id_kind_text || t('reports.an_app') })));
+      if (about.actions.revoke_name) actions.push(quick(t('reports.revoke'), 'revoke_name', t('names.revoke_title', { name: report.target }),
+        t('reports.revoke_text')));
     }
-    actions.push(h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: done ? 'Wieder öffnen' : 'Erledigt',
+    actions.push(h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: done ? t('reports.reopen') : t('reports.done'),
       onclick: (event) => act(event.currentTarget, async () => {
         await api('POST', '/api/nodes/' + ownerId + '/report-status', { id: report.id, status: done ? 'open' : 'done' });
         await loadReports(ownerId, true);
         refresh();
-      }, done ? 'Wieder offen' : 'Als erledigt markiert') }));
+      }, done ? t('reports.reopened') : t('reports.marked_done')) }));
     return h('div', { class: 'bc-report', 'data-report': report.id },
       h('div', { class: 'bc-row' }, pill(severe ? 'err' : 'warn', report.reason_text),
         h('span', { class: 'bc-mono bc-report__target', text: report.target }),
         about.name_kind ? chip(KIND_TEXT[about.name_kind] || about.name_kind) : null,
-        done ? pill('ok', 'Erledigt', 'check') : pill('info', 'Offen'),
+        done ? pill('ok', t('reports.done'), 'check') : pill('info', t('reports.open')),
         h('span', { class: 'bc-muted', text: when })),
       report.text ? h('p', { class: 'bc-text bc-pre bc-p0', text: report.text })
-        : h('p', { class: 'bc-muted bc-p0', text: report.text === null ? '(Text verschlüsselt für den Log-Führer ' + short(report.sealed_to || '') + ' – nur dort lesbar)' : '(ohne Text)' }),
-      about.kind === 'id' && about.id_kind_text ? h('p', { class: 'bc-muted bc-p0', text: 'Die gemeldete ID ist ' + about.id_kind_text + '.' }) : null,
-      h('p', { class: 'bc-muted bc-p0', text: 'Von ' + (report.reporter === operatorId ? 'dir (Betreiber-Schlüssel)' : 'Mitglied ' + short(report.reporter)) + ' · abgegeben bei ' + short(report.via) }),
+        : h('p', { class: 'bc-muted bc-p0', text: report.text === null ? t('reports.sealed', { id: short(report.sealed_to || '') }) : t('reports.no_text') }),
+      about.kind === 'id' && about.id_kind_text ? h('p', { class: 'bc-muted bc-p0', text: t('reports.id_is', { kind: about.id_kind_text }) }) : null,
+      h('p', { class: 'bc-muted bc-p0', text: t('reports.from', { who: report.reporter === operatorId ? t('reports.from_you') : t('reports.from_member', { id: short(report.reporter) }), via: short(report.via) }) }),
       h('div', { class: 'bc-row' }, actions));
   }
 
-  // ---------- Bridge-Browser (docs/08 §12) ----------
+  // ---------- Bridge Browser (docs/08 §12) ----------
 
   const browserState = { safe: true };
 
@@ -2446,24 +2458,24 @@
       const current = chosen ? (chosen.node || nodeId) : null;
       const head = h('div', { class: 'bc-dash__head' },
         h('div', { class: 'bc-dash__title' },
-          h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), 'Alle Netze'),
-          h('h1', { class: 'bc-hero', text: 'Bridge-Browser' }),
-          h('p', { class: 'bc-lead', text: 'Öffnet Apps und Websites deiner Netze – immer über deinen eigenen Knoten, der jede Datei selbst prüft.' })));
+          h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: '#/' }, icon('back'), t('common.all_networks')),
+          h('h1', { class: 'bc-hero', text: t('home.browser') }),
+          h('p', { class: 'bc-lead', text: t('browser.lead') })));
       if (!nets.length) {
-        main.replaceChildren(head, h('div', { class: 'b-empty' }, h('h3', { text: 'Noch kein Netz' }),
-          h('p', { text: 'Der Bridge-Browser zeigt Adressen der Netze, in denen dieser PC einen Knoten hat. Tritt erst einem Netz bei.' }),
-          h('a', { class: 'b-btn b-btn--primary', href: '#/beitreten' }, icon('link'), 'Netz beitreten')));
+        main.replaceChildren(head, h('div', { class: 'b-empty' }, h('h3', { text: t('home.empty_title') }),
+          h('p', { text: t('browser.empty') }),
+          h('a', { class: 'b-btn b-btn--primary', href: '#/beitreten' }, icon('link'), t('browser.join'))));
         return;
       }
       const picker = nets.length > 1
-        ? h('div', { class: 'b-seg', role: 'radiogroup', 'aria-label': 'Netz' }, nets.map((n) => h('label', { title: n.net.fingerprint },
+        ? h('div', { class: 'b-seg', role: 'radiogroup', 'aria-label': t('common.network') }, nets.map((n) => h('label', { title: n.net.fingerprint },
           h('input', { type: 'radio', name: 'browser-net', value: n.node || '', checked: n === chosen, disabled: !n.node,
             onchange: () => { if (n.node) location.hash = '#/browser/' + n.node; } }), h('span', { text: n.net.name }))))
-        : chip('Netz „' + chosen.net.name + '“ · ' + chosen.net.fingerprint);
-      const input = h('input', { id: 'browser-address', 'aria-label': 'Adresse oder Suchwort', value: address || '', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off',
-        placeholder: chosen.net.short ? 'shop.' + chosen.net.short + ' oder ein Suchwort' : 'Name oder Suchwort' });
-      const go = h('button', { class: 'b-btn b-btn--primary', type: 'submit' }, 'Öffnen', icon('arrow'));
-      const safe = switchBox('Sicherer Modus', { checked: browserState.safe, onchange: (event) => {
+        : chip(t('browser.net', { name: chosen.net.name, fingerprint: chosen.net.fingerprint }));
+      const input = h('input', { id: 'browser-address', 'aria-label': t('browser.input_aria'), value: address || '', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off',
+        placeholder: chosen.net.short ? t('browser.placeholder_short', { short: chosen.net.short }) : t('browser.placeholder') });
+      const go = h('button', { class: 'b-btn b-btn--primary', type: 'submit' }, t('browser.open'), icon('arrow'));
+      const safe = switchBox(t('browser.safe'), { checked: browserState.safe, onchange: (event) => {
         browserState.safe = event.target.checked;
         if (address) showAddress(address); else if (input.value.trim()) searchNow(input.value.trim());
       } });
@@ -2475,7 +2487,7 @@
       if (!chosen.node && chosen.why) {
         notes.push(h('div', { class: 'b-banner b-banner--warn', role: 'status' }, icon('warn'), h('span', { class: 'b-banner__text', text: chosen.why })));
       }
-      notes.push(h('p', { class: 'bc-muted bc-p0', text: 'Sicherer Modus: keine Inhalte ab 18 und keine Namen von neuen Inhabern (unter Stufe 2) in der Suche.' }));
+      notes.push(h('p', { class: 'bc-muted bc-p0', text: t('browser.safe_hint') }));
       main.replaceChildren(head, h('div', { class: 'bc-row' }, picker), form, ...notes, results, page);
       let timer2 = null;
       const searchNow = async (query) => {
@@ -2505,7 +2517,7 @@
       });
       const showAddress = async (target) => {
         results.replaceChildren();
-        page.replaceChildren(h('p', { class: 'bc-muted bc-p0' }, h('span', { class: 'b-spin b-spin--blue' }), ' Prüfe „' + target + '“ …'));
+        page.replaceChildren(h('p', { class: 'bc-muted bc-p0' }, h('span', { class: 'b-spin b-spin--blue' }), ' ', t('browser.checking', { address: target })));
         try {
           const found = await api('POST', '/api/browser/resolve', { address: target, node: current, safe: browserState.safe });
           if (found.choose) return chooseNet(found);
@@ -2514,19 +2526,19 @@
           renderPage(page, found);
         } catch (error) {
           page.replaceChildren(h('div', { class: 'b-banner b-banner--warn', role: 'alert' }, icon('warn'),
-            h('span', { class: 'b-banner__text' }, h('b', { text: '„' + target + '“: ' }), error.message)));
+            h('span', { class: 'b-banner__text' }, h('b', { text: t('browser.address_error', { address: target }) }), ' ', error.message)));
         }
       };
       if (address) showAddress(address); else input.focus();
     };
     api('GET', '/api/browser').then(render).catch((error) => {
-      main.replaceChildren(h('div', { class: 'b-empty' }, h('h3', { text: 'Browser nicht verfügbar' }), h('p', { text: error.message })));
+      main.replaceChildren(h('div', { class: 'b-empty' }, h('h3', { text: t('browser.unavailable') }), h('p', { text: error.message })));
     });
   }
 
   function renderResults(box, found, query) {
     const rows = found.results.map((r) => {
-      const meta = [chip(r.address), pill(r.owner_level >= 2 ? 'info' : 'warn', 'Inhaber ' + r.owner_level_text)];
+      const meta = [chip(r.address), pill(r.owner_level >= 2 ? 'info' : 'warn', t('browser.holder', { level: r.owner_level_text }))];
       if (r.kind !== 'app') meta.push(chip(KIND_TEXT[r.kind] || r.kind));
       if (r.category === 'adult') meta.push(pill('warn', '18+'));
       r.tags.forEach((tag) => meta.push(chip('#' + tag)));
@@ -2536,56 +2548,56 @@
           r.description ? h('p', { class: 'bc-text bc-p0', text: r.description }) : null,
           h('div', { class: 'srv__meta' }, meta)),
         h('div', { class: 'srv__actions' },
-          h('a', { class: 'b-go', href: '#/browser/' + found.node + '/' + r.address, 'aria-label': r.address + ' öffnen' }, icon('arrow'))));
+          h('a', { class: 'b-go', href: '#/browser/' + found.node + '/' + r.address, 'aria-label': t('node.open', { name: r.address }) }, icon('arrow'))));
     });
     // append() skips null (replaceChildren would print it).
     box.replaceChildren();
-    append(box, [h('h2', { class: 'bc-h2', text: 'Treffer für „' + query + '“' }),
-      h('div', { class: 'bc-list' }, rows.length ? rows : h('p', { class: 'bc-empty-line', text: found.safe ? 'Nichts gefunden (der sichere Modus blendet 18+ und neue Inhaber aus).' : 'Nichts gefunden.' })),
-      found.more ? h('p', { class: 'bc-muted bc-p0', text: 'Es gibt mehr Treffer – genauer suchen.' }) : null]);
+    append(box, [h('h2', { class: 'bc-h2', text: t('browser.results', { query }) }),
+      h('div', { class: 'bc-list' }, rows.length ? rows : h('p', { class: 'bc-empty-line', text: found.safe ? t('browser.nothing_safe') : t('browser.nothing') })),
+      found.more ? h('p', { class: 'bc-muted bc-p0', text: t('browser.more') }) : null]);
   }
 
   function chooseNet(found) {
     const close = openDialog(h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'choose-title' },
-      h('h3', { id: 'choose-title', text: 'Welches Netz?' }),
-      h('p', { text: 'Mehrere deiner Netze haben diesen Kurznamen. Vergleiche Name und Netz-ID, bevor du öffnest.' }),
+      h('h3', { id: 'choose-title', text: t('browser.choose_title') }),
+      h('p', { text: t('browser.choose_text') }),
       h('div', { class: 'bc-stack--tight' }, found.choose.map((c) => h('button', { class: 'b-btn b-btn--secondary', type: 'button', disabled: !c.usable,
         onclick: () => { close(); location.hash = '#/browser/' + c.node + '/' + found.address; } },
         c.net.name + ' · ' + c.net.fingerprint))),
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--ghost', type: 'button', text: 'Abbrechen', onclick: () => close() }))));
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--ghost', type: 'button', text: t('common.cancel'), onclick: () => close() }))));
   }
 
   const LOCK = {
-    ok: ['lock', 'Geprüft', 'Dein Knoten hat Name und App geprüft. Keine Warnungen.'],
-    warn: ['lock', 'Vorsicht', 'Dein Knoten hat Name und App geprüft – aber lies die Hinweise.'],
-    blocked: ['unlock', 'Nicht geöffnet', 'BridgeControll öffnet das nicht.'],
+    ok: ['lock', t('safety.ok'), t('safety.ok_text')],
+    warn: ['lock', t('safety.warn'), t('safety.warn_text')],
+    blocked: ['unlock', t('safety.blocked'), t('safety.blocked_text')],
   };
 
   function safetyPanel(found) {
     const safety = found.safety;
     const [lockIcon, lockTitle, lockText] = LOCK[safety.status] || LOCK.warn;
     const facts = [
-      ['Netz', [h('span', { text: found.net.name }), h('span', { class: 'bc-mono bc-fp', text: found.net.fingerprint })]],
-      ['Inhaber', [pill(safety.owner_level >= 2 ? 'info' : 'warn', safety.owner_level_text), h('span', { class: 'bc-mono bc-fp', text: short(found.owner) })]],
-      ['Meldeweg', safety.contact && found.net.contact ? [h('span', { class: 'bc-mono', text: found.net.contact })] : [pill('warn', 'fehlt')]],
-      ['Kategorie', [found.category === 'adult' ? pill('warn', 'Inhalte ab 18') : pill('neutral', 'allgemein'),
-        safety.labels.name || safety.labels.target ? h('span', { class: 'bc-muted', text: 'von den Admins gekennzeichnet' }) : h('span', { class: 'bc-muted', text: 'Selbstauskunft' })]],
+      [t('common.network'), [h('span', { text: found.net.name }), h('span', { class: 'bc-mono bc-fp', text: found.net.fingerprint })]],
+      [t('safety.holder'), [pill(safety.owner_level >= 2 ? 'info' : 'warn', safety.owner_level_text), h('span', { class: 'bc-mono bc-fp', text: short(found.owner) })]],
+      [t('contact.label'), safety.contact && found.net.contact ? [h('span', { class: 'bc-mono', text: found.net.contact })] : [pill('warn', t('dash.contact_none'))]],
+      [t('safety.category'), [found.category === 'adult' ? pill('warn', t('wizard.adult')) : pill('neutral', t('safety.general')),
+        safety.labels.name || safety.labels.target ? h('span', { class: 'bc-muted', text: t('safety.marked') }) : h('span', { class: 'bc-muted', text: t('safety.self') })]],
     ];
-    if (found.app) facts.push(['App', [h('span', { text: found.app.name }), h('span', { class: 'bc-muted', text: 'Version ' + found.app.version + ' · ' + plural(found.app.hosts, 'Host', 'Hosts') })]]);
-    if (safety.reserved) facts.push(['Hinweis', [h('span', { class: 'bc-muted', text: 'enthält ein geschütztes Wort – nur vertraute Inhaber (Stufe 3) dürfen so einen Namen haben' })]]);
+    if (found.app) facts.push([t('kind.app'), [h('span', { text: found.app.name }), h('span', { class: 'bc-muted', text: t('update.version', { version: found.app.version }) + ' · ' + plural(found.app.hosts, t('chip.hosts_one'), t('chip.hosts_many')) })]]);
+    if (safety.reserved) facts.push([t('common.note'), [h('span', { class: 'bc-muted', text: t('safety.reserved') })]]);
     const list = h('dl', { class: 'bc-facts' }, facts.map(([label, value]) => [h('dt', { text: label }), h('dd', {}, value)]));
     const warnings = safety.warnings.map((w) => h('li', { class: 'bc-warning', 'data-code': w.code }, icon('warn'), h('span', { text: w.text })));
-    return h('aside', { class: 'bc-card bc-safety', 'aria-label': 'Sicherheit' },
+    return h('aside', { class: 'bc-card bc-safety', 'aria-label': t('safety.aria') },
       h('div', { class: 'bc-lock bc-lock--' + safety.status }, icon(lockIcon), h('span', { text: lockTitle })),
       h('p', { class: 'bc-muted bc-p0', text: lockText }),
       list,
       warnings.length ? h('ul', { class: 'bc-warnings' }, warnings) : null);
   }
 
-  // ---------- Bridge Login im Bridge-Browser (docs/08 §12) ----------
+  // ---------- Bridge Login in the Bridge Browser (docs/08 §12) ----------
 
   // A passkey belongs to the public address of the network's login node - under 127.0.0.1 there is no login. The
-  // browser is the app's frame without one: the app hears "nobody" at once, its "Mit Bridge anmelden" leads to the
+  // browser is the app's frame without one: the app hears "nobody" at once, its "Log in with Bridge" leads to the
   // public address. Only messages of exactly the shown frame count.
   let loginFrame = null;
   window.addEventListener('message', (event) => {
@@ -2604,18 +2616,16 @@
 
   function loginLink(found, primary) {
     return h('a', { class: 'b-btn b-btn--sm ' + (primary ? 'b-btn--primary' : 'b-btn--ghost'), href: publicFrame(found), target: '_blank', rel: 'noopener noreferrer' },
-      icon('external'), 'Mit Bridge Login öffnen');
+      icon('external'), t('browser.open_login'));
   }
 
   function loginElsewhere(found) {
     if (document.querySelector('[data-login-elsewhere]')) return;
     const link = publicFrame(found);
-    const text = link
-      ? 'Angemeldet wird am Anmelde-Knoten dieses Netzes – an seiner Adresse liegt dein Passkey. Hier im Bridge-Browser kommt die Seite von deinem eigenen Knoten (127.0.0.1), da geht keine Anmeldung. Öffne sie am Anmelde-Knoten, dann klappt „Mit Bridge anmelden“.'
-      : 'Anmelden ist in diesem Netz noch nicht eingerichtet: Es gibt keinen Anmelde-Knoten (oder seine Websites sind gerade aus). Der Owner legt ihn in BridgeControll fest – „Was kann mein Netz?“ → Bridge Login.';
+    const text = link ? t('browser.login_elsewhere') : t('browser.login_none');
     const dialog = h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlg-title', 'data-login-elsewhere': '' },
-      h('h3', { id: 'dlg-title', text: 'Mit Bridge anmelden' }), h('p', { text }),
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: link ? 'Abbrechen' : 'Schließen', onclick: () => close() }),
+      h('h3', { id: 'dlg-title', text: t('browser.login_title') }), h('p', { text }),
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: link ? t('common.cancel') : t('common.close'), onclick: () => close() }),
         link ? loginLink(found, true) : null));
     const close = openDialog(dialog);
     const anchor = dialog.querySelector('a');
@@ -2623,7 +2633,7 @@
   }
 
   function renderPage(page, found) {
-    const report = h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', onclick: () => reportDialog(found) }, icon('flag'), 'Melden');
+    const report = h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', onclick: () => reportDialog(found) }, icon('flag'), t('report.button'));
     const tools = [h('span', { class: 'bc-mono bc-browser__address', text: found.address })];
     const frameBox = h('div', { class: 'bc-frame-wrap' });
     const open = () => {
@@ -2632,32 +2642,32 @@
       frame.className = 'bc-frame';
       frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-downloads');
       frame.setAttribute('referrerpolicy', 'no-referrer');
-      frame.setAttribute('title', 'App „' + found.name + '“');
+      frame.setAttribute('title', t('browser.frame_title', { name: found.name }));
       loginFrame = { frame, found };
       frame.src = found.url;
       frameBox.replaceChildren(frame);
       newTab.hidden = false;
       if (login) login.hidden = false;
     };
-    const newTab = h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: found.url || '#', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'In neuem Tab öffnen');
+    const newTab = h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: found.url || '#', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), t('browser.new_tab'));
     newTab.hidden = true;
     const login = !found.blocked && publicFrame(found) ? loginLink(found, false) : null;
     if (login) login.hidden = true;
     tools.push(newTab, login, report);
     if (found.blocked) {
-      frameBox.replaceChildren(h('div', { class: 'b-empty bc-frame-note' }, h('h3', { text: 'Nicht geöffnet' }), h('p', { text: found.blocked })));
+      frameBox.replaceChildren(h('div', { class: 'b-empty bc-frame-note' }, h('h3', { text: t('safety.blocked') }), h('p', { text: found.blocked })));
     } else if (found.gate === 'adult') {
       const ok = h('input', { type: 'checkbox' });
-      const button = h('button', { class: 'b-btn b-btn--primary', type: 'button', text: 'Öffnen', disabled: true, onclick: open });
+      const button = h('button', { class: 'b-btn b-btn--primary', type: 'button', text: t('browser.open'), disabled: true, onclick: open });
       ok.addEventListener('change', () => { button.disabled = !ok.checked; });
-      frameBox.replaceChildren(h('div', { class: 'bc-card bc-frame-note' }, h('strong', { class: 'bc-card__title', text: 'Inhalte ab 18' }),
-        h('p', { class: 'bc-text', text: 'Dieses Netz erlaubt gekennzeichnete Inhalte ab 18. Für eine Altersprüfung ist der Betreiber verantwortlich – Bridge prüft kein Alter.' }),
-        h('label', { class: 'b-check' }, ok, h('span', { class: 'b-check__box' }, icon('check3')), 'Ich bin volljährig und möchte die Seite öffnen.'),
+      frameBox.replaceChildren(h('div', { class: 'bc-card bc-frame-note' }, h('strong', { class: 'bc-card__title', text: t('wizard.adult') }),
+        h('p', { class: 'bc-text', text: t('browser.adult_text') }),
+        h('label', { class: 'b-check' }, ok, h('span', { class: 'b-check__box' }, icon('check3')), t('browser.adult_ok')),
         h('div', { class: 'bc-row' }, button)));
     } else if (found.gate === 'caution') {
-      frameBox.replaceChildren(h('div', { class: 'bc-card bc-frame-note' }, h('strong', { class: 'bc-card__title', text: 'Neuer Inhaber' }),
-        h('p', { class: 'bc-text', text: 'Den Namen hat ein Mitglied angemeldet, das noch kein Admin versiegelt hat. Das ist oft harmlos – gib dort aber keine Passwörter oder Zahlungsdaten ein.' }),
-        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--primary', type: 'button', text: 'Trotzdem öffnen', onclick: open }))));
+      frameBox.replaceChildren(h('div', { class: 'bc-card bc-frame-note' }, h('strong', { class: 'bc-card__title', text: t('browser.caution') }),
+        h('p', { class: 'bc-text', text: t('browser.caution_text') }),
+        h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--primary', type: 'button', text: t('browser.open_anyway'), onclick: open }))));
     } else {
       open();
     }
@@ -2671,29 +2681,29 @@
   }
 
   function reportDialog(found) {
-    const reasons = [['phishing', 'Phishing oder Betrug'], ['illegal', 'Illegale Inhalte'], ['adult_unlabeled', '18+ ohne Kennzeichnung'], ['spam', 'Spam'], ['other', 'Sonstiges']];
+    const reasons = [['phishing', t('report.phishing')], ['illegal', t('report.illegal')], ['adult_unlabeled', t('report.adult')], ['spam', t('report.spam')], ['other', t('report.other')]];
     let reason = null;
     const list = h('div', { class: 'bc-stack--tight', role: 'radiogroup', 'aria-labelledby': 'report-reason-label' },
       reasons.map(([value, label]) => h('label', { class: 'b-radio' },
         h('input', { type: 'radio', name: 'report-reason', value, onchange: () => { reason = value; } }), h('span', { class: 'b-radio__dot' }), label)));
-    const text = h('textarea', { class: 'b-input bc-textarea', maxlength: '500', placeholder: 'Was ist dir aufgefallen? (optional, höchstens 500 Zeichen)' });
+    const text = h('textarea', { class: 'b-input bc-textarea', maxlength: '500', placeholder: t('report.text_placeholder') });
     const body = [
-      h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', id: 'report-reason-label', text: 'Grund' }), list,
+      h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', id: 'report-reason-label', text: t('ban.reason') }), list,
         h('span', { class: 'b-hint', id: 'report-reason-hint', hidden: true })),
-      field('report-text', 'Beschreibung', text),
-      h('p', { class: 'bc-muted bc-p0', text: 'Deine Meldung geht an die Admins von „' + found.net.name + '“ – den Betreiber dieses Netzes, nicht an Bridge. Sie sehen, von welchem Mitglied (deinem PC) sie kommt. Den Text verschlüsselt dein PC für den Log-Führer des Netzes: Der Knoten, bei dem die Meldung abgegeben wird, kann ihn nicht lesen. Eine Meldung löst nichts automatisch aus; höchstens 10 Meldungen am Tag.' }),
-      found.net.contact ? h('p', { class: 'bc-muted bc-p0' }, 'Meldeweg des Betreibers: ', h('span', { class: 'bc-mono', text: found.net.contact })) : null,
+      field('report-text', t('site.description'), text),
+      h('p', { class: 'bc-muted bc-p0', text: t('report.lead', { name: found.net.name }) }),
+      found.net.contact ? h('p', { class: 'bc-muted bc-p0' }, t('report.contact'), ' ', h('span', { class: 'bc-mono', text: found.net.contact })) : null,
     ];
-    formDialog('„' + found.address + '“ melden', null, body, 'Melden', async () => {
+    formDialog(t('report.title', { address: found.address }), null, body, t('report.button'), async () => {
       if (!reason) {
         const hint = document.getElementById('report-reason-hint');
         hint.className = 'b-hint b-hint--err';
-        hint.replaceChildren(icon('err'), 'Bitte einen Grund wählen.');
+        hint.replaceChildren(icon('err'), t('report.reason_missing'));
         hint.hidden = false;
         return false;
       }
       const result = await api('POST', '/api/nodes/' + found.node + '/report', { target: found.name, reason, text: text.value });
-      toast('ok', result.duplicate ? 'Schon gemeldet' : 'Meldung gesendet', 'An die Admins von „' + result.net + '“.');
+      toast('ok', result.duplicate ? t('report.duplicate') : t('report.sent'), t('report.sent_to', { name: result.net }));
       return true;
     }, { wide: true });
   }

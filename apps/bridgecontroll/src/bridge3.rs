@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 use crate::config::{self, AppConfig, Bridge3Server, NodeRole};
 use crate::ops::{entry_of, save};
 use crate::supervisor::{Launch, RunState};
+use crate::texts;
 use crate::{App, now_ms};
 
 /// The script that starts one Bridge 3 server.
@@ -54,15 +55,13 @@ pub fn proc_id(id: &str) -> String {
 #[must_use]
 pub fn code_dir_problem(dir: &Path) -> Option<String> {
     if !dir.is_absolute() {
-        return Some("Bitte den ganzen Pfad des Bridge-3-Ordners angeben.".into());
+        return Some(texts::t("b3.path_full").into());
     }
     if !dir.join("main.py").is_file() || !dir.join("bridge").join("__init__.py").is_file() {
-        return Some(format!("{} ist kein Bridge-3-Ordner (main.py und bridge/ fehlen).", dir.display()));
+        return Some(texts::fill("b3.not_folder", &[("dir", &dir.display().to_string())]));
     }
     if !dir.join("bridge").join("server").join("base_path.py").is_file() {
-        return Some(
-            "Dieser Bridge-3-Stand kennt keine Server-Pfade - bitte den neuesten Stand (Branch bridge-3) holen.".into(),
-        );
+        return Some(texts::t("b3.too_old").into());
     }
     None
 }
@@ -110,24 +109,24 @@ async fn python_works(program: &Path, pre: &[String], code_dir: &Path) -> Result
     }
     let output = tokio::time::timeout(PYTHON_CHECK, command.output())
         .await
-        .map_err(|_| format!("{} antwortet nicht", program.display()))?
+        .map_err(|_| texts::fill("b3.no_answer", &[("program", &program.display().to_string())]))?
         .map_err(|e| format!("{}: {e}", program.display()))?;
     if output.status.success() {
         return Ok(());
     }
     let text = String::from_utf8_lossy(&output.stderr);
-    let last = text.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("Fehler").trim();
+    let last = text.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or(texts::t("common.error")).trim();
     Err(format!("{}: {}", program.display(), last.chars().take(300).collect::<String>()))
 }
 
-/// The Bridge 3 folder and a Python that runs it - or why not (German). Remembers the result for the dashboard.
+/// The Bridge 3 folder and a Python that runs it - or why not. Remembers the result for the dashboard.
 async fn ready(app: &App) -> Result<(PathBuf, PathBuf, Vec<String>), String> {
     let (code_dir, python) = {
         let config = app.config.lock().await;
         (config.bridge3.code_dir.clone(), config.bridge3.python.clone())
     };
     let result = async {
-        let code_dir = PathBuf::from(code_dir.ok_or("Erst den Bridge-3-Ordner einstellen.")?);
+        let code_dir = PathBuf::from(code_dir.ok_or(texts::t("b3.set_first"))?);
         if let Some(problem) = code_dir_problem(&code_dir) {
             return Err(problem);
         }
@@ -138,10 +137,7 @@ async fn ready(app: &App) -> Result<(PathBuf, PathBuf, Vec<String>), String> {
                 Err(error) => errors.push(error),
             }
         }
-        Err(format!(
-            "Kein Python kann Bridge 3 starten (fehlen Pakete? pip install -r requirements.txt im Bridge-3-Ordner): {}",
-            errors.join(" · ")
-        ))
+        Err(texts::fill("b3.no_python", &[("errors", &errors.join(" · "))]))
     }
     .await;
     app.bridge3.set(result.as_ref().map(|(_, program, pre)| shown(program, pre)).map_err(Clone::clone));
@@ -166,7 +162,7 @@ pub async fn start(app: &App, id: &str) -> Result<Value, String> {
     let (code_dir, python, pre) = ready(app).await?;
     let (server, url) = {
         let config = app.config.lock().await;
-        let server = config.bridge3.server(id).cloned().ok_or("Diesen Bridge-3-Server gibt es nicht (mehr).")?;
+        let server = config.bridge3.server(id).cloned().ok_or(texts::t("b3.no_server"))?;
         let url = url_of(&config, &server);
         (server, url)
     };
@@ -199,7 +195,7 @@ pub async fn start(app: &App, id: &str) -> Result<Value, String> {
 /// Stops a server cleanly.
 pub async fn stop(app: &App, id: &str) -> Result<Value, String> {
     if app.config.lock().await.bridge3.server(id).is_none() {
-        return Err("Diesen Bridge-3-Server gibt es nicht (mehr).".into());
+        return Err(texts::t("b3.no_server").into());
     }
     app.supervisor.stop(&proc_id(id)).await;
     Ok(json!({"ok": true}))
@@ -280,7 +276,7 @@ pub async fn settings(app: &App, body: &Map<String, Value>) -> Result<Value, Str
 pub async fn add(app: &App, node: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let entry = entry_of(app, node).await?;
     if entry.role != NodeRole::Owner {
-        return Err("Bridge-3-Server legt der Owner an (auf dem PC mit dem Owner-Knoten).".into());
+        return Err(texts::t("b3.owner_only").into());
     }
     let id = text(body, "id").trim().to_ascii_lowercase();
     config::check_bridge3_id(&id)?;
@@ -290,10 +286,10 @@ pub async fn add(app: &App, node: &str, body: &Map<String, Value>) -> Result<Val
     let ui_port = app.port;
     save(app, |config| {
         if config.bridge3.server(&id).is_some() {
-            return Err(format!("Die Server-ID „{id}“ gibt es schon."));
+            return Err(texts::fill("b3.id_taken", &[("id", &id)]));
         }
         if config.bridge3.servers.len() >= config::MAX_BRIDGE3 {
-            return Err(format!("Höchstens {} Bridge-3-Server pro PC.", config::MAX_BRIDGE3));
+            return Err(texts::fill("b3.max", &[("max", &config::MAX_BRIDGE3.to_string())]));
         }
         let port = crate::ops::free_port(config, config::FIRST_BRIDGE3_PORT, false, &[ui_port]);
         let server = Bridge3Server {
@@ -324,10 +320,9 @@ pub async fn add(app: &App, node: &str, body: &Map<String, Value>) -> Result<Val
 /// `POST /api/bridge3/<id>/delete` `{"confirm": "<id>"}`: stops the server and removes it (its data was only in RAM).
 pub async fn delete(app: &App, id: &str, confirm: &str) -> Result<Value, String> {
     if confirm.trim() != id {
-        return Err(format!("Tippe {id} zum Bestätigen."));
+        return Err(texts::fill("b3.confirm", &[("id", id)]));
     }
-    let server =
-        app.config.lock().await.bridge3.server(id).cloned().ok_or("Diesen Bridge-3-Server gibt es nicht (mehr).")?;
+    let server = app.config.lock().await.bridge3.server(id).cloned().ok_or(texts::t("b3.no_server"))?;
     app.supervisor.stop(&proc_id(id)).await;
     save(app, |config| {
         config.bridge3.servers.retain(|s| s.id != id);
@@ -384,11 +379,11 @@ mod tests {
     fn folders_ids_and_pythons() -> Result<(), String> {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         assert!(code_dir_problem(Path::new("relativ")).is_some());
-        assert!(code_dir_problem(dir.path()).is_some_and(|p| p.contains("kein Bridge-3-Ordner")));
+        assert!(code_dir_problem(dir.path()).is_some_and(|p| p.contains("is not a Bridge 3 folder")));
         std::fs::create_dir_all(dir.path().join("bridge").join("server")).map_err(|e| e.to_string())?;
         std::fs::write(dir.path().join("main.py"), "").map_err(|e| e.to_string())?;
         std::fs::write(dir.path().join("bridge").join("__init__.py"), "").map_err(|e| e.to_string())?;
-        assert!(code_dir_problem(dir.path()).is_some_and(|p| p.contains("Server-Pfade")));
+        assert!(code_dir_problem(dir.path()).is_some_and(|p| p == texts::t("b3.too_old")));
         std::fs::write(dir.path().join("bridge").join("server").join("base_path.py"), "").map_err(|e| e.to_string())?;
         assert_eq!(code_dir_problem(dir.path()), None);
         assert_eq!(python_candidates(Some("/x/python"), dir.path()), vec![(PathBuf::from("/x/python"), Vec::new())]);

@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::config::{self, NodeEntry, NodeRole};
 use crate::ops::{self, entry_of};
+use crate::texts;
 use crate::{App, now_ms};
 
 /// First backup after the start.
@@ -73,7 +74,7 @@ pub fn status(app: &App, entry: &NodeEntry) -> Value {
 pub async fn backup_now(app: &App, id: &str, force: bool) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     if entry.role != NodeRole::Owner {
-        return Err("Nur der Owner-Knoten hat ein Backup".into());
+        return Err(texts::t("backup.owner_only").into());
     }
     let result =
         bridge_node_cli::backup::make(&app.node_dir(&entry), &settings(&entry), Some(&entry.local_url()), force).await;
@@ -113,31 +114,31 @@ pub async fn rounds(app: Arc<App>) {
 pub async fn restore(app: &App, body: &Map<String, Value>) -> Result<Value, String> {
     let words = Zeroizing::new(body.get("words").and_then(Value::as_str).unwrap_or_default().to_owned());
     if words.chars().count() > MAX_WORDS_CHARS {
-        return Err("Das sind keine 24 Wörter.".into());
+        return Err(texts::t("restore.not_words").into());
     }
     let normalized = Zeroizing::new(words.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase());
     let master = Mnemonic::parse(&normalized)
         .and_then(|words| words.to_identity())
-        .map_err(|_| "Das sind keine gültigen 24 Wörter (Prüfsumme).".to_owned())?;
+        .map_err(|_| texts::t("restore.bad_words").to_owned())?;
     let raw = body.get("address").and_then(Value::as_str).unwrap_or_default().trim();
     // A join link names its gateway; else the address itself.
     let address = match JoinLink::parse(raw) {
         Ok(link) if &link.net == master.id() => link.gateway,
-        Ok(_) => return Err("Dieser Link gehört zu einem anderen Netz als die Wörter.".into()),
+        Ok(_) => return Err(texts::t("restore.other_net").into()),
         Err(_) => raw.trim_end_matches('/').to_owned(),
     };
     if !(address.starts_with("https://") || address.starts_with("http://")) || address.len() > 512 {
-        return Err("Adresse: z. B. https://pc.tail1234.ts.net/bridge4/meinnetz oder ein Einladungslink".into());
+        return Err(texts::t("restore.bad_address").into());
     }
     let mut entry = {
         let config = app.config.lock().await;
         if config.nodes.len() >= config::MAX_NODES {
-            return Err(format!("Höchstens {} Knoten pro PC", config::MAX_NODES));
+            return Err(texts::fill("config.max_nodes", &[("max", &config::MAX_NODES.to_string())]));
         }
         let (listen, _) = ops::suggested_ports(&config);
         NodeEntry {
             id: ops::new_node_id(&config, &app.options.app_dir),
-            name: "Owner-Knoten".into(),
+            name: texts::t("node.owner_node").into(),
             net_name: String::new(),
             role: NodeRole::Owner,
             listen_port: listen,

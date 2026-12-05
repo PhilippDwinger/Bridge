@@ -11,7 +11,7 @@
 //! - **Reports**: `POST /v4/admin/reports` / `report` at the owner node (the log operator holds all of them), every
 //!   row checked strictly. A report triggers nothing by itself; the quick actions are the known tools, each after a
 //!   confirmation in the page: label 18+ (the name - and, for an app name, the app ID, so hosts stop serving it in a
-//!   network that forbids 18+), ban the app (365 days), revoke the name. "App sperren" only for an ID that is a known
+//!   network that forbids 18+), ban the app (365 days), revoke the name. "Ban the app" only for an ID that is a known
 //!   app (the target of an app name in the log, or an app key of the owner folder) - never for the network, a log
 //!   operator, witness, watcher, gateway or admin; the confirmation names the kind of the ID (review 9).
 //! - The text of a report is sealed to the log operator (docs/08 §6): the owner node opens it; a text sealed to another
@@ -31,6 +31,7 @@ use serde_json::{Map, Value, json};
 use crate::browser::{REASONS, reason_text};
 use crate::config::NodeEntry;
 use crate::ops::{admin_client, entry_of, patient, query_value};
+use crate::texts;
 use crate::{App, now_ms};
 
 /// Most names listed in the dashboard.
@@ -49,7 +50,7 @@ fn text<'a>(body: &'a Map<String, Value>, name: &str) -> &'a str {
 /// A reason for a log entry (0-200 characters, no control characters).
 fn reason_of(body: &Map<String, Value>) -> Result<String, String> {
     let reason = text(body, "reason").trim().to_owned();
-    check_text(&reason, 0, 200, false, "reason").map_err(|_| "Grund: höchstens 200 Zeichen".to_owned())?;
+    check_text(&reason, 0, 200, false, "reason").map_err(|_| texts::t("ban.reason_size").to_owned())?;
     Ok(reason)
 }
 
@@ -125,7 +126,7 @@ async fn owner_of(app: &App, id: &str) -> Result<(NodeEntry, AdminClient), Strin
 async fn state_of(app: &App, id: &str) -> Result<NetState, String> {
     let cache = app.poller.cache(id);
     let cache = cache.read().await;
-    cache.net.as_ref().map(|view| view.state.clone()).ok_or_else(|| "Der Owner-Knoten läuft noch nicht.".to_owned())
+    cache.net.as_ref().map(|view| view.state.clone()).ok_or_else(|| texts::t("ops.owner_not_running").to_owned())
 }
 
 /// Makes sure the operator's member key is a member with at least [`OPERATOR_LEVEL`]: admitted by the admin key if
@@ -148,17 +149,16 @@ pub(crate) async fn operator_ready(app: &App, entry: &NodeEntry, admin: &AdminCl
 pub async fn register_name(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let (entry, admin) = owner_of(app, id).await?;
     let name = text(body, "name").trim().to_ascii_lowercase();
-    check_name(&name)
-        .map_err(|_| "Name: 2-40 Zeichen a-z, 0-9 und -, nicht mit - beginnend oder endend, kein --".to_owned())?;
+    check_name(&name).map_err(|_| texts::t("names.bad_name").to_owned())?;
     let app_id = match text(body, "target") {
-        "app" => Some(Id::parse(text(body, "app")).map_err(|_| "Bitte eine App wählen.".to_owned())?),
+        "app" => Some(Id::parse(text(body, "app")).map_err(|_| texts::t("names.choose_app").to_owned())?),
         "node" | "member" => None,
-        _ => return Err("Ziel: eine App, der Owner-Knoten oder du als Betreiber".into()),
+        _ => return Err(texts::t("names.bad_target").into()),
     };
     let node = text(body, "target") == "node";
     let description = text(body, "description").trim().to_owned();
     check_text(&description, 0, 200, false, "description")
-        .map_err(|_| "Beschreibung: höchstens 200 Zeichen".to_owned())?;
+        .map_err(|_| texts::t("names.description_size").to_owned())?;
     let tags: Vec<String> = match body.get("tags") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(list)) if list.len() <= bridge_net::names::MAX_TAGS => list
@@ -166,17 +166,17 @@ pub async fn register_name(app: &App, id: &str, body: &Map<String, Value>) -> Re
             .map(|tag| tag.as_str().unwrap_or_default().trim().to_lowercase())
             .filter(|t| !t.is_empty())
             .collect(),
-        Some(_) => return Err("Schlagworte: höchstens 8".into()),
+        Some(_) => return Err(texts::t("names.tags_max").into()),
     };
     for tag in &tags {
         bridge_net::names::check_word(tag, 2, bridge_net::names::MAX_TAG_CHARS, "tag")
-            .map_err(|_| format!("Schlagwort „{tag}“: 2-24 Zeichen a-z, 0-9 und -"))?;
+            .map_err(|_| texts::fill("names.bad_tag", &[("tag", &tag.to_string())]))?;
     }
     let category = Category::parse(match text(body, "category") {
         "" => "general",
         other => other,
     })
-    .ok_or("Kategorie: general oder adult")?;
+    .ok_or(texts::t("names.category"))?;
     let days = match body.get("days") {
         None | Some(Value::Null) => 365,
         Some(value) => {
@@ -187,7 +187,7 @@ pub async fn register_name(app: &App, id: &str, body: &Map<String, Value>) -> Re
         let dir = app.node_dir(&entry);
         let keys = app_keys(&dir).await;
         if !keys.iter().any(|key| key["id"] == json!(app_id.as_str())) {
-            return Err("Diese App hat ihren Schlüssel nicht im Ordner des Owner-Knotens.".into());
+            return Err(texts::t("names.app_key_missing").into());
         }
     }
     if !node {
@@ -210,6 +210,7 @@ pub async fn register_name(app: &App, id: &str, body: &Map<String, Value>) -> Re
             }
             // A seal made just now may not count at the log operator yet; the node may be busy (RATE_LIMITED).
             Err(error)
+                // The first text is the one of bridge-node (names.rs), which is not in the catalog yet.
                 if (error.contains("Stufe des Inhabers reicht nicht") || error.contains("RATE_LIMITED"))
                     && tokio::time::Instant::now() < deadline =>
             {
@@ -224,7 +225,7 @@ pub async fn register_name(app: &App, id: &str, body: &Map<String, Value>) -> Re
 pub async fn revoke_name(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let (entry, _) = owner_of(app, id).await?;
     let name = text(body, "name").trim().to_owned();
-    check_name(&name).map_err(|_| "kein Name".to_owned())?;
+    check_name(&name).map_err(|_| texts::t("names.no_name").to_owned())?;
     let reason = reason_of(body)?;
     let (dir, url) = (app.node_dir(&entry), entry.local_url());
     let (who, index) = patient(|| names::revoke(&dir, &name, &reason, Some(&url))).await?;
@@ -263,24 +264,24 @@ pub fn id_kind(state: &NetState, id: &Id, app_keys: &[Id], now: i64) -> &'static
     }
 }
 
-/// The German name of an [`id_kind`].
+/// The name of an [`id_kind`].
 #[must_use]
 pub fn id_kind_text(kind: &str) -> &'static str {
     match kind {
-        "net" => "der Schlüssel des Netzes",
-        "operator" => "ein Log-Führer des Netzes",
-        "witness" => "ein Zeuge des Netzes",
-        "watcher" => "ein Wächter des Netzes",
-        "gateway" => "ein Empfänger (Gateway) des Netzes",
-        "admin" => "ein Admin des Netzes",
-        "app" => "eine App",
-        "node" => "ein Knoten",
-        "member" => "ein Mitglied",
-        _ => "eine unbekannte ID",
+        "net" => texts::t("id_kind.net"),
+        "operator" => texts::t("id_kind.operator"),
+        "witness" => texts::t("id_kind.witness"),
+        "watcher" => texts::t("id_kind.watcher"),
+        "gateway" => texts::t("id_kind.gateway"),
+        "admin" => texts::t("id_kind.admin"),
+        "app" => texts::t("id_kind.app"),
+        "node" => texts::t("id_kind.node"),
+        "member" => texts::t("id_kind.member"),
+        _ => texts::t("id_kind.unknown"),
     }
 }
 
-/// What the quick actions can do with a report's target. "App sperren" only for a known app (see [`id_kind`]).
+/// What the quick actions can do with a report's target. "Ban the app" only for a known app (see [`id_kind`]).
 fn target_view(state: &NetState, target: &LabelTarget, app_keys: &[Id], now: i64) -> Value {
     match target {
         LabelTarget::Name(name) => match state.name_info(name) {
@@ -367,7 +368,7 @@ pub async fn reports(app: &App, id: &str, query: &str) -> Result<Value, String> 
         "" | "open" => "open",
         "done" => "done",
         "all" => "all",
-        _ => return Err("status: open, done oder all".into()),
+        _ => return Err(texts::t("reports.bad_filter").into()),
     };
     let (entry, admin) = owner_of(app, id).await?;
     let state = state_of(app, id).await?;
@@ -382,11 +383,11 @@ pub async fn reports(app: &App, id: &str, query: &str) -> Result<Value, String> 
 pub async fn report_status(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let report = text(body, "id");
     if !report_id_ok(report) {
-        return Err("keine Meldungs-ID".into());
+        return Err(texts::t("reports.no_id").into());
     }
     let status = match text(body, "status") {
         status @ ("open" | "done") => status,
-        _ => return Err("Status: done oder open".into()),
+        _ => return Err(texts::t("reports.bad_status").into()),
     };
     let (_, admin) = owner_of(app, id).await?;
     patient(|| admin.report_status(report, status)).await?;
@@ -397,14 +398,14 @@ pub async fn report_status(app: &App, id: &str, body: &Map<String, Value>) -> Re
 /// a quick action on a report's target (see module docs); with `report`, that report is marked done afterwards.
 pub async fn report_action(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let target =
-        LabelTarget::parse(text(body, "target").trim()).map_err(|_| "Ziel: ein Name oder eine ID".to_owned())?;
+        LabelTarget::parse(text(body, "target").trim()).map_err(|_| texts::t("reports.bad_target").to_owned())?;
     let reason = match reason_of(body)? {
-        reason if reason.is_empty() => "Nach einer Meldung (BridgeControll)".to_owned(),
+        reason if reason.is_empty() => texts::t("reports.default_reason").to_owned(),
         reason => reason,
     };
     let report = body.get("report").and_then(Value::as_str);
     if report.is_some_and(|report| !report_id_ok(report)) {
-        return Err("keine Meldungs-ID".into());
+        return Err(texts::t("reports.no_id").into());
     }
     let (entry, admin) = owner_of(app, id).await?;
     // The owner node's log as it is now (the dashboard's view may be a round behind).
@@ -431,26 +432,22 @@ pub async fn report_action(app: &App, id: &str, body: &Map<String, Value>) -> Re
             let subject = match (&target, &info) {
                 (LabelTarget::Id(id), _) => id.clone(),
                 (LabelTarget::Name(_), Some(info)) if info.name.kind == NameKind::App => info.name.target.clone(),
-                _ => return Err("Das Ziel ist keine App (oder der Name gilt nicht mehr).".into()),
+                _ => return Err(texts::t("reports.not_app").into()),
             };
             // Only a known app - never a node, member or role of the network that happens to be reported (review 9).
             let keys = app_key_ids(&app.node_dir(&entry)).await;
             let kind = id_kind(&state, &subject, &keys, now_ms());
             if kind != "app" {
-                return Err(format!(
-                    "„App sperren“ gibt es nur für Apps - diese ID ist {}. Andere Identitäten sperrst du bewusst unter \
-                     „Mitglieder“.",
-                    id_kind_text(kind)
-                ));
+                return Err(texts::fill("reports.ban_only_apps", &[("kind", id_kind_text(kind))]));
             }
             patient(|| crate::ops::ban(app, &entry.id, subject.as_str(), 365, &reason)).await?
         }
         "revoke_name" => {
-            let info = info.ok_or("Das Ziel ist kein Name, der gerade gilt.")?;
+            let info = info.ok_or(texts::t("reports.not_name"))?;
             let (_, submitted) = patient(|| admin.revoke(RevokeTarget::Statement(info.hash), &reason)).await?;
             json!({"ok": true, "index": submitted.index})
         }
-        _ => return Err("Aktion: label_adult, ban_app oder revoke_name".into()),
+        _ => return Err(texts::t("reports.bad_action").into()),
     };
     if let Some(report) = report {
         patient(|| admin.report_status(report, "done")).await?;
@@ -464,7 +461,7 @@ pub async fn set_contact(app: &App, id: &str, body: &Map<String, Value>) -> Resu
     let contact = text(body, "contact").trim().to_owned();
     let count = contact.chars().count();
     if count == 0 || count > bridge_net::names::MAX_CONTACT_CHARS || contact.chars().any(char::is_control) {
-        return Err("Meldeweg: 1-200 Zeichen, z. B. eine E-Mail-Adresse".into());
+        return Err(texts::t("contact.size").into());
     }
     let (_, admin) = owner_of(app, id).await?;
     let (_, state) = patient(|| admin.load_state()).await?;
@@ -473,7 +470,7 @@ pub async fn set_contact(app: &App, id: &str, body: &Map<String, Value>) -> Resu
     let statement = admin.sign(&manifest, YEAR_MS)?;
     state
         .validate_candidate(&statement, now_ms())
-        .map_err(|e| format!("Der Log-Führer würde das neue Manifest ablehnen: {e}"))?;
+        .map_err(|e| texts::fill("contact.refused", &[("error", &e.to_string())]))?;
     let submitted = patient(|| admin.submit(&statement)).await?;
     Ok(json!({"ok": true, "version": manifest.version, "index": submitted.index}))
 }
@@ -510,7 +507,7 @@ mod tests {
     fn report_rows_are_checked() -> Result<(), String> {
         let state = state()?;
         let good = report_row(&row(), &state, &[], 0).ok_or("good row refused")?;
-        assert_eq!(good["reason_text"], "Phishing oder Betrug");
+        assert_eq!(good["reason_text"], "Phishing or fraud");
         assert_eq!(good["about"]["kind"], "name");
         assert_eq!(good["about"]["actions"]["revoke_name"], false, "no such name in the network");
         let app = Id::of_sign_key(&[5; 32]);
@@ -547,7 +544,7 @@ mod tests {
         Ok(())
     }
 
-    /// Review 9, finding 5: "App sperren" was offered for any reported ID - a gateway or the owner node could be banned
+    /// Review 9, finding 5: "Ban the app" was offered for any reported ID - a gateway or the owner node could be banned
     /// by mistake. Only known apps get it; the network's own roles never; every ID says what it is.
     #[test]
     fn ban_app_only_for_known_apps() -> Result<(), String> {
@@ -566,7 +563,7 @@ mod tests {
         // An app key of the owner folder is a known app - even if it is (also) listed as operator, the role wins.
         assert_eq!(view(&app, std::slice::from_ref(&app))["actions"]["ban_app"], json!(true));
         assert_eq!(view(&operator, std::slice::from_ref(&operator))["actions"]["ban_app"], json!(false));
-        assert_eq!(id_kind_text("gateway"), "ein Empfänger (Gateway) des Netzes");
+        assert_eq!(id_kind_text("gateway"), "a receiver (gateway) of the network");
         Ok(())
     }
 

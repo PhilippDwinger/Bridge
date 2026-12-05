@@ -41,6 +41,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
+use crate::texts;
 use crate::{App, api, assets, now_ms};
 
 /// Most connections at once.
@@ -282,11 +283,12 @@ impl Answer {
         Self::json(status, &json!({"error": text, "field": field}))
     }
 
-    fn page(status: u16, bytes: &'static [u8]) -> Self {
+    /// An HTML page with its text markers filled in (docs/03 §7a).
+    fn page(status: u16, bytes: &[u8]) -> Self {
         Self {
             status,
             content_type: "text/html; charset=utf-8",
-            body: Bytes::from_static(bytes),
+            body: Bytes::from(crate::texts::html(bytes)),
             headers: Vec::new(),
             cacheable: false,
             page: false,
@@ -294,10 +296,11 @@ impl Answer {
     }
 
     fn asset(asset: &'static assets::Asset) -> Self {
+        let html = asset.content_type.starts_with("text/html");
         Self {
             status: 200,
             content_type: asset.content_type,
-            body: Bytes::from_static(asset.bytes),
+            body: if html { Bytes::from(crate::texts::html(asset.bytes)) } else { Bytes::from_static(asset.bytes) },
             headers: Vec::new(),
             cacheable: asset.content_type.starts_with("font/"),
             page: false,
@@ -371,15 +374,18 @@ async fn checked(app: &App, request: Request<Incoming>) -> Answer {
     let host_ok = header(&request, "host")
         .is_some_and(|host| host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}"));
     if !host_ok {
-        return Answer::error(403, "Falscher Host");
+        return Answer::error(403, texts::t("http.bad_host"));
     }
     let method = request.method().clone();
     if method != Method::GET && method != Method::POST {
-        return Answer { headers: vec![("allow", "GET, POST".into())], ..Answer::error(405, "Methode nicht erlaubt") };
+        return Answer {
+            headers: vec![("allow", "GET, POST".into())],
+            ..Answer::error(405, texts::t("http.bad_method"))
+        };
     }
     let target = request.uri().path_and_query().map(|pq| pq.as_str().to_owned()).unwrap_or_default();
     if target.len() > MAX_TARGET {
-        return Answer::error(414, "Adresse zu lang");
+        return Answer::error(414, texts::t("http.url_too_long"));
     }
     let path = request.uri().path().to_owned();
     let query = request.uri().query().unwrap_or_default().to_owned();
@@ -398,11 +404,11 @@ async fn checked(app: &App, request: Request<Incoming>) -> Answer {
             (Some(nonce), Some(proof)) if app.auth.check_launch(nonce, proof) => Some(nonce.to_owned()),
             _ => None,
         };
-        let Some(nonce) = proven else { return Answer::error(401, "Nicht angemeldet") };
+        let Some(nonce) = proven else { return Answer::error(401, texts::t("page.not_logged_in")) };
         let login = format!("/login/{}", app.auth.new_login_code(now));
         return match app.auth.launch_answer(&nonce, &login) {
             Some(mac) => Answer::json(200, &json!({"login": login, "mac": mac})),
-            None => Answer::error(500, "interner Fehler"),
+            None => Answer::error(500, texts::t("http.internal")),
         };
     }
     let session = header(&request, "cookie")
@@ -412,20 +418,20 @@ async fn checked(app: &App, request: Request<Incoming>) -> Answer {
         if method == Method::GET && !path.starts_with("/api/") && assets::get(&path).is_some() {
             return Answer::page(401, unauthorized_page());
         }
-        return Answer::error(401, "Nicht angemeldet - BridgeControll neu öffnen");
+        return Answer::error(401, texts::t("http.not_logged_in"));
     }
     if method == Method::POST {
         let origin_ok = header(&request, "origin").is_some_and(|origin| {
             origin == format!("http://127.0.0.1:{port}") || origin == format!("http://localhost:{port}")
         });
         if !origin_ok {
-            return Answer::error(403, "Anfrage von einer fremden Seite abgelehnt");
+            return Answer::error(403, texts::t("http.foreign"));
         }
         let json = header(&request, "content-type").is_some_and(|kind| {
             kind.split(';').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"))
         });
         if !json {
-            return Answer::error(415, "Nur JSON");
+            return Answer::error(415, texts::t("http.json_only"));
         }
     }
     let body = match read_body(request).await {
@@ -439,16 +445,16 @@ async fn checked(app: &App, request: Request<Incoming>) -> Answer {
         Some(asset) if method == Method::GET && path == "/" => {
             // The start page carries the chosen colors (ADR 0017 Nachtrag 6) - no flash of the default ones.
             let theme = crate::appearance::load(&app.options.app_dir);
-            let body = Bytes::from(crate::appearance::page(asset.bytes, theme));
+            let body = Bytes::from(crate::appearance::page(&crate::texts::html(asset.bytes), theme));
             Answer { page: true, body, ..Answer::asset(asset) }
         }
         Some(asset) if method == Method::GET => Answer::asset(asset),
-        _ => Answer::error(404, "Nicht gefunden"),
+        _ => Answer::error(404, texts::t("common.not_found")),
     }
 }
 
 fn unauthorized_page() -> &'static [u8] {
-    assets::get("/ui/login.html").map_or(b"Nicht angemeldet".as_slice(), |asset| asset.bytes)
+    assets::get("/ui/login.html").map_or(texts::t("page.not_logged_in").as_bytes(), |asset| asset.bytes)
 }
 
 /// The answer to a good login link: sets the cookie and goes on to the start page from a page of this app. Not a
@@ -456,9 +462,9 @@ fn unauthorized_page() -> &'static [u8] {
 /// cookie is not sent along a redirect chain that a foreign page started - the start page would say "not logged
 /// in". A step that this page starts itself is same-site, so the cookie goes along (meta refresh: no inline script,
 /// the CSP stays as it is).
-pub const LOGIN_DONE_PAGE: &[u8] = b"<!doctype html>\n<html lang=\"de\"><head><meta charset=\"utf-8\">\
+pub const LOGIN_DONE_PAGE: &[u8] = b"<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
 <meta name=\"referrer\" content=\"no-referrer\">\n<meta http-equiv=\"refresh\" content=\"0;url=/\">\n\
-<title>BridgeControll</title></head>\n<body><a href=\"/\">BridgeControll \xC3\xB6ffnen</a></body></html>\n";
+<title>BridgeControll</title></head>\n<body><a href=\"/\">{{page.open_app}}</a></body></html>\n";
 
 /// Exchanges a one-time login code for the session cookie and goes to the start page.
 fn login(app: &App, code: &str, now: i64) -> Answer {
@@ -470,7 +476,7 @@ fn login(app: &App, code: &str, now: i64) -> Answer {
 
 /// The body, at most [`MAX_BODY_BYTES`], within 10 s.
 async fn read_body(request: Request<Incoming>) -> Result<Bytes, Answer> {
-    let too_large = || Answer::error(413, "Anfrage zu groß");
+    let too_large = || Answer::error(413, texts::t("http.too_large"));
     let declared = request
         .headers()
         .get("content-length")
@@ -483,7 +489,7 @@ async fn read_body(request: Request<Incoming>) -> Result<Bytes, Answer> {
     match tokio::time::timeout(Duration::from_secs(10), limited.collect()).await {
         Ok(Ok(collected)) => Ok(collected.to_bytes()),
         Ok(Err(_)) => Err(too_large()),
-        Err(_) => Err(Answer::error(408, "Anfrage zu langsam")),
+        Err(_) => Err(Answer::error(408, texts::t("http.too_slow"))),
     }
 }
 

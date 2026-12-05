@@ -40,6 +40,7 @@ use crate::config::{NodeEntry, NodeRole};
 use crate::ops::entry_of;
 use crate::status::NodeCache;
 use crate::supervisor::RunState;
+use crate::texts;
 use crate::{App, now_ms};
 
 /// Longest address typed into the address bar (`name.short`: 40 + 1 + 24).
@@ -61,54 +62,42 @@ const MAX_GATEWAYS: usize = 4;
 /// Timeout of one request to a node.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// German name of a report reason.
+/// The name of a report reason.
 #[must_use]
 pub fn reason_text(reason: &str) -> &'static str {
     match reason {
-        "illegal" => "Illegale Inhalte",
-        "phishing" => "Phishing oder Betrug",
-        "adult_unlabeled" => "18+ ohne Kennzeichnung",
-        "spam" => "Spam",
-        "other" => "Sonstiges",
-        _ => "Unbekannter Grund",
+        "illegal" => texts::t("report.illegal"),
+        "phishing" => texts::t("report.phishing"),
+        "adult_unlabeled" => texts::t("report.adult"),
+        "spam" => texts::t("report.spam"),
+        "other" => texts::t("report.other"),
+        _ => texts::t("report.unknown"),
     }
 }
 
-/// The German text of a warning code of `POST /v4/names/resolve` (docs/08 §7) - unknown codes get a general text.
+/// The text of a warning code of `POST /v4/names/resolve` (docs/08 §7) - unknown codes get a general text.
 #[must_use]
 pub fn warning_text(code: &str) -> &'static str {
     match code {
-        "owner_level_low" => {
-            "Der Inhaber ist neu in diesem Netz (Stufe unter 2) - kein Admin hat ihn versiegelt. Gib hier keine \
-             Passwörter oder Zahlungsdaten ein."
-        }
-        "no_contact" => {
-            "Dieses Netz hat keinen Meldeweg: Sein Betreiber hat nicht angegeben, wie man ihm Missbrauch meldet."
-        }
-        "adult" => "Inhalte ab 18 Jahren.",
-        "label_override" => {
-            "Die Admins des Netzes haben die Kategorie geändert - die Selbstauskunft des Inhabers stimmte nicht."
-        }
-        "app_unknown" => "Die App ist gerade nicht erreichbar: Dein Knoten hat keine gültige Version gefunden.",
-        "owner_mismatch" => {
-            "Die App gehört nicht dem Inhaber des Namens. BridgeControll öffnet sie nicht - das kann Betrug sein."
-        }
-        "card_unverified" => {
-            "Dieser Knoten hat kein Siegel: Seine Karte (Name, Adressen) ist nur seine eigene Angabe, kein Admin hat sie \
-             geprüft."
-        }
-        _ => "Dein Knoten meldet eine Warnung, die diese Version von BridgeControll nicht kennt.",
+        "owner_level_low" => texts::t("warning.owner_level_low"),
+        "no_contact" => texts::t("warning.no_contact"),
+        "adult" => texts::t("warning.adult"),
+        "label_override" => texts::t("warning.label_override"),
+        "app_unknown" => texts::t("warning.app_unknown"),
+        "owner_mismatch" => texts::t("warning.owner_mismatch"),
+        "card_unverified" => texts::t("warning.card_unverified"),
+        _ => texts::t("warning.unknown"),
     }
 }
 
-/// German text of a trust level (docs/02 §6).
+/// The text of a trust level (docs/02 §6).
 #[must_use]
 pub fn level_text(level: u8) -> &'static str {
     match level {
-        0 => "Stufe 0 · neu",
-        1 => "Stufe 1 · geprüft",
-        2 => "Stufe 2 · versiegelt",
-        _ => "Stufe 3 · vertraut",
+        0 => texts::t("level.0"),
+        1 => texts::t("level.1"),
+        2 => texts::t("level.2"),
+        _ => texts::t("level.3"),
     }
 }
 
@@ -150,19 +139,16 @@ pub async fn frame_origins(app: &App) -> Vec<String> {
 #[must_use]
 pub fn reader_blocker(app: &App, entry: &NodeEntry, cache: &NodeCache) -> Option<&'static str> {
     if entry.reader == ReaderAccess::Off {
-        return Some("Der Leser dieses Knotens ist aus (Einstellungen → Leser für den Bridge-Browser).");
+        return Some(texts::t("browser.reader_off"));
     }
     if reader_origin(entry).is_none() {
-        return Some(
-            "Dieser Knoten hat eine öffentliche Adresse, aber (noch) keinen eigenen Leser-Zugang für diesen PC - speichere \
-             seine Einstellungen einmal und starte ihn neu, dann bekommt er einen.",
-        );
+        return Some(texts::t("browser.reader_missing"));
     }
     if app.supervisor.status(&entry.id).state != RunState::Running || !cache.reachable {
-        return Some("Der Knoten läuft nicht - starte ihn auf der Startseite.");
+        return Some(texts::t("browser.node_off"));
     }
     if cache.net.is_none() {
-        return Some("Der Knoten lädt noch das Log seines Netzes.");
+        return Some(texts::t("browser.loading"));
     }
     None
 }
@@ -280,7 +266,7 @@ fn text<'a>(body: &'a Map<String, Value>, name: &str) -> &'a str {
 fn safe_of(body: &Map<String, Value>) -> Result<bool, String> {
     match body.get("safe") {
         None | Some(Value::Null) => Ok(true),
-        Some(value) => value.as_bool().ok_or_else(|| "Sicherer Modus: true oder false".to_owned()),
+        Some(value) => value.as_bool().ok_or_else(|| texts::t("browser.safe_bool").to_owned()),
     }
 }
 
@@ -291,7 +277,7 @@ async fn local_of(app: &App, node: &str) -> Result<Local, String> {
         .await
         .into_iter()
         .find(|local| local.entry.id == node)
-        .ok_or_else(|| "Dieser Knoten ist (noch) in keinem Netz.".to_owned())
+        .ok_or_else(|| texts::t("browser.no_net").to_owned())
 }
 
 /// What the address bar asked for: one network (the local node to use) or a choice between networks.
@@ -331,13 +317,10 @@ async fn pick(app: &App, short: Option<&str>, node: Option<&str>) -> Result<Pick
     }
     match nets.len() {
         0 => Err(match short {
-            Some(short) => format!(
-                "Kein Netz auf diesem PC hat den Kurznamen „{short}“. Adressen gelten nur in Netzen, denen dieser PC \
-                 beigetreten ist."
-            ),
-            None => "Dieser PC ist noch in keinem Netz - tritt erst einem bei.".to_owned(),
+            Some(short) => texts::fill("browser.no_short", &[("short", short)]),
+            None => texts::t("browser.pc_no_net").to_owned(),
         }),
-        1 => nets.into_values().next().map(|local| Pick::One(Box::new(local))).ok_or_else(|| "kein Netz".to_owned()),
+        1 => nets.into_values().next().map(|local| Pick::One(Box::new(local))).ok_or_else(|| texts::t("browser.none").to_owned()),
         _ => Ok(Pick::Choose(
             nets.values()
                 .map(|local| {
@@ -349,14 +332,12 @@ async fn pick(app: &App, short: Option<&str>, node: Option<&str>) -> Result<Pick
 }
 
 /// A POST to a node's name endpoint at its reader address (loopback, no proxy - so the node fetches app versions for
-/// this PC): the parsed answer, or a German error.
+/// this PC): the parsed answer, or an error text.
 async fn ask(local: &Local, path: &str, body: &Value) -> Result<Value, String> {
     let origin = reader_origin(&local.entry).unwrap_or_else(|| local.entry.local_url());
     let http = HttpClient::new(&origin, TIMEOUT).map_err(|e| e.to_string())?;
     let send = || async {
-        http.post(path, None, body.to_string().into_bytes())
-            .await
-            .map_err(|_| "Dein Knoten antwortet nicht - läuft er noch?".to_owned())
+        http.post(path, None, body.to_string().into_bytes()).await.map_err(|_| texts::t("browser.no_answer").to_owned())
     };
     let mut answer = send().await?;
     if answer.status == 429 {
@@ -365,17 +346,12 @@ async fn ask(local: &Local, path: &str, body: &Value) -> Result<Value, String> {
         answer = send().await?;
     }
     match answer.status {
-        200 => {
-            parse_strict(&answer.body, MAX_ANSWER_BYTES).map_err(|_| "Dein Knoten antwortet unverständlich.".to_owned())
-        }
-        404 => Err(format!(
-            "Gibt es in „{}“ nicht - oder der Name ist abgelaufen, gesperrt oder nicht für dieses Netz.",
-            local.net_name
-        )),
-        429 => Err("Zu viele Anfragen in kurzer Zeit - bitte kurz warten.".into()),
-        503 => Err("Dein Knoten lädt noch das Log seines Netzes - gleich noch einmal versuchen.".into()),
-        400 => Err("Eingabe ungültig.".into()),
-        status => Err(format!("Dein Knoten lehnt ab ({status}).")),
+        200 => parse_strict(&answer.body, MAX_ANSWER_BYTES).map_err(|_| texts::t("browser.garbled").to_owned()),
+        404 => Err(texts::fill("browser.not_found", &[("net", &local.net_name.to_string())])),
+        429 => Err(texts::t("browser.too_many").into()),
+        503 => Err(texts::t("browser.loading_retry").into()),
+        400 => Err(texts::t("browser.bad_input").into()),
+        status => Err(texts::fill("browser.refused", &[("status", &status.to_string())])),
     }
 }
 
@@ -438,70 +414,72 @@ pub struct AppView {
 const KNOWN_WARNINGS: [&str; 7] =
     ["owner_level_low", "no_contact", "adult", "label_override", "app_unknown", "owner_mismatch", "card_unverified"];
 
+/// A node's answer that is not as it should be (the field it is about).
+fn bad(what: &str) -> String {
+    texts::fill("browser.bad_answer", &[("what", what)])
+}
+
 fn field<'a>(object: &'a Map<String, Value>, name: &str) -> Result<&'a Value, String> {
-    object.get(name).ok_or_else(|| format!("Antwort des Knotens ohne {name}"))
+    object.get(name).ok_or_else(|| bad(name))
 }
 
 fn text_field(object: &Map<String, Value>, name: &str, max: usize, newline: bool) -> Result<String, String> {
-    let value = field(object, name)?.as_str().ok_or_else(|| format!("Antwort des Knotens: {name} ist kein Text"))?;
-    check_text(value, 0, max, newline, name).map_err(|_| format!("Antwort des Knotens: {name} ungültig"))?;
+    let value = field(object, name)?.as_str().ok_or_else(|| bad(name))?;
+    check_text(value, 0, max, newline, name).map_err(|_| bad(name))?;
     Ok(value.to_owned())
 }
 
 fn id_field(object: &Map<String, Value>, name: &str) -> Result<Id, String> {
-    Id::parse(field(object, name)?.as_str().unwrap_or_default()).map_err(|_| format!("Antwort des Knotens: {name}"))
+    Id::parse(field(object, name)?.as_str().unwrap_or_default()).map_err(|_| bad(name))
 }
 
 fn category_field(value: &Value, name: &str) -> Result<Option<Category>, String> {
     match value {
         Value::Null => Ok(None),
-        Value::String(text) => Category::parse(text).map(Some).ok_or_else(|| format!("Antwort des Knotens: {name}")),
-        _ => Err(format!("Antwort des Knotens: {name}")),
+        Value::String(text) => Category::parse(text).map(Some).ok_or_else(|| bad(name)),
+        _ => Err(bad(name)),
     }
 }
 
 impl NameView {
     /// Checks a name of a node's answer for the network `net` (fail closed: anything off is an error).
     pub fn from_node(value: &Value, net: &Id) -> Result<Self, String> {
-        let object = value.as_object().ok_or("Antwort des Knotens ist kein Objekt")?;
+        let object = value.as_object().ok_or_else(|| bad("JSON object"))?;
         let name = text_field(object, "name", 40, false)?;
-        check_name(&name).map_err(|_| "Antwort des Knotens: name".to_owned())?;
+        check_name(&name).map_err(|_| bad("name"))?;
         if id_field(object, "net")? != *net {
-            return Err("Antwort des Knotens gehört zu einem anderen Netz.".into());
+            return Err(texts::t("browser.other_net").into());
         }
-        let kind =
-            NameKind::parse(field(object, "kind")?.as_str().unwrap_or_default()).ok_or("Antwort des Knotens: kind")?;
+        let kind = NameKind::parse(field(object, "kind")?.as_str().unwrap_or_default()).ok_or_else(|| bad("kind"))?;
         let target = id_field(object, "target")?;
         let owner = id_field(object, "owner")?;
         let description = text_field(object, "description", 200, false)?;
-        let tags_value = field(object, "tags")?.as_array().ok_or("Antwort des Knotens: tags")?;
+        let tags_value = field(object, "tags")?.as_array().ok_or_else(|| bad("tags"))?;
         if tags_value.len() > bridge_net::names::MAX_TAGS {
-            return Err("Antwort des Knotens: zu viele tags".into());
+            return Err(bad("tags"));
         }
         let mut tags = Vec::with_capacity(tags_value.len());
         for tag in tags_value {
             let tag = tag.as_str().unwrap_or_default();
-            check_word(tag, 2, bridge_net::names::MAX_TAG_CHARS, "tag").map_err(|_| "Antwort des Knotens: tag")?;
+            check_word(tag, 2, bridge_net::names::MAX_TAG_CHARS, "tag").map_err(|_| bad("tag"))?;
             tags.push(tag.to_owned());
         }
-        let category =
-            category_field(field(object, "category")?, "category")?.ok_or("Antwort des Knotens: category")?;
-        let declared =
-            category_field(field(object, "declared")?, "declared")?.ok_or("Antwort des Knotens: declared")?;
-        let expires = field(object, "expires")?.as_i64().ok_or("Antwort des Knotens: expires")?;
-        let safety = field(object, "safety")?.as_object().ok_or("Antwort des Knotens: safety")?;
+        let category = category_field(field(object, "category")?, "category")?.ok_or_else(|| bad("category"))?;
+        let declared = category_field(field(object, "declared")?, "declared")?.ok_or_else(|| bad("declared"))?;
+        let expires = field(object, "expires")?.as_i64().ok_or_else(|| bad("expires"))?;
+        let safety = field(object, "safety")?.as_object().ok_or_else(|| bad("safety"))?;
         let owner_level = field(safety, "owner_level")?
             .as_u64()
             .and_then(|level| u8::try_from(level).ok())
             .filter(|level| *level <= 3)
-            .ok_or("Antwort des Knotens: owner_level")?;
-        let flag = |name: &str| field(safety, name).and_then(|v| v.as_bool().ok_or(format!("Antwort: {name}")));
-        let labels = field(safety, "labels")?.as_object().ok_or("Antwort des Knotens: labels")?;
+            .ok_or_else(|| bad("owner_level"))?;
+        let flag = |name: &str| field(safety, name).and_then(|v| v.as_bool().ok_or_else(|| bad(name)));
+        let labels = field(safety, "labels")?.as_object().ok_or_else(|| bad("labels"))?;
         let label_name = category_field(labels.get("name").unwrap_or(&Value::Null), "labels.name")?;
         let label_target = category_field(labels.get("target").unwrap_or(&Value::Null), "labels.target")?;
         let adult_policy = AdultPolicy::parse(field(safety, "adult_policy")?.as_str().unwrap_or_default())
-            .ok_or("Antwort des Knotens: adult_policy")?;
-        let list = field(safety, "warnings")?.as_array().ok_or("Antwort des Knotens: warnings")?;
+            .ok_or_else(|| bad("adult_policy"))?;
+        let list = field(safety, "warnings")?.as_array().ok_or_else(|| bad("warnings"))?;
         let mut warnings: Vec<String> = Vec::new();
         for code in list.iter().take(16) {
             let code = code.as_str().unwrap_or_default();
@@ -515,11 +493,11 @@ impl NameView {
             Some(Value::Object(app)) => Some(AppView {
                 name: text_field(app, "name", bridge_core::app::MAX_APP_NAME_CHARS, false)?,
                 description: text_field(app, "description", 500, true)?,
-                version: field(app, "version")?.as_u64().ok_or("Antwort des Knotens: app.version")?,
-                owner_matches: field(app, "owner_matches")?.as_bool().ok_or("Antwort des Knotens: owner_matches")?,
+                version: field(app, "version")?.as_u64().ok_or_else(|| bad("app.version"))?,
+                owner_matches: field(app, "owner_matches")?.as_bool().ok_or_else(|| bad("owner_matches"))?,
                 hosts: app.get("hosts").and_then(Value::as_array).map_or(0, Vec::len),
             }),
-            Some(_) => return Err("Antwort des Knotens: app".into()),
+            Some(_) => return Err(bad("app")),
         };
         // `open` counts only as exactly the path of this app, for an app name whose app names the same owner.
         let expected = format!("/app/{target}/");
@@ -584,10 +562,8 @@ fn resolved_value(view: &NameView, local: &Local, safe: bool) -> Value {
     let mut gate: Option<&str> = None;
     if view.kind != NameKind::App {
         blocked = Some(match view.kind {
-            NameKind::Node => {
-                "Dieser Name steht für einen Knoten des Netzes, nicht für eine App - hier gibt es nichts zu öffnen."
-            }
-            _ => "Dieser Name steht für ein Mitglied des Netzes, nicht für eine App - hier gibt es nichts zu öffnen.",
+            NameKind::Node => texts::t("browser.name_node"),
+            _ => texts::t("browser.name_member"),
         });
     } else if view.warnings.iter().any(|code| code == "owner_mismatch") {
         blocked = Some(warning_text("owner_mismatch"));
@@ -596,12 +572,9 @@ fn resolved_value(view: &NameView, local: &Local, safe: bool) -> Value {
     }
     if view.category == Category::Adult {
         if local.adult != AdultPolicy::Allowed || view.adult_policy != AdultPolicy::Allowed {
-            blocked = Some("Inhalte ab 18 sind in diesem Netz nicht erlaubt - BridgeControll öffnet sie nicht.");
+            blocked = Some(texts::t("browser.adult_forbidden"));
         } else if safe {
-            blocked = Some(
-                "Sicherer Modus ist an: Inhalte ab 18 werden nicht geöffnet. Schalte ihn aus, wenn du volljährig bist und \
-                 die Seite sehen willst.",
-            );
+            blocked = Some(texts::t("browser.adult_safe"));
         } else if blocked.is_none() {
             gate = Some("adult");
         }
@@ -667,7 +640,7 @@ fn resolved_value(view: &NameView, local: &Local, safe: bool) -> Value {
 pub async fn resolve(app: &App, body: &Map<String, Value>) -> Result<Value, String> {
     let address = text(body, "address").trim().to_ascii_lowercase();
     if address.is_empty() || address.chars().count() > MAX_ADDRESS_CHARS {
-        return Err("Adresse eingeben, z. B. shop.meinnetz".into());
+        return Err(texts::t("browser.enter_address").into());
     }
     let safe = safe_of(body)?;
     let node = body.get("node").and_then(Value::as_str);
@@ -676,11 +649,7 @@ pub async fn resolve(app: &App, body: &Map<String, Value>) -> Result<Value, Stri
     }
     let (name, short) = split_address(&address);
     if check_name(name).is_err() || short.is_some_and(|short| bridge_net::names::check_short(short).is_err()) {
-        return Err(
-            "Keine gültige Adresse: Namen haben 2-40 Zeichen a-z, 0-9 und -, dazu der Kurzname des Netzes - z. B. \
-             shop.meinnetz"
-                .into(),
-        );
+        return Err(texts::t("browser.bad_address").into());
     }
     let local = match pick(app, short, node).await? {
         Pick::One(local) => local,
@@ -699,11 +668,11 @@ pub async fn search(app: &App, body: &Map<String, Value>) -> Result<Value, Strin
     let local = local_of(app, text(body, "node")).await?;
     let query = text(body, "q").trim().to_lowercase();
     if query.is_empty() || query.chars().count() > MAX_QUERY_CHARS || query.chars().any(char::is_control) {
-        return Err("Suche: 1-64 Zeichen".into());
+        return Err(texts::t("browser.search_size").into());
     }
     let safe = safe_of(body)?;
     let answer = ask(&local, "/v4/names/search", &json!({"q": query, "safe": safe, "max": SEARCH_RESULTS})).await?;
-    let list = answer.get("results").and_then(Value::as_array).ok_or("Antwort des Knotens ohne results")?;
+    let list = answer.get("results").and_then(Value::as_array).ok_or_else(|| bad("results"))?;
     let mut results = Vec::new();
     for item in list.iter().take(usize::try_from(SEARCH_RESULTS).unwrap_or(20)) {
         // One bad entry does not hide the others (it is left out).
@@ -717,15 +686,14 @@ pub async fn search(app: &App, body: &Map<String, Value>) -> Result<Value, Strin
 
 /// A report checked like the node checks it (docs/08 §6): target, reason, text.
 pub fn report_body(body: &Map<String, Value>) -> Result<Value, String> {
-    let target = LabelTarget::parse(text(body, "target").trim())
-        .map_err(|_| "Ziel der Meldung: ein Name (z. B. shop) oder eine ID".to_owned())?;
+    let target =
+        LabelTarget::parse(text(body, "target").trim()).map_err(|_| texts::t("report.bad_target").to_owned())?;
     let reason = text(body, "reason");
     if !REASONS.contains(&reason) {
-        return Err("Bitte einen Grund wählen.".into());
+        return Err(texts::t("report.reason_missing").into());
     }
     let message = text(body, "text").replace("\r\n", "\n");
-    check_text(&message, 0, MAX_REPORT_TEXT_CHARS, true, "text")
-        .map_err(|_| "Text: höchstens 500 Zeichen, keine Steuerzeichen".to_owned())?;
+    check_text(&message, 0, MAX_REPORT_TEXT_CHARS, true, "text").map_err(|_| texts::t("report.bad_text").to_owned())?;
     Ok(json!({"target": target.as_text(), "reason": reason, "text": message}))
 }
 
@@ -736,8 +704,8 @@ fn sealed_report(report: &Value, member: &Identity, state: &NetState, net: &Id) 
     let sealed = if text.is_empty() {
         Value::Null
     } else {
-        let operator = state.log_operators().first().ok_or("Das Netz hat keinen Log-Führer.")?;
-        let card = state.card_of(operator).ok_or("Der Log-Führer des Netzes hat keine Karte im Log.")?;
+        let operator = state.log_operators().first().ok_or(texts::t("report.no_leader"))?;
+        let card = state.card_of(operator).ok_or(texts::t("report.no_leader_card"))?;
         let address = Address { net, to: card, kind: Kind::Msg, iat: now_ms(), ttl: 7 * 24 * 3600 };
         let envelope = Envelope::seal(member, &address, text.as_bytes(), &mut OsRng).map_err(|e| e.to_string())?;
         parse_strict(&envelope.to_bytes().map_err(|e| e.to_string())?, 64 * 1024).map_err(|e| e.to_string())?
@@ -793,20 +761,17 @@ async fn login(dir: &std::path::Path, id: &Id, url: &str) -> Result<Client, Stri
     }
 }
 
-/// German text of a refused report.
+/// The text of a refused report.
 fn refused(status: u16, answer: &[u8]) -> String {
     let value = parse_strict(answer, 64 * 1024).unwrap_or(Value::Null);
     let code = value.get("error").and_then(Value::as_str).unwrap_or_default();
     match (status, code) {
-        (429, "RATE_LIMITED") => {
-            "Du hast heute schon 10 Meldungen abgegeben - mehr geht erst morgen wieder (Schutz vor Massen-Meldungen)."
-                .into()
-        }
-        (429, _) => "Der Knoten nimmt gerade keine Meldungen an - bitte später noch einmal.".into(),
-        (400, _) => "Die Meldung ist ungültig.".into(),
-        (403, "NOT_MEMBER") => "Der Mitglieds-Schlüssel dieses PCs ist kein Mitglied des Netzes.".into(),
-        (403, "BANNED") => "Der Mitglieds-Schlüssel dieses PCs ist in diesem Netz gesperrt.".into(),
-        (status, code) => format!("Meldung abgelehnt ({status} {code})."),
+        (429, "RATE_LIMITED") => texts::t("report.limit").into(),
+        (429, _) => texts::t("report.busy").into(),
+        (400, _) => texts::t("report.invalid").into(),
+        (403, "NOT_MEMBER") => texts::t("report.not_member").into(),
+        (403, "BANNED") => texts::t("report.banned").into(),
+        (status, code) => texts::fill("report.refused", &[("status", &status.to_string()), ("code", code)]),
     }
 }
 
@@ -818,7 +783,7 @@ pub async fn report(app: &App, id: &str, body: &Map<String, Value>) -> Result<Va
     let (net, net_name, contact, mode, state) = {
         let cache = app.poller.cache(id);
         let cache = cache.read().await;
-        let view = cache.net.as_ref().ok_or("Der Knoten lädt noch das Log seines Netzes.")?;
+        let view = cache.net.as_ref().ok_or(texts::t("browser.loading"))?;
         let manifest = view.state.manifest();
         (view.net.clone(), manifest.name.clone(), manifest.contact.clone(), manifest.join.mode, view.state.clone())
     };
@@ -826,9 +791,12 @@ pub async fn report(app: &App, id: &str, body: &Map<String, Value>) -> Result<Va
     let member_identity = member_key(&dir).await?;
     let member = member_identity.id().clone();
     let report = sealed_report(&report, &member_identity, &state, &net)?;
-    let direct = contact
-        .as_deref()
-        .map_or_else(|| " Dieses Netz hat leider keinen Meldeweg.".to_owned(), |c| format!(" Meldeweg: {c}"));
+    let direct = contact.as_deref().map_or_else(
+        || texts::t("report.no_contact").to_owned(),
+        |c| texts::fill("report.contact_line", &[("contact", c)]),
+    );
+    // Appended to a sentence.
+    let direct = format!(" {direct}");
     let gateways = gateways(app, &state, &net).await;
     let mut joined: Option<Client> = None;
     if !state.is_member(&member, now_ms()) {
@@ -836,30 +804,30 @@ pub async fn report(app: &App, id: &str, body: &Map<String, Value>) -> Result<Va
             let url = entry.local_url();
             crate::ops::patient(|| bridge_node_cli::apps::admit_owner(&dir, Some(&url))).await?;
         } else if mode == JoinMode::Open {
-            let (gateway, url) = gateways.first().cloned().ok_or("Kein Empfänger des Netzes erreichbar.")?;
+            let (gateway, url) = gateways.first().cloned().ok_or(texts::t("report.no_gateway"))?;
             // No join anchor (docs/06 §7): the gateway comes from the log this PC's node checked and is pinned by
             // `node`; a head of our own node could be ahead of that gateway's log and fail the join.
             let link =
                 JoinLink { net: net.clone(), gateway: url, code: None, node: Some(gateway), tls: None, head: None };
-            let client = Client::join(member_key(&dir).await?, &link.to_link())
-                .await
-                .map_err(|e| format!("Der Mitglieds-Schlüssel dieses PCs konnte nicht beitreten ({e}).{direct}"))?;
+            let client = Client::join(member_key(&dir).await?, &link.to_link()).await.map_err(|e| {
+                texts::fill("report.join_failed", &[("error", &e.to_string()), ("direct", &direct.to_string())])
+            })?;
             joined = Some(client);
         } else {
-            return Err(format!(
-                "Melden geht über ein Mitglied des Netzes - dieser PC ist in „{net_name}“ noch keins (dafür bräuchte er eine \
-                 eigene Einladung). Wende dich direkt an den Betreiber.{direct}"
+            return Err(texts::fill(
+                "report.not_member_here",
+                &[("net_name", &net_name.to_string()), ("direct", &direct.to_string())],
             ));
         }
     }
-    let mut last = format!("Kein Empfänger des Netzes erreichbar.{direct}");
+    let mut last = texts::fill("report.no_gateway_direct", &[("direct", &direct.to_string())]);
     for (gateway, url) in &gateways {
         let client = match joined.take() {
             Some(client) if client.node_card().is_some_and(|card| card.id() == gateway) => client,
             _ => match login(&dir, gateway, url).await {
                 Ok(client) => client,
                 Err(error) => {
-                    last = format!("Anmeldung beim Empfänger fehlgeschlagen: {error}");
+                    last = texts::fill("report.login_failed", &[("error", &error.to_string())]);
                     continue;
                 }
             },
@@ -872,14 +840,14 @@ pub async fn report(app: &App, id: &str, body: &Map<String, Value>) -> Result<Va
         let answer = match http.post("/v4/report", Some(token), request).await {
             Ok(answer) => answer,
             Err(_) => {
-                last = format!("Empfänger {} antwortet nicht.", short_id(gateway));
+                last = texts::fill("report.gateway_silent", &[("id", &short_id(gateway).to_string())]);
                 continue;
             }
         };
         if answer.status != 200 {
             return Err(refused(answer.status, &answer.body));
         }
-        let value = parse_strict(&answer.body, 64 * 1024).map_err(|_| "Antwort des Empfängers unverständlich")?;
+        let value = parse_strict(&answer.body, 64 * 1024).map_err(|_| bad("report"))?;
         let report_id = value.get("id").and_then(Value::as_str).filter(|id| id.len() == 43).unwrap_or_default();
         return Ok(json!({
             "ok": true,
@@ -1011,7 +979,7 @@ mod tests {
         for code in KNOWN_WARNINGS {
             assert!(!warning_text(code).is_empty() && warning_text(code) != warning_text("neu"), "{code}");
         }
-        assert_eq!(level_text(2), "Stufe 2 · versiegelt");
+        assert_eq!(level_text(2), "Level 2 · sealed");
         assert_eq!(fingerprint(&net()).chars().filter(|c| *c == ' ').count(), 4);
         let body = |value: Value| value.as_object().cloned().unwrap_or_default();
         let ok = report_body(&body(json!({"target": "shop", "reason": "phishing", "text": "Zeile 1\r\nZeile 2"})));

@@ -107,7 +107,7 @@ async fn upload_a_website_and_a_new_version() -> TestResult {
     // Löschen (docs/07 §10): gone in the whole network, the address free, the key gone - for good.
     let delete = format!("/api/nodes/{owner}/site-delete");
     let (status, refused) = app.post(&delete, &json!({"app": "x"})).await?;
-    assert!(status == 400 && refused.to_string().contains("App-ID"), "{status} {refused}");
+    assert!(status == 400 && refused.to_string().contains("app ID"), "{status} {refused}");
     let deleted = app.ok(&delete, &json!({"app": app_id})).await?;
     assert_eq!(deleted["names"], json!(["testseite"]));
     wait_for(30, "site gone", || async {
@@ -128,7 +128,7 @@ async fn upload_a_website_and_a_new_version() -> TestResult {
     })
     .await?;
     let (status, again) = app.post(&delete, &json!({"app": app_id})).await?;
-    assert!(status == 400 && again.to_string().contains("Schlüssel"), "{status} {again}");
+    assert!(status == 400 && again.to_string().contains("key"), "{status} {again}");
     let (status, _) = app.post(&publish, &json!({"folder": site.display().to_string(), "app": app_id})).await?;
     assert_eq!(status, 400, "no new version of a deleted app");
 
@@ -161,19 +161,19 @@ async fn refusals_change_nothing() -> TestResult {
     let good_path = good.display().to_string();
 
     let refused = [
-        (json!({"folder": with_key.display().to_string(), "name": "x"}), "Schlüssel"),
+        (json!({"folder": with_key.display().to_string(), "name": "x"}), "key file"),
         (json!({"folder": owner_dir.display().to_string(), "name": "x"}), "BridgeControll"),
         (json!({"folder": app.dir.path().display().to_string(), "name": "x"}), "BridgeControll"),
-        (json!({"folder": "gut", "name": "x"}), "ganzen Pfad"),
-        (json!({"folder": "", "name": "x"}), "Ordner"),
-        (json!({"folder": sites.path().join("fehlt").display().to_string(), "name": "x"}), "gibt es nicht"),
-        (json!({"folder": good_path, "name": ""}), "Name der Website"),
-        (json!({"folder": good_path, "name": "x".repeat(65)}), "Name der Website"),
-        (json!({"folder": good_path, "name": "x", "address": "Shop!"}), "Adresse"),
-        (json!({"folder": good_path, "name": "x", "entry": "../geheim.txt"}), "Startdatei"),
-        (json!({"folder": good_path, "name": "x", "description": "zwei\nZeilen"}), "Beschreibung"),
-        (json!({"folder": good_path, "app": "kaputt"}), "App-ID"),
-        (json!({"folder": good_path, "app": bridge_core::Id::of_sign_key(&[7; 32]).as_str()}), "Schlüssel nicht"),
+        (json!({"folder": "gut", "name": "x"}), "full path"),
+        (json!({"folder": "", "name": "x"}), "folder"),
+        (json!({"folder": sites.path().join("fehlt").display().to_string(), "name": "x"}), "does not exist"),
+        (json!({"folder": good_path, "name": ""}), "Name of the website"),
+        (json!({"folder": good_path, "name": "x".repeat(65)}), "Name of the website"),
+        (json!({"folder": good_path, "name": "x", "address": "Shop!"}), "Address"),
+        (json!({"folder": good_path, "name": "x", "entry": "../geheim.txt"}), "Start file"),
+        (json!({"folder": good_path, "name": "x", "description": "zwei\nZeilen"}), "Description"),
+        (json!({"folder": good_path, "app": "kaputt"}), "app ID"),
+        (json!({"folder": good_path, "app": bridge_core::Id::of_sign_key(&[7; 32]).as_str()}), "does not have its key"),
     ];
     for (body, why) in refused {
         let (status, answer) = app.post(&publish, &body).await?;
@@ -190,7 +190,7 @@ async fn refusals_change_nothing() -> TestResult {
     let member = app.join(&link, "laptop").await?;
     let (status, answer) = app.post(&format!("/api/nodes/{member}/site-check"), &json!({"folder": good_path})).await?;
     assert_eq!(status, 400);
-    assert!(answer["error"].as_str().is_some_and(|e| e.contains("Owner")), "{answer}");
+    assert!(answer["error"].as_str().is_some_and(|e| e.contains("owner")), "{answer}");
     let (status, _) = app.post("/api/nodes/zzzzzzzz/site-publish", &json!({"folder": good_path, "name": "x"})).await?;
     assert_eq!(status, 404);
     app.shutdown().await;

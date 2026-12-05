@@ -29,6 +29,7 @@ use zeroize::Zeroizing;
 
 use crate::http::{Answer, Call, MAX_BODY_BYTES};
 use crate::ops::{self, JoinRequest, Reach, SealRequest};
+use crate::texts;
 use crate::{App, browser, config, logfile, moderation, now_ms, qr};
 
 /// Routes one API call.
@@ -36,7 +37,7 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
     let rest = call.path.strip_prefix("/api/").unwrap_or_default();
     let parts: Vec<&str> = rest.split('/').collect();
     if parts.len() > 3 {
-        return Answer::error(404, "Nicht gefunden");
+        return Answer::error(404, texts::t("common.not_found"));
     }
     if call.method == Method::GET {
         return match parts.as_slice() {
@@ -53,7 +54,7 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
             ["nodes", id, "reports"] if config::check_id(id).is_ok() => {
                 result(moderation::reports(app, id, call.query).await)
             }
-            _ => Answer::error(404, "Nicht gefunden"),
+            _ => Answer::error(404, texts::t("common.not_found")),
         };
     }
     let body = match body(call.body) {
@@ -67,7 +68,7 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
             "start" => result(crate::bridge3::start(app, id).await),
             "stop" => result(crate::bridge3::stop(app, id).await),
             "delete" => result(crate::bridge3::delete(app, id, text(&body, "confirm")).await),
-            _ => Answer::error(404, "Nicht gefunden"),
+            _ => Answer::error(404, texts::t("common.not_found")),
         },
         ["wizard", step] => wizard(app, step, &body).await,
         ["browser", "resolve"] => result(browser::resolve(app, &body).await),
@@ -84,7 +85,7 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
             (None, Some(theme)) => {
                 result(crate::appearance::save(&app.options.app_dir, theme.as_str().unwrap_or_default()))
             }
-            _ => Answer::error(400, "login_autostart oder theme"),
+            _ => Answer::error(400, texts::t("api.settings_fields")),
         },
         ["startmenu"] => result(ops::set_startmenu(app).await),
         ["restore"] => result(crate::backup::restore(app, &body).await),
@@ -92,14 +93,14 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
         ["update", "install"] => result(crate::update::install(app, false).await),
         ["update", "auto"] => match body.get("on").and_then(Value::as_bool) {
             Some(on) => result(crate::update::set_auto(app, on)),
-            None => Answer::error(400, "on fehlt"),
+            None => Answer::error(400, texts::t("api.on_missing")),
         },
         ["quit"] => {
             app.quit.notify_waiters();
             app.quit.notify_one();
             Answer::json(200, &json!({"ok": true}))
         }
-        _ => Answer::error(404, "Nicht gefunden"),
+        _ => Answer::error(404, texts::t("common.not_found")),
     }
 }
 
@@ -117,7 +118,7 @@ fn body(bytes: &[u8]) -> Result<Map<String, Value>, Answer> {
     }
     match parse_strict(bytes, MAX_BODY_BYTES) {
         Ok(Value::Object(object)) => Ok(object),
-        _ => Err(Answer::error(400, "Ungültiges JSON")),
+        _ => Err(Answer::error(400, texts::t("api.bad_json"))),
     }
 }
 
@@ -128,13 +129,16 @@ fn text<'a>(body: &'a Map<String, Value>, name: &str) -> &'a str {
 fn number(body: &Map<String, Value>, name: &str, default: u32) -> Result<u32, String> {
     match body.get(name) {
         None | Some(Value::Null) => Ok(default),
-        Some(value) => value.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or(format!("{name}: eine Zahl")),
+        Some(value) => value
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| texts::fill("api.number", &[("name", name)])),
     }
 }
 
 fn log(app: &App, id: &str, query: &str) -> Answer {
     if config::check_id(id).is_err() {
-        return Answer::error(404, "Nicht gefunden");
+        return Answer::error(404, texts::t("common.not_found"));
     }
     log_of(app, id, query)
 }
@@ -147,7 +151,7 @@ fn log_of(app: &App, id: &str, query: &str) -> Answer {
 
 async fn node_action(app: &App, id: &str, action: &str, body: &Map<String, Value>) -> Answer {
     if config::check_id(id).is_err() {
-        return Answer::error(404, "Nicht gefunden");
+        return Answer::error(404, texts::t("common.not_found"));
     }
     match action {
         "start" => {
@@ -157,7 +161,7 @@ async fn node_action(app: &App, id: &str, action: &str, body: &Map<String, Value
                     app.start_node(&entry);
                     Answer::json(200, &json!({"ok": true}))
                 }
-                None => Answer::error(404, "Diesen Knoten gibt es nicht (mehr)."),
+                None => Answer::error(404, texts::t("api.no_node")),
             }
         }
         "stop" => {
@@ -190,7 +194,7 @@ async fn node_action(app: &App, id: &str, action: &str, body: &Map<String, Value
         },
         "public-web" => match body.get("on").and_then(Value::as_bool) {
             Some(on) => result(crate::public::set_web(app, id, on).await),
-            None => Answer::error(400, "on: true oder false"),
+            None => Answer::error(400, texts::t("api.on_bool")),
         },
         "public-off" => result(crate::public::make_private(app, id).await),
         "login-on" => result(crate::public::login_on(app, id).await),
@@ -206,7 +210,7 @@ async fn node_action(app: &App, id: &str, action: &str, body: &Map<String, Value
         "template-load" => result(crate::templates::load(app, id, body).await),
         "site-entries" => result(crate::templates::entries(app, id, body).await),
         "site-entry-remove" => result(crate::templates::remove_entry(app, id, body).await),
-        _ => Answer::error(404, "Nicht gefunden"),
+        _ => Answer::error(404, texts::t("common.not_found")),
     }
 }
 
@@ -219,7 +223,7 @@ fn optional_port(body: &Map<String, Value>) -> Result<Option<u16>, String> {
             .and_then(|port| u16::try_from(port).ok())
             .filter(|port| config::FUNNEL_PORTS.contains(port))
             .map(Some)
-            .ok_or_else(|| "Funnel-Port: 443, 8443 oder 10000".to_owned()),
+            .ok_or_else(|| texts::t("api.funnel_port").to_owned()),
     }
 }
 
@@ -263,14 +267,14 @@ async fn wizard(app: &App, step: &str, body: &Map<String, Value>) -> Answer {
         }
         "start" => {
             let name = text(body, "name").trim().to_owned();
-            if let Err(error) = config::check_name(&name, "Name des Netzes") {
+            if let Err(error) = config::check_name(&name, texts::t("wizard.name")) {
                 return Answer::field_error(400, "name", &error);
             }
             let mode = match text(body, "template") {
                 "open" => JoinMode::Open,
                 "invite" => JoinMode::Invite,
                 "closed" => JoinMode::Closed,
-                _ => return Answer::error(400, "Art: open, invite oder closed"),
+                _ => return Answer::error(400, texts::t("api.kind")),
             };
             // The operator's rules first (docs/08 §2) - no words are made for a network that could not be created.
             let options = match crate::wizard::net_options(
@@ -354,7 +358,7 @@ async fn wizard(app: &App, step: &str, body: &Map<String, Value>) -> Answer {
             app.wizards.cancel(id);
             Answer::json(200, &json!({"ok": true}))
         }
-        _ => Answer::error(404, "Nicht gefunden"),
+        _ => Answer::error(404, texts::t("common.not_found")),
     }
 }
 
@@ -367,7 +371,7 @@ fn words_answer(id: &str, words: &str, quiz: [usize; 3]) -> Result<Zeroizing<Vec
     );
     for (index, word) in words.split(' ').enumerate() {
         if word.is_empty() || !word.bytes().all(|byte| byte.is_ascii_lowercase()) {
-            return Err("interner Fehler: unerwartetes Wort".into());
+            return Err(texts::t("api.internal_word").into());
         }
         if index > 0 {
             out.push(b',');

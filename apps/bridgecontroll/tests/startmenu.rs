@@ -34,7 +34,7 @@ async fn without_a_place_nothing_is_touched() -> TestResult {
     assert_eq!(overview["startmenu"], json!({"supported": false, "exists": false}));
     let (status, answer) = app.post("/api/startmenu", &json!({})).await?;
     assert_eq!(status, 400);
-    assert!(answer["error"].as_str().is_some_and(|e| e.contains("Startmenü")), "{answer}");
+    assert!(answer["error"].as_str().is_some_and(|e| e.contains("start menu")), "{answer}");
     app.shutdown().await;
     Ok(())
 }

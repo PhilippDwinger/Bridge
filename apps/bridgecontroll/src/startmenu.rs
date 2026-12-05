@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 
+use crate::texts;
+
 /// Name of the entry (what the search finds).
 pub const ENTRY_NAME: &str = "BridgeControll";
 /// The Bridge 3 desktop shortcut gets this name.
@@ -61,9 +63,9 @@ pub fn exists(dir: &Path) -> bool {
 
 /// A path as a single-quoted PowerShell string (`'` doubled); control characters are refused.
 pub fn ps_quote(path: &Path) -> Result<String, String> {
-    let text = path.to_str().ok_or("Pfad ist kein gültiger Text")?;
+    let text = path.to_str().ok_or(texts::t("startmenu.path_text"))?;
     if text.is_empty() || text.chars().any(char::is_control) || !path.is_absolute() {
-        return Err(format!("Pfad {text:?} eignet sich nicht für den Startmenü-Eintrag"));
+        return Err(texts::fill("startmenu.bad_path", &[("path", &format!("{:?}", text))]));
     }
     Ok(format!("'{}'", text.replace('\'', "''")))
 }
@@ -74,7 +76,7 @@ pub fn windows_script(menu: &Path, exe: &Path, icon: &Path, rename_old: bool) ->
     let link = ps_quote(&entry_path(menu))?;
     let menu_dir = ps_quote(menu)?;
     let target = ps_quote(exe)?;
-    let work = ps_quote(exe.parent().ok_or("Programm ohne Ordner")?)?;
+    let work = ps_quote(exe.parent().ok_or(texts::t("startmenu.no_folder"))?)?;
     let icon = ps_quote(icon)?;
     let mut script = format!(
         "$ErrorActionPreference = 'Stop'\n\
@@ -111,10 +113,10 @@ pub fn encoded(script: &str) -> String {
 /// The XDG entry for Linux desktops.
 pub fn xdg_entry(exe: &Path, icon: &Path) -> Result<String, String> {
     let text = |path: &Path| {
-        let text = path.to_str().ok_or("Pfad ist kein gültiger Text")?.to_owned();
+        let text = path.to_str().ok_or(texts::t("startmenu.path_text"))?.to_owned();
         let bad = |c: char| c == '"' || c == '`' || c == '$' || c == '\\' || c == '%' || c.is_control();
         if text.is_empty() || text.chars().any(bad) || !path.is_absolute() {
-            return Err(format!("Pfad {text:?} eignet sich nicht für den Startmenü-Eintrag"));
+            return Err(texts::fill("startmenu.bad_path", &[("path", &format!("{:?}", text))]));
         }
         Ok::<_, String>(text)
     };
@@ -167,12 +169,15 @@ fn powershell(encoded: &str) -> Result<String, String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let output = command.output().map_err(|e| format!("PowerShell nicht startbar: {e}"))?;
+    let output = command.output().map_err(|e| texts::fill("startmenu.no_powershell", &[("error", &e.to_string())]))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
         let error = String::from_utf8_lossy(&output.stderr);
-        Err(format!("Startmenü-Eintrag nicht angelegt: {}", error.lines().next().unwrap_or("unbekannter Fehler")))
+        Err(texts::fill(
+            "startmenu.failed",
+            &[("error", error.lines().next().unwrap_or(texts::t("startmenu.unknown_error")))],
+        ))
     }
 }
 

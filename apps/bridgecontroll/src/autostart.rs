@@ -15,6 +15,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::texts;
+
 /// File name of the Windows entry.
 const WINDOWS_FILE: &str = "BridgeControll2.cmd";
 /// File name of the XDG entry.
@@ -57,7 +59,10 @@ pub fn set(dir: &Path, enabled: bool, exe: &Path, app_dir: Option<&Path>) -> Res
         return match std::fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(format!("Autostart-Eintrag {} nicht entfernbar: {error}", path.display())),
+            Err(error) => Err(texts::fill(
+                "autostart.remove_failed",
+                &[("path", &path.display().to_string()), ("error", &error.to_string())],
+            )),
         };
     }
     let content = entry_content(exe, app_dir)?;
@@ -90,10 +95,10 @@ fn windows_cmd(exe: &str, data: &str) -> String {
 /// A path as text that can sit between double quotes in a command line (no quotes, `%`, `$`, backticks, `\`-escapes
 /// on Unix or control characters).
 fn safe(path: &Path) -> Result<String, String> {
-    let text = path.to_str().ok_or("Pfad ist kein gültiger Text")?;
+    let text = path.to_str().ok_or(texts::t("autostart.path_text"))?;
     let bad = |c: char| c == '"' || c == '%' || c.is_control() || (!cfg!(windows) && matches!(c, '$' | '`' | '\\'));
     if text.is_empty() || text.chars().any(bad) || !path.is_absolute() {
-        return Err(format!("Pfad {text:?} eignet sich nicht für den Autostart"));
+        return Err(texts::fill("autostart.path_bad", &[("path", &format!("{text:?}"))]));
     }
     Ok(text.to_owned())
 }

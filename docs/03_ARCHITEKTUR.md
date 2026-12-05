@@ -120,6 +120,30 @@ Mehrere Anbieter → Auswahl nach Stufe, Ruf, Last (Erbe von BridgeAgent).
 | Qualität | cargo test, clippy (streng), rustfmt, `#![forbid(unsafe_code)]` in allen Abteilen, cargo-deny (Lizenzen/Sicherheitslücken der Abhängigkeiten), Fuzzing für Parser | |
 | CI | GitHub Actions: Tests auf Linux und Windows, Release-Programme für Windows/Linux/macOS | Paddy braucht keine Rust-Installation |
 
+## 7a. Sichtbare Texte: ein Text-Katalog je Programm (ADR 0034)
+- Alles, was der Nutzer sieht, ist **Englisch** (Gesamtplan). Doku bleibt Deutsch, Code und Kommentare Englisch.
+- Jedes Programm hat **einen** Katalog `texts/en.json`: ein flaches JSON-Objekt `Schlüssel → Text`. Schlüssel:
+  `bereich.was` (Kleinbuchstaben, Ziffern, `.`, `_`, `-`, höchstens 80 Zeichen), Text höchstens 2.000 Zeichen.
+- Platzhalter `{name}` (nur `[a-z_]`) werden beim Einsetzen ersetzt – immer als Text, nie als HTML (Oberfläche:
+  `textContent`). Unbekannte Platzhalter bleiben stehen.
+- Rust: `texts::t("schlüssel")` und `texts::fill("schlüssel", &[("name", wert)])`. Der Katalog ist ins Programm
+  eingebaut (`include_str!`), einmal gelesen und danach unveränderlich (Konstante, kein Zustand – S3).
+- Web-Oberfläche: Das Programm liefert denselben Katalog als `/ui/texts.js` (`window.BridgeTexts`, eingefroren) vor
+  `app.js`; dort `t('schlüssel', {name: wert})`.
+- Fehlt ein Schlüssel, erscheint der Schlüssel selbst (kein Absturz) und die Oberfläche meldet es in der Konsole.
+  Ein Test je Programm prüft: jeder benutzte Schlüssel steht im Katalog, jeder Katalog-Eintrag wird benutzt, gültige
+  Schlüssel und Platzhalter, kein deutscher Text im Katalog.
+- Weitere Sprachen später: `texts/<sprache>.json` mit denselben Schlüsseln (Englisch bleibt die Rückfall-Sprache).
+- Daten bleiben, wie sie sind: Namen von Netzen, Knoten, Geräten, Beschreibungen, Meldungen anderer.
+- Nicht im Katalog: Log-Zeilen (`tracing`, die `== BridgeControll:`-Zeilen im Protokoll eines Knotens) und die
+  Konsole des Programms (Hilfe, Start-Meldungen) – sie stehen als englischer Text im Code, sie sind für Fehlersuche,
+  nicht für die Oberfläche. Ebenso Texte, die nur ein Test prüft, und Texte anderer Programme, die BridgeControll
+  durchreicht (Meldungen von `bridge-node`, Tailscale) – die bekommen ihren Katalog im jeweiligen Programm.
+- Stand Teil 40: BridgeControll (Oberfläche und Server-Meldungen). Noch Deutsch: die Vorlagen (Felder und Seiten),
+  die Seiten der Knoten und des Tors, die Konsole und Meldungen von `bridge-node` – sie folgen in eigenen Teilen.
+  Texte, die der Kern liefert (Namen der Fähigkeiten in `bridge-net`, „Was kann mein Netz?“), zeigt BridgeControll
+  über ihren Schlüssel aus dem eigenen Katalog; eine Fähigkeit, die es noch nicht kennt, behält den Text des Kerns.
+
 ## 8. Was aus Bridge 3 weiterlebt
 | Bridge 3 | in Bridge 4 |
 |---|---|

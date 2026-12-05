@@ -88,7 +88,7 @@ async fn the_owner_node_is_backed_up_and_restored_on_a_new_pc() -> TestResult {
     })
     .await?;
     assert_eq!((row["role"].clone(), row["net"]["name"].clone()), (json!("owner"), json!("Testnetz")));
-    assert!(row["me"]["roles"].to_string().contains("Log-Führer"), "{}", row["me"]);
+    assert!(row["me"]["roles"].to_string().contains("Log leader"), "{}", row["me"]);
     // The words are nowhere in the new app folder.
     let mut stack = vec![fresh.dir.path().to_path_buf()];
     while let Some(dir) = stack.pop() {

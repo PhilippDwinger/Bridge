@@ -19,6 +19,7 @@ use crate::config::{self, AppConfig, NodeEntry, NodeRole};
 use crate::public::{self, NetFacts};
 use crate::status::{NodeCache, card_name};
 use crate::supervisor::RunState;
+use crate::texts;
 use crate::wizard::Wizard;
 use crate::{App, BACKUP_DIR, autostart, now_ms, qr};
 
@@ -131,16 +132,16 @@ impl Reach {
     /// From a JSON body: `listen_port`, `lan_port` (number or null), `public_url` (text, empty or null).
     pub fn from_json(body: &serde_json::Map<String, Value>) -> Result<Self, String> {
         let port = |name: &str| body.get(name).and_then(Value::as_u64).and_then(|port| u16::try_from(port).ok());
-        let listen_port = port("listen_port").ok_or("Port: a number")?;
+        let listen_port = port("listen_port").ok_or(texts::t("reach.port_number"))?;
         let lan_port = match body.get("lan_port") {
             None | Some(Value::Null) => None,
-            Some(_) => Some(port("lan_port").ok_or("LAN port: a number")?),
+            Some(_) => Some(port("lan_port").ok_or(texts::t("reach.lan_port_number"))?),
         };
         let public_url = match body.get("public_url") {
             None | Some(Value::Null) => None,
             Some(Value::String(text)) if text.trim().is_empty() => None,
             Some(Value::String(text)) => Some(text.trim().to_owned()),
-            Some(_) => return Err("Address: a text".into()),
+            Some(_) => return Err(texts::t("reach.address_text").into()),
         };
         Ok(Self { listen_port, lan_port, public_url })
     }
@@ -153,17 +154,14 @@ impl Reach {
         }
         if let Some(lan) = self.lan_port {
             if lan == self.listen_port {
-                errors.push(("lan_port", "The LAN port must be a different one".into()));
+                errors.push(("lan_port", texts::t("reach.lan_port_same").into()));
             } else if let Err(error) = check_port(config, lan, except, true, running_self) {
                 errors.push(("lan_port", error));
             }
         }
         if let Some(url) = &self.public_url {
             if bridge_core::keys::check_url(url).is_err() {
-                errors.push((
-                    "public_url",
-                    "An address like https://bridge.example.org/node1 (at most 200 characters)".into(),
-                ));
+                errors.push(("public_url", texts::t("reach.bad_url").into()));
             }
         }
         errors
@@ -180,16 +178,16 @@ fn check_port(
     running_self: bool,
 ) -> Result<(), String> {
     if port < config::MIN_PORT {
-        return Err(format!("Ports from {}", config::MIN_PORT));
+        return Err(texts::fill("config.ports_min", &[("min", &config::MIN_PORT.to_string())]));
     }
     if config.port_taken(port, except) {
-        return Err(format!("Port {port} is used by another node already"));
+        return Err(texts::fill("reach.port_taken", &[("port", &port.to_string())]));
     }
     let own = except
         .and_then(|id| config.node(id))
         .is_some_and(|entry| running_self && (entry.listen_port == port || entry.lan_port == Some(port)));
     if !own && !port_free(port, lan) {
-        return Err(format!("Port {port} is in use on this PC"));
+        return Err(texts::fill("reach.port_busy", &[("port", &port.to_string())]));
     }
     Ok(())
 }
@@ -246,13 +244,13 @@ pub fn host_name() -> String {
     if name.is_empty() { "dieser-pc".to_owned() } else { name.to_lowercase() }
 }
 
-/// German name of a join mode.
+/// The name of a join mode.
 #[must_use]
 pub fn mode_name(mode: JoinMode) -> &'static str {
     match mode {
-        JoinMode::Open => "Offen",
-        JoinMode::Invite => "Mit Einladung",
-        JoinMode::Closed => "Geschlossen",
+        JoinMode::Open => texts::t("mode.open"),
+        JoinMode::Invite => texts::t("mode.invite"),
+        JoinMode::Closed => texts::t("mode.closed"),
     }
 }
 
@@ -266,13 +264,13 @@ pub fn ausweis(card: &KeyCard) -> Result<String, String> {
 pub fn parse_ausweis(text: &str) -> Result<KeyCard, String> {
     let text = text.trim();
     if text.len() > MAX_AUSWEIS_CHARS {
-        return Err("Knoten-Ausweis zu lang".into());
+        return Err(texts::t("card.too_long").into());
     }
-    let value = text.strip_prefix(AUSWEIS_PREFIX).ok_or("Das ist kein Knoten-Ausweis (bridge4://node?card=…)")?;
-    let bytes = b64_var(value, "card", MAX_AUSWEIS_CHARS).map_err(|_| "Knoten-Ausweis beschädigt".to_owned())?;
-    let card = KeyCard::parse(&bytes).map_err(|_| "Knoten-Ausweis: Karte ungültig (Signatur oder Form)".to_owned())?;
+    let value = text.strip_prefix(AUSWEIS_PREFIX).ok_or(texts::t("card.not_card"))?;
+    let bytes = b64_var(value, "card", MAX_AUSWEIS_CHARS).map_err(|_| texts::t("card.damaged").to_owned())?;
+    let card = KeyCard::parse(&bytes).map_err(|_| texts::t("card.invalid").to_owned())?;
     if card.role() != Role::Node || card.urls().is_empty() {
-        return Err("Knoten-Ausweis: keine Knoten-Karte mit Adresse".into());
+        return Err(texts::t("card.no_address").into());
     }
     Ok(card)
 }
@@ -282,7 +280,10 @@ pub fn parse_services(list: &[Value]) -> Result<Services, String> {
     let mut services = Vec::new();
     for item in list.iter().take(Service::ALL.len()) {
         let name = item.as_str().unwrap_or_default();
-        services.push(Service::parse(name).ok_or_else(|| format!("unbekannter Dienst {name:?}"))?);
+        services.push(
+            Service::parse(name)
+                .ok_or_else(|| texts::fill("seal.unknown_service", &[("name", &format!("{:?}", name))]))?,
+        );
     }
     Ok(Services::of(&services))
 }
@@ -294,7 +295,7 @@ fn service_names(services: Services) -> Vec<&'static str> {
 /// The admin client of an owner node, talking to it on this PC.
 pub(crate) fn admin_client(app: &App, entry: &NodeEntry) -> Result<AdminClient, String> {
     if entry.role != NodeRole::Owner {
-        return Err("Das geht nur beim Owner-Knoten eines Netzes.".into());
+        return Err(texts::t("ops.owner_only").into());
     }
     AdminClient::load(&app.node_dir(entry), Some(&entry.local_url()))
 }
@@ -322,7 +323,7 @@ where
 /// The settings entry of a node of this PC.
 pub(crate) async fn entry_of(app: &App, id: &str) -> Result<NodeEntry, String> {
     config::check_id(id)?;
-    app.config.lock().await.node(id).cloned().ok_or_else(|| "Diesen Knoten gibt es nicht (mehr).".to_owned())
+    app.config.lock().await.node(id).cloned().ok_or_else(|| texts::t("ops.no_node").to_owned())
 }
 
 pub(crate) async fn save(app: &App, change: impl FnOnce(&mut AppConfig) -> Result<(), String>) -> Result<(), String> {
@@ -372,7 +373,7 @@ pub async fn create_net(
     let (mut entry, dir) = {
         let config = app.config.lock().await;
         if config.nodes.len() >= config::MAX_NODES {
-            return Err(format!("At most {} nodes per PC", config::MAX_NODES).into());
+            return Err(texts::fill("config.max_nodes", &[("max", &config::MAX_NODES.to_string())]).into());
         }
         if let Some((_, error)) = reach.check(&config, None, false).into_iter().next() {
             return Err(error.into());
@@ -439,7 +440,10 @@ pub async fn create_net(
     if let Err(error) = saved {
         return Err(CreateError {
             retry: false,
-            message: format!("Network created in {}, but not added: {error}", dir.display()),
+            message: texts::fill(
+                "create.not_added",
+                &[("path", &dir.display().to_string()), ("error", &error.to_string())],
+            ),
         });
     }
     if let Some(plan) = &plan {
@@ -503,7 +507,7 @@ pub(crate) async fn wait_ready(entry: &NodeEntry) -> Result<(), String> {
             }
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err("Der Owner-Knoten ist erstellt, antwortet aber noch nicht - siehe Protokoll.".into());
+            return Err(texts::t("ops.owner_silent").into());
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -516,7 +520,7 @@ async fn invite_link(app: &App, entry: &NodeEntry, mode: JoinMode, uses: u32, da
     let admin = admin_client(app, entry)?;
     let card = admin.fetch_node_card(&entry.local_url()).await?;
     if card.id() != admin.node_id() {
-        return Err("Der Knoten an diesem Port ist nicht der Owner-Knoten - keine Einladung erstellt.".into());
+        return Err(texts::t("ops.port_not_owner").into());
     }
     let code = if mode == JoinMode::Invite {
         let (code, _) = admin.invite(uses, days).await?;
@@ -524,7 +528,7 @@ async fn invite_link(app: &App, entry: &NodeEntry, mode: JoinMode, uses: u32, da
     } else {
         None
     };
-    let gateway = card.urls().first().cloned().ok_or("Der Owner-Knoten hat keine Adresse")?;
+    let gateway = card.urls().first().cloned().ok_or(texts::t("ops.owner_no_address"))?;
     // Join anchor (docs/06 §7): the owner node's newest witnessed head.
     let link = JoinLink {
         net: admin.net().clone(),
@@ -549,7 +553,7 @@ pub async fn invite(app: &App, id: &str, uses: u32, days: u32) -> Result<Value, 
     let mode = {
         let cache = app.poller.cache(id);
         let cache = cache.read().await;
-        cache.net.as_ref().map(|view| view.state.manifest().join.mode).ok_or("Der Knoten läuft noch nicht")?
+        cache.net.as_ref().map(|view| view.state.manifest().join.mode).ok_or(texts::t("ops.node_not_running"))?
     };
     invite_link(app, &entry, mode, uses, days).await
 }
@@ -561,7 +565,9 @@ pub async fn invite(app: &App, id: &str, uses: u32, days: u32) -> Result<Value, 
 pub async fn join_check(link: &str) -> Value {
     let link = match JoinLink::parse(link.trim()) {
         Ok(link) => link,
-        Err(error) => return json!({"ok": false, "error": format!("Not a valid invite link: {error}")}),
+        Err(error) => {
+            return json!({"ok": false, "error": texts::fill("join.bad_link", &[("error", &error.to_string())])});
+        }
     };
     let mut answer = json!({
         "ok": true,
@@ -585,7 +591,7 @@ pub async fn join_check(link: &str) -> Value {
                     .map(|card| card.id().clone());
                 if id.as_ref() != Some(expected) {
                     answer["ok"] = json!(false);
-                    answer["error"] = json!("Another node answers at the link's address – check the link.");
+                    answer["error"] = json!(texts::t("join.other_node"));
                     return answer;
                 }
             }
@@ -597,22 +603,12 @@ pub async fn join_check(link: &str) -> Value {
             let manifest = state.manifest();
             answer["reachable"] = json!(true);
             answer["name"] = json!(manifest.name);
-            answer["mode"] = json!(mode_english(manifest.join.mode));
+            answer["mode"] = json!(mode_name(manifest.join.mode));
             answer["short"] = json!(manifest.short);
             answer["adult"] = json!(manifest.adult_policy().as_str());
         }
     }
     answer
-}
-
-/// English name of a join mode (the join dialog).
-#[must_use]
-pub fn mode_english(mode: JoinMode) -> &'static str {
-    match mode {
-        JoinMode::Open => "open",
-        JoinMode::Invite => "invite only",
-        JoinMode::Closed => "closed",
-    }
 }
 
 /// What "Join network" was asked for.
@@ -639,8 +635,9 @@ pub struct JoinRequest {
 /// checked up to the network ID (not known: not public) - and made real before the node starts: its card names it
 /// from the start. If Tailscale is not ready the node is made anyway, reachable in the LAN (`public_error`).
 pub async fn join(app: &App, request: JoinRequest) -> Result<Value, String> {
-    let link = JoinLink::parse(request.link.trim()).map_err(|e| format!("Not a valid invite link: {e}"))?;
-    config::check_name(&request.name, "Name of the node")?;
+    let link =
+        JoinLink::parse(request.link.trim()).map_err(|e| texts::fill("join.bad_link", &[("error", &e.to_string())]))?;
+    config::check_name(&request.name, texts::t("config.node_name"))?;
     let checked = join_check(&request.link).await;
     let text = |name: &str| checked.get(name).and_then(Value::as_str).map(str::to_owned);
     let net_name = text("name").filter(|name| config::check_name(name, "x").is_ok()).unwrap_or_default();
@@ -652,7 +649,7 @@ pub async fn join(app: &App, request: JoinRequest) -> Result<Value, String> {
     let mut entry = {
         let config = app.config.lock().await;
         if config.nodes.len() >= config::MAX_NODES {
-            return Err(format!("At most {} nodes per PC", config::MAX_NODES));
+            return Err(texts::fill("config.max_nodes", &[("max", &config::MAX_NODES.to_string())]));
         }
         if let Some((_, error)) = request.reach.check(&config, None, false).into_iter().next() {
             return Err(error);
@@ -688,7 +685,8 @@ pub async fn join(app: &App, request: JoinRequest) -> Result<Value, String> {
         entry.lan_port = Some(lan_fallback(&*app.config.lock().await, entry.listen_port));
     }
     entry.check()?;
-    std::fs::create_dir_all(app.node_dir(&entry)).map_err(|e| format!("Data folder: {e}"))?;
+    std::fs::create_dir_all(app.node_dir(&entry))
+        .map_err(|e| texts::fill("join.data_folder", &[("error", &e.to_string())]))?;
     save(app, |config| {
         config.nodes.push(entry.clone());
         Ok(())
@@ -743,14 +741,13 @@ pub async fn seal(app: &App, id: &str, request: SealRequest) -> Result<Value, St
             admin.fetch_node_card(&target.local_url()).await?
         }
         (None, Some(ausweis)) => parse_ausweis(ausweis)?,
-        _ => return Err("Knoten von diesem PC oder Knoten-Ausweis angeben".into()),
+        _ => return Err(texts::t("seal.which_node").into()),
     };
     let confirm: String = request.confirm.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
     if confirm.len() < MIN_CONFIRM_CHARS || !card.id().as_str().starts_with(&confirm) {
-        return Err(format!(
-            "Die bestätigte Knoten-ID passt nicht zur Karte ({}…) - nichts wurde gesiegelt. Vergleiche die ID mit der \
-             Anzeige auf dem anderen PC.",
-            card.id().as_str().get(..MIN_CONFIRM_CHARS).unwrap_or_default()
+        return Err(texts::fill(
+            "seal.confirm_mismatch",
+            &[("id", card.id().as_str().get(..MIN_CONFIRM_CHARS).unwrap_or_default())],
         ));
     }
     let node_id = card.id().clone();
@@ -758,26 +755,29 @@ pub async fn seal(app: &App, id: &str, request: SealRequest) -> Result<Value, St
         // The one login node (docs/11 §18): level 3, and not while another node is it - said here instead of a log
         // entry the network skips.
         if request.level != 3 {
-            return Err("“Sign-in (Bridge Login)” needs level 3 (trusted).".into());
+            return Err(texts::t("seal.login_level").into());
         }
         if !card
             .urls()
             .iter()
             .any(|url| url.starts_with("https://") && bridge_core::webauthn::relying_party(url).is_some())
         {
-            return Err("The login node needs a public https address – the users create their passkeys there. This \
-                        node has none: “Make reachable now” (a node of this PC) or “Make reachable” on its PC, or \
-                        take the owner node."
-                .into());
+            return Err(texts::t("seal.login_https").into());
         }
         let cache = app.poller.cache(id);
         let cache = cache.read().await;
         let other = cache.net.as_ref().and_then(|view| view.state.login_node(now_ms())).map(|(node, _)| node);
         if let Some(other) = other.filter(|other| other != &node_id) {
             let name = cache.net.as_ref().and_then(|view| view.state.card_of(&other)).map(card_name);
-            return Err(format!(
-                "The login node is “{}” already – there is only one. Switch it under “Was kann mein Netz?” → Bridge Login.",
-                name.filter(|name| !name.is_empty()).unwrap_or_else(|| other.as_str().chars().take(12).collect())
+            return Err(texts::fill(
+                "seal.login_taken",
+                &[(
+                    "name",
+                    &(name
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| other.as_str().chars().take(12).collect()))
+                    .to_string(),
+                )],
             ));
         }
     }
@@ -790,18 +790,18 @@ pub async fn seal(app: &App, id: &str, request: SealRequest) -> Result<Value, St
 pub async fn unseal(app: &App, id: &str, node: &str) -> Result<Value, String> {
     let owner = entry_of(app, id).await?;
     let admin = admin_client(app, &owner)?;
-    let node = Id::parse(node).map_err(|_| "keine Knoten-ID")?;
+    let node = Id::parse(node).map_err(|_| texts::t("seal.no_node_id"))?;
     if &node == admin.node_id() {
-        return Err("Das Siegel des Owner-Knotens bleibt (sonst steht das Netz).".into());
+        return Err(texts::t("seal.owner_stays").into());
     }
     let now = now_ms();
     let hashes: Vec<[u8; 32]> = {
         let cache = app.poller.cache(id);
         let cache = cache.read().await;
-        let view = cache.net.as_ref().ok_or("Der Owner-Knoten läuft noch nicht")?;
+        let view = cache.net.as_ref().ok_or(texts::t("ops.owner_not_running"))?;
         let manifest = view.state.manifest();
         if manifest.logs.contains(&node) || manifest.witnesses.contains(&node) {
-            return Err("Dieser Knoten ist Log-Führer oder Zeuge - erst die Log-Regeln ändern.".into());
+            return Err(texts::t("seal.log_role").into());
         }
         (1..=3)
             .filter_map(|level| view.state.seal_info(&node, level))
@@ -810,11 +810,11 @@ pub async fn unseal(app: &App, id: &str, node: &str) -> Result<Value, String> {
             .collect()
     };
     if hashes.is_empty() {
-        return Err("Dieser Knoten hat kein aktives Siegel.".into());
+        return Err(texts::t("seal.none_active").into());
     }
     let mut indexes = Vec::new();
     for hash in hashes {
-        let (_, submitted) = admin.revoke(RevokeTarget::Statement(hash), "Siegel entzogen (BridgeControll)").await?;
+        let (_, submitted) = admin.revoke(RevokeTarget::Statement(hash), texts::t("seal.revoke_reason")).await?;
         indexes.push(submitted.index);
     }
     Ok(json!({"ok": true, "revoked": indexes.len()}))
@@ -823,16 +823,16 @@ pub async fn unseal(app: &App, id: &str, node: &str) -> Result<Value, String> {
 /// Bans an identity or app for `days` days (never the network, the owner node or an admin).
 pub async fn ban(app: &App, id: &str, subject: &str, days: u32, reason: &str) -> Result<Value, String> {
     if !(1..=3650).contains(&days) {
-        return Err("1-3650 Tage".into());
+        return Err(texts::t("ban.days").into());
     }
     if reason.chars().count() > 200 || reason.chars().any(char::is_control) {
-        return Err("Grund: höchstens 200 Zeichen".into());
+        return Err(texts::t("ban.reason_size").into());
     }
     let owner = entry_of(app, id).await?;
     let admin = admin_client(app, &owner)?;
-    let subject = Id::parse(subject.trim()).map_err(|_| "keine ID")?;
+    let subject = Id::parse(subject.trim()).map_err(|_| texts::t("ban.no_id"))?;
     if &subject == admin.net() || &subject == admin.node_id() || &subject == admin.admin_id() {
-        return Err("Netz, Owner-Knoten und Admin kann man nicht sperren.".into());
+        return Err(texts::t("ban.protected").into());
     }
     let (statement, submitted) = admin.ban(subject, days, reason).await?;
     Ok(json!({"ok": true, "index": submitted.index, "statement": statement.hash()}))
@@ -842,12 +842,12 @@ pub async fn ban(app: &App, id: &str, subject: &str, days: u32, reason: &str) ->
 pub async fn unban(app: &App, id: &str, subject: &str) -> Result<Value, String> {
     let owner = entry_of(app, id).await?;
     let admin = admin_client(app, &owner)?;
-    let subject = Id::parse(subject.trim()).map_err(|_| "keine ID")?;
+    let subject = Id::parse(subject.trim()).map_err(|_| texts::t("ban.no_id"))?;
     let now = now_ms();
     let hashes: Vec<[u8; 32]> = {
         let cache = app.poller.cache(id);
         let cache = cache.read().await;
-        let view = cache.net.as_ref().ok_or("Der Owner-Knoten läuft noch nicht")?;
+        let view = cache.net.as_ref().ok_or(texts::t("ops.owner_not_running"))?;
         view.bans
             .iter()
             .filter(|ban| ban.subject == subject && ban.exp > now && !view.state.is_revoked(&ban.hash))
@@ -855,10 +855,10 @@ pub async fn unban(app: &App, id: &str, subject: &str) -> Result<Value, String> 
             .collect()
     };
     if hashes.is_empty() {
-        return Err("Keine aktive Sperre für diese ID.".into());
+        return Err(texts::t("ban.none_active").into());
     }
     for hash in &hashes {
-        admin.revoke(RevokeTarget::Statement(*hash), "Sperre aufgehoben (BridgeControll)").await?;
+        admin.revoke(RevokeTarget::Statement(*hash), texts::t("ban.lift_reason")).await?;
     }
     Ok(json!({"ok": true, "lifted": hashes.len()}))
 }
@@ -870,24 +870,22 @@ pub async fn unban(app: &App, id: &str, subject: &str) -> Result<Value, String> 
 pub async fn settings(app: &App, id: &str, body: &serde_json::Map<String, Value>) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     let reach = Reach::from_json(body)?;
-    let autostart = body.get("autostart").and_then(Value::as_bool).ok_or("autostart fehlt")?;
+    let autostart = body.get("autostart").and_then(Value::as_bool).ok_or(texts::t("settings.autostart_missing"))?;
     let peer_addresses = match body.get("peer_addresses") {
         None => entry.peer_addresses,
         Some(value) => value
             .as_str()
             .and_then(bridge_transport::PeerAddresses::parse)
-            .ok_or("Addresses of other nodes: public, tailnet or any")?,
+            .ok_or(texts::t("settings.peer_addresses"))?,
     };
     let reader = match body.get("reader") {
         None => entry.reader,
-        Some(value) => {
-            value.as_str().and_then(bridge_node::ReaderAccess::parse).ok_or("Reader: off, local, lan or tailnet")?
-        }
+        Some(value) => value.as_str().and_then(bridge_node::ReaderAccess::parse).ok_or(texts::t("settings.reader"))?,
     };
     let name = body.get("name").and_then(Value::as_str).map_or_else(|| entry.name.clone(), |n| n.trim().to_owned());
-    config::check_name(&name, "Name des Knotens")?;
+    config::check_name(&name, texts::t("config.node_name"))?;
     if entry.public_key.is_some() && reach.public_url != entry.public_url {
-        return Err("The public address comes from “Make public” – first “Not public any more”.".into());
+        return Err(texts::t("settings.public_url").into());
     }
     let running = app.supervisor.status(id).state == RunState::Running;
     {
@@ -907,7 +905,7 @@ pub async fn settings(app: &App, id: &str, body: &serde_json::Map<String, Value>
     changed.check()?;
     let restart = running && node_args(&changed, &app.node_dir(&changed)) != node_args(&entry, &app.node_dir(&entry));
     save(app, |config| {
-        let slot = config.node_mut(id).ok_or("Diesen Knoten gibt es nicht (mehr).")?;
+        let slot = config.node_mut(id).ok_or(texts::t("ops.no_node"))?;
         *slot = changed.clone();
         Ok(())
     })
@@ -924,7 +922,7 @@ pub async fn settings(app: &App, id: &str, body: &serde_json::Map<String, Value>
 pub async fn delete(app: &App, id: &str, confirm: &str) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     if confirm.trim() != entry.name {
-        return Err(format!("Tippe {} zum Bestätigen.", entry.name));
+        return Err(texts::fill("remove.type_name", &[("name", &entry.name.to_string())]));
     }
     if entry.public_key.is_some() {
         crate::public::make_private(app, id).await?; // route, Funnel (if the last) and address first
@@ -934,8 +932,9 @@ pub async fn delete(app: &App, id: &str, confirm: &str) -> Result<Value, String>
     let dir = app.node_dir(&entry);
     let backup = app.options.app_dir.join(BACKUP_DIR).join(format!("{}-{}", entry.id, now_ms()));
     if dir.exists() {
-        std::fs::create_dir_all(app.options.app_dir.join(BACKUP_DIR)).map_err(|e| format!("Sicherung: {e}"))?;
-        std::fs::rename(&dir, &backup).map_err(|e| format!("Ordner nicht verschiebbar ({e}) - nichts gelöscht"))?;
+        std::fs::create_dir_all(app.options.app_dir.join(BACKUP_DIR))
+            .map_err(|e| texts::fill("remove.backup", &[("error", &e.to_string())]))?;
+        std::fs::rename(&dir, &backup).map_err(|e| texts::fill("remove.move_failed", &[("error", &e.to_string())]))?;
     }
     save(app, |config| {
         config.nodes.retain(|node| node.id != id);
@@ -950,7 +949,7 @@ pub async fn delete(app: &App, id: &str, confirm: &str) -> Result<Value, String>
 /// `POST /api/startmenu`: the start menu entry "BridgeControll" to this program; on Windows a desktop shortcut
 /// "BridgeControll" to another program (Bridge 3) becomes "BridgeControll 3".
 pub async fn set_startmenu(app: &App) -> Result<Value, String> {
-    let menu = app.options.menu_dir.clone().ok_or("Einen Startmenü-Eintrag gibt es auf diesem System nicht.")?;
+    let menu = app.options.menu_dir.clone().ok_or(texts::t("startmenu.unsupported"))?;
     let app_dir = app.options.app_dir.clone();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let done = tokio::task::spawn_blocking(move || crate::startmenu::set(&menu, &app_dir, &exe, true))
@@ -961,7 +960,7 @@ pub async fn set_startmenu(app: &App) -> Result<Value, String> {
 
 /// Switches "start with the system" on or off.
 pub fn set_login_autostart(app: &App, enabled: bool) -> Result<(), String> {
-    let dir = app.autostart_dir().ok_or("Autostart gibt es auf diesem System noch nicht.")?;
+    let dir = app.autostart_dir().ok_or(texts::t("autostart.unsupported"))?;
     let data = app.options.custom_app_dir.then_some(app.options.app_dir.as_path());
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     autostart::set(dir, enabled, &exe, data)
@@ -1006,12 +1005,12 @@ pub async fn housekeeping(app: &App) {
             for (id, _, drop_link) in dropped {
                 if let Some(entry) = drop_link.then(|| nodes.iter().find(|entry| entry.id == id)).flatten() {
                     if let Err(error) = write_join_link(&app.node_dir(entry), None) {
-                        tracing::warn!(%error, "Einladungslink-Datei nicht entfernt");
+                        tracing::warn!(%error, "invite link file not removed");
                     }
                 }
             }
         }
-        Err(error) => tracing::warn!(%error, "Einstellungen nicht gespeichert"),
+        Err(error) => tracing::warn!(%error, "settings not saved"),
     }
 }
 
@@ -1028,7 +1027,7 @@ fn watch_summary(state: &NetState, watcher: &Id, registered: usize, now: i64) ->
 /// The network name an entry takes from its node's manifest: only a changed name that is a valid name here (review
 /// 7: the manifest of a foreign network may say " " - the old name stays then, the settings file stays valid).
 fn net_name_update(current: &str, manifest: &str) -> Option<String> {
-    (manifest != current && config::check_name(manifest, "Name des Netzes").is_ok()).then(|| manifest.to_owned())
+    (manifest != current && config::check_name(manifest, texts::t("wizard.name")).is_ok()).then(|| manifest.to_owned())
 }
 
 // --- views --------------------------------------------------------------------------------------------------------
@@ -1049,34 +1048,48 @@ fn run_view(app: &App, entry: &NodeEntry, cache: &NodeCache) -> Value {
     })
 }
 
+/// Name and needs of an ability of the network (docs/11 §9.1) from the catalog; an ability this version does not know
+/// keeps the texts of `bridge-net`.
+fn ability_texts(key: &str) -> Option<(&'static str, &'static str)> {
+    Some(match key {
+        "messages" => (texts::t("ability.messages"), texts::t("ability.messages_needs")),
+        "web" => (texts::t("ability.web"), texts::t("ability.web_needs")),
+        "storage" => (texts::t("ability.storage"), texts::t("ability.storage_needs")),
+        "compute" => (texts::t("ability.compute"), texts::t("ability.compute_needs")),
+        "login" => (texts::t("ability.login"), texts::t("ability.login_needs")),
+        "watch" => (texts::t("ability.watch"), texts::t("ability.watch_needs")),
+        _ => return None,
+    })
+}
+
 /// Level, services and roles of `id` in a network state.
 fn standing(state: &NetState, id: &Id, now: i64) -> Value {
     let manifest = state.manifest();
     let services = state.services(id, now);
     let mut roles = Vec::new();
     if manifest.logs.contains(id) {
-        roles.push("Log-Führer");
+        roles.push(texts::t("role.log_leader"));
     }
     if manifest.witnesses.contains(id) {
-        roles.push("Zeuge");
+        roles.push(texts::t("role.witness"));
     }
     if services.has(Service::Gateway) || state.gateways(now).iter().any(|(gateway, _)| gateway == id) {
-        roles.push("Empfänger");
+        roles.push(texts::t("role.gateway"));
     }
     if services.has(Service::Web) {
-        roles.push("Apps (web)");
+        roles.push(texts::t("role.web"));
     }
     if services.has(Service::Watch) {
-        roles.push("Wächter");
+        roles.push(texts::t("role.watcher"));
     }
     if services.has(Service::Storage) {
-        roles.push("Speicher");
+        roles.push(texts::t("role.storage"));
     }
     if services.has(Service::Login) && state.login_node(now).is_some_and(|(node, _)| &node == id) {
-        roles.push("Anmeldung");
+        roles.push(texts::t("role.login"));
     }
     if services.has(Service::Compute) {
-        roles.push("Rechnen");
+        roles.push(texts::t("role.compute"));
     }
     json!({
         "level": state.level(id, now),
@@ -1409,20 +1422,21 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
         "adult": manifest.adult_policy().as_str(),
         "join_mode": manifest.join.mode.as_str(),
     });
-    // Was kann mein Netz? (docs/11 §9.1) and Bridge Login at this node (§9.2).
+    // What can my network do? (docs/11 §9.1) and Bridge Login at this node (§9.2).
     let abilities: Vec<Value> = state
         .abilities(now)
         .iter()
         .map(|ability| {
+            let (name, needs) = ability_texts(ability.key).unwrap_or((ability.name, ability.needs));
             json!({
-                "key": ability.key, "name": ability.name, "needs": ability.needs, "have": ability.have,
+                "key": ability.key, "name": name, "needs": needs, "have": ability.have,
                 "yellow": ability.yellow, "green": ability.green, "status": ability.status(),
             })
         })
         .collect();
     answer["abilities"] = json!(abilities);
     // Bridge Login (docs/11 §18): the one login node, the copies, and whether this owner node held the accounts
-    // before §18 (one click "Weiter wie bisher").
+    // before §18 (one click "Carry on as before").
     let login_node = state.login_node(now).map(|(node, _)| node);
     let holders = state.account_holders(now);
     let holds = holders.iter().any(|(node, _)| node == &owner_id);
@@ -1722,6 +1736,6 @@ mod tests {
         assert!(parse_services(&[json!("gateway"), json!("web")]).is_ok_and(|s| s.has(Service::Web)));
         assert!(parse_services(&[json!("mining")]).is_err());
         assert!(!host_name().is_empty());
-        assert_eq!(mode_name(JoinMode::Invite), "Mit Einladung");
+        assert_eq!(mode_name(JoinMode::Invite), "Invite only");
     }
 }

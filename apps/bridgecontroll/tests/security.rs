@@ -265,7 +265,7 @@ async fn one_app_per_folder_and_answers_are_proven() -> TestResult {
     let mut options = bridgecontroll::Options::new(folder.clone(), common::node_exe());
     options.port = 0;
     let second = bridgecontroll::start(options.clone()).await;
-    assert!(second.is_err_and(|error| error.contains("läuft schon")), "a second app for the same folder");
+    assert!(second.is_err_and(|error| error.contains("running already")), "a second app for the same folder");
     assert!(bridgecontroll::delegate(&folder).await.is_some(), "the second start gets a proven login link");
     let common::TestApp { running, dir: _dir, .. } = app;
     running.shutdown().await;

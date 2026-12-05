@@ -67,14 +67,14 @@ async fn a_node_gives_the_network_what_is_set() -> TestResult {
 
     // Attack and mistakes: below the minimum, above the free disk, no whole number, nothing.
     for (bad, says) in [
-        (json!({"gib": 1}), "mindestens 2"),
-        (json!({"gib": 0}), "mindestens 2"),
-        (json!({"gib": max + 1}), "höchstens"),
-        (json!({"gib": 4_294_967_296_u64}), "ganze Zahl"),
-        (json!({"gib": "3"}), "ganze Zahl"),
+        (json!({"gib": 1}), "at least 2"),
+        (json!({"gib": 0}), "at least 2"),
+        (json!({"gib": max + 1}), "at most"),
+        (json!({"gib": 4_294_967_296_u64}), "whole number"),
+        (json!({"gib": "3"}), "whole number"),
         (json!({"gib": 2.5}), "JSON"), // the strict parser takes no fractions at all
-        (json!({"gib": -3}), "ganze Zahl"),
-        (json!({}), "ganze Zahl"),
+        (json!({"gib": -3}), "whole number"),
+        (json!({}), "whole number"),
     ] {
         let (status, answer) = app.post(&format!("/api/nodes/{owner}/storage"), &bad).await?;
         assert!(status == 400 && answer.to_string().contains(says), "{bad}: {status} {answer}");
@@ -126,7 +126,7 @@ async fn a_node_gives_the_network_what_is_set() -> TestResult {
     let (status, view) = app.get(&format!("/api/nodes/{member}/storage")).await?;
     assert!(status == 200 && view["folder"].as_str().is_some_and(|f| f.contains(&member)), "{view}");
     let (status, answer) = app.post(&format!("/api/nodes/{member}/storage-seal"), &json!({})).await?;
-    assert!(status == 400 && answer.to_string().contains("nur der Owner"), "{status} {answer}");
+    assert!(status == 400 && answer.to_string().contains("Only the owner"), "{status} {answer}");
     let saved = app.ok(&format!("/api/nodes/{member}/storage"), &json!({"gib": 3.min(max)})).await?;
     assert_eq!(saved["restarted"], json!(true));
     wait_for(60, "the member's node with its amount", || async {

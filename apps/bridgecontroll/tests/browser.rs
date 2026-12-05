@@ -54,7 +54,7 @@ async fn gone(app: &TestApp, address: &str) -> Result<String, String> {
     eventually(&format!("{address} gone"), || async {
         let (status, answer) = app.post("/api/browser/resolve", &json!({"address": address})).await?;
         let error = answer["error"].as_str().unwrap_or_default().to_owned();
-        Ok((status == 400 && error.contains("Gibt es")).then_some(error))
+        Ok((status == 400 && error.contains("Does not exist")).then_some(error))
     })
     .await
 }
@@ -179,9 +179,12 @@ async fn browse_report_and_moderate() -> TestResult {
     assert_eq!(csp, bridge_node::APP_CSP, "the reader serves with the sandbox of a host");
     assert!(page.text().await.map_err(|e| e.to_string())?.contains("Hallo aus dem Laden"));
     // Addresses of other networks, garbage, unknown names.
-    for (address, part) in
-        [("shop.anderes", "Kurznamen"), ("Shop!", "gültige"), ("laden.testnetz", "Gibt es"), ("a.b.c", "gültige")]
-    {
+    for (address, part) in [
+        ("shop.anderes", "short name"),
+        ("Shop!", "valid address"),
+        ("laden.testnetz", "Does not exist"),
+        ("a.b.c", "valid address"),
+    ] {
         let (status, answer) = app.post("/api/browser/resolve", &json!({"address": address})).await?;
         assert_eq!(status, 400, "{address}: {answer}");
         assert!(answer["error"].as_str().is_some_and(|e| e.contains(part)), "{address}: {answer}");
@@ -205,7 +208,7 @@ async fn browse_report_and_moderate() -> TestResult {
         app.ok(&format!("/api/nodes/{owner}/report"), &json!({"target": "shop", "reason": "spam", "text": ""})).await?;
     assert_eq!(again["duplicate"], true, "an open report of the same member about the same target");
     let listed = report_listed(&app, &owner, "open", &report_id).await?;
-    assert_eq!((listed["text"].clone(), listed["reason_text"].clone()), (json!(text), json!("Phishing oder Betrug")));
+    assert_eq!((listed["text"].clone(), listed["reason_text"].clone()), (json!(text), json!("Phishing or fraud")));
     assert_eq!(listed["about"]["app"], json!(app_id.as_str()));
     assert_eq!(listed["about"]["actions"], json!({"label": true, "ban_app": true, "revoke_name": true}));
     // A member node of an invite network has no member key in the network: refused, with the operator's Meldeweg.
@@ -266,7 +269,7 @@ async fn browse_report_and_moderate() -> TestResult {
         .post(&format!("/api/nodes/{owner}/report-action"), &json!({"target": second_id, "action": "ban_app"}))
         .await?;
     assert_eq!(status, 400, "{answer}");
-    assert!(answer["error"].as_str().is_some_and(|error| error.contains("Empfänger")), "{answer}");
+    assert!(answer["error"].as_str().is_some_and(|error| error.contains("receiver")), "{answer}");
 
     // The Meldeweg can be changed by the admin key (next manifest version).
     assert_eq!(app.post(&format!("/api/nodes/{owner}/contact"), &json!({"contact": ""})).await?.0, 400);

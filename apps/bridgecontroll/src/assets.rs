@@ -34,6 +34,11 @@ static ASSETS: &[(&str, Asset)] = &[
     asset!("/", "ui/index.html", "text/html; charset=utf-8", false),
     asset!("/ui/app.js", "ui/app.js", "text/javascript; charset=utf-8", false),
     asset!("/ui/app.css", "ui/app.css", CSS, true),
+    // The text catalog (docs/03 §7a) - nothing private, also for the "not logged in" page.
+    (
+        "/ui/texts.js",
+        Asset { content_type: "text/javascript; charset=utf-8", bytes: crate::texts::SCRIPT.as_bytes(), public: true },
+    ),
     asset!("/ui/login.html", "ui/login.html", "text/html; charset=utf-8", true),
     asset!("/ui/logo/bridge4-bildmarke.svg", "ui/logo/bridge4-bildmarke.svg", SVG, true),
     asset!("/ui/logo/bridge4-wortmarke.svg", "ui/logo/bridge4-wortmarke.svg", SVG, true),

@@ -26,13 +26,13 @@ async fn a_preset_is_kept_and_served_with_the_page() -> TestResult {
         overview["appearance"]["themes"].as_array().ok_or("no list")?.iter().filter_map(|t| t["id"].as_str()).collect();
     assert_eq!(ids, ["standard", "system", "nacht", "wald", "abendrot", "violett"]);
     assert!(overview["app_dir"].as_str().is_some_and(|dir| !dir.is_empty()));
-    assert!(start_page(&app).await?.contains("<html lang=\"de\">"), "standard: no data-theme");
+    assert!(start_page(&app).await?.contains("<html lang=\"en\">"), "standard: no data-theme");
 
     let saved = app.ok("/api/settings", &json!({"theme": "nacht"})).await?;
     assert_eq!(saved["theme"], "nacht");
     let (_, overview) = app.get("/api/overview").await?;
     assert_eq!(overview["appearance"]["theme"], "nacht");
-    assert!(start_page(&app).await?.contains("<html lang=\"de\" data-theme=\"nacht\">"));
+    assert!(start_page(&app).await?.contains("<html lang=\"en\" data-theme=\"nacht\">"));
 
     // Attack: only presets of the list; one setting per request.
     for bad in [
@@ -49,7 +49,7 @@ async fn a_preset_is_kept_and_served_with_the_page() -> TestResult {
     assert_eq!(overview["appearance"]["theme"], "nacht", "nothing refused changed it");
     // Back to the standard.
     app.ok("/api/settings", &json!({"theme": "standard"})).await?;
-    assert!(start_page(&app).await?.contains("<html lang=\"de\">"));
+    assert!(start_page(&app).await?.contains("<html lang=\"en\">"));
     app.shutdown().await;
     Ok(())
 }

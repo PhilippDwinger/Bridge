@@ -46,9 +46,9 @@ async fn crash_loop_gives_up_and_a_manual_start_begins_anew() -> TestResult {
     })
     .await?;
     assert_eq!(failed.restarts, 5, "five restarts, then no more: {failed:?}");
-    assert!(failed.last_exit.as_deref().is_some_and(|text| text.contains("Code 2")), "{failed:?}");
+    assert!(failed.last_exit.as_deref().is_some_and(|text| text.contains("code 2")), "{failed:?}");
     let log = std::fs::read_to_string(dir.path().join("logs").join("0a1b2c3d.log")).map_err(|e| e.to_string())?;
-    assert!(log.contains("zu oft abgestürzt") && log.contains("kann nicht auf"), "{log}");
+    assert!(log.contains("crashed too often") && log.contains("kann nicht auf"), "{log}");
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(supervisor.status("0a1b2c3d").state, RunState::Failed, "stays given up");
 
@@ -90,7 +90,7 @@ async fn clean_stop_closes_the_node() -> TestResult {
     assert_eq!(supervisor.status("0a1b2c3d").state, RunState::Off);
     assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(), "the node closed its listener");
     let log = std::fs::read_to_string(dir.path().join("logs").join("0a1b2c3d.log")).map_err(|e| e.to_string())?;
-    assert!(log.contains("lauscht auf") && log.contains("Knoten gestoppt") && !log.contains("hart beendet"), "{log}");
+    assert!(log.contains("lauscht auf") && log.contains("node stopped") && !log.contains("ended hard"), "{log}");
     Ok(())
 }
 
@@ -120,7 +120,7 @@ async fn a_killed_node_is_started_again() -> TestResult {
     })
     .await?;
     assert_eq!(again.restarts, 1);
-    assert!(again.last_exit.as_deref().is_some_and(|text| text.contains("abgestürzt")), "{again:?}");
+    assert!(again.last_exit.as_deref().is_some_and(|text| text.contains("crashed")), "{again:?}");
     supervisor.stop_all().await;
     Ok(())
 }
@@ -135,6 +135,6 @@ async fn a_missing_program_fails_at_once() -> TestResult {
         Ok((status.state == RunState::Failed).then_some(status))
     })
     .await?;
-    assert!(failed.last_exit.as_deref().is_some_and(|text| text.contains("nicht startbar")), "{failed:?}");
+    assert!(failed.last_exit.as_deref().is_some_and(|text| text.contains("cannot be started")), "{failed:?}");
     Ok(())
 }

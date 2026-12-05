@@ -29,6 +29,7 @@ use serde_json::{Map, Value, json};
 use crate::browser::reader_origin;
 use crate::config::NodeEntry;
 use crate::ops::{admin_client, entry_of, patient};
+use crate::texts;
 use crate::{App, now_ms};
 
 /// Longest folder path accepted.
@@ -55,14 +56,14 @@ pub fn folder_path(raw: &str) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
     let unquoted = trimmed.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')).unwrap_or(trimmed).trim();
     if unquoted.is_empty() {
-        return Err("Bitte den Ordner der Website angeben.".into());
+        return Err(texts::t("site.folder_missing").into());
     }
     if unquoted.chars().count() > MAX_FOLDER_CHARS || unquoted.chars().any(char::is_control) {
-        return Err("Ordner: höchstens 1.024 Zeichen, keine Steuerzeichen.".into());
+        return Err(texts::t("site.folder_size").into());
     }
     let path = PathBuf::from(unquoted);
     if !path.is_absolute() {
-        return Err("Ordner: bitte den ganzen Pfad, z. B. C:\\Users\\name\\Documents\\MeineSeite".into());
+        return Err(texts::t("site.folder_full").into());
     }
     Ok(path)
 }
@@ -73,26 +74,22 @@ fn start_file(body: &Map<String, Value>) -> Result<String, String> {
         "" => "index.html",
         other => other,
     };
-    check_path(start).map_err(|_| "Startdatei: nur a-z A-Z 0-9 . _ - und /, z. B. index.html".to_owned())?;
+    check_path(start).map_err(|_| texts::t("site.bad_start").to_owned())?;
     Ok(start.to_owned())
 }
 
 /// The folder resolved, if it may be published at all: it exists, is a folder, and is neither inside BridgeControll's
 /// app folder (keys of every node) nor contains it.
 pub fn guard(folder: &Path, app_dir: &Path) -> Result<PathBuf, String> {
-    let resolved =
-        std::fs::canonicalize(folder).map_err(|_| format!("Den Ordner {} gibt es nicht.", folder.display()))?;
+    let resolved = std::fs::canonicalize(folder)
+        .map_err(|_| texts::fill("site.no_folder", &[("path", &folder.display().to_string())]))?;
     if !resolved.is_dir() {
-        return Err(format!("{} ist kein Ordner.", folder.display()));
+        return Err(texts::fill("site.not_folder", &[("path", &folder.display().to_string())]));
     }
     // The app folder exists while the app runs; if it cannot be resolved, its path as given is compared.
     let app_dir = std::fs::canonicalize(app_dir).unwrap_or_else(|_| app_dir.to_path_buf());
     if resolved.starts_with(&app_dir) || app_dir.starts_with(&resolved) {
-        return Err(
-            "Dieser Ordner enthält die Schlüssel von BridgeControll oder liegt darin - so ein Ordner wird nie \
-                    veröffentlicht. Bitte einen eigenen Ordner nur mit der Website wählen."
-                .into(),
-        );
+        return Err(texts::t("site.key_folder").into());
     }
     Ok(resolved)
 }
@@ -120,26 +117,22 @@ impl FolderInfo {
     pub fn problems(&self, start: &str) -> Vec<String> {
         let mut problems = Vec::new();
         if let Some(key) = &self.key {
-            problems.push(format!(
-                "Im Ordner liegt eine Schlüssel-Datei ({key}) - so ein Ordner wird nie veröffentlicht. Bitte einen \
-                 Ordner nur mit der Website wählen."
-            ));
+            problems.push(texts::fill("site.key_file", &[("key", &key.to_string())]));
         }
         if self.files == 0 {
-            problems.push("Der Ordner ist leer.".into());
+            problems.push(texts::t("site.empty").into());
         } else if !self.entry {
-            problems.push(format!("Die Startdatei „{start}“ fehlt im Ordner."));
+            problems.push(texts::fill("site.start_missing", &[("start", start)]));
         }
         if self.bad_total > 0 {
             let more = if self.bad_total > self.bad.len() { " …" } else { "" };
-            problems.push(format!(
-                "{} Dateiname(n) nicht erlaubt (nur a-z A-Z 0-9 . _ -, keine Leerzeichen oder Umlaute): {}{more}",
-                self.bad_total,
-                self.bad.join(", ")
+            problems.push(texts::fill(
+                "site.bad_names",
+                &[("count", &self.bad_total.to_string()), ("names", &self.bad.join(", ")), ("more", more)],
             ));
         }
         if self.bytes > MAX_APP_BYTES {
-            problems.push("Zusammen mehr als 4 GiB.".into());
+            problems.push(texts::t("site.too_big").into());
         }
         problems
     }
@@ -157,14 +150,14 @@ pub fn scan(folder: &Path, start: &str) -> Result<FolderInfo, String> {
         start: &str,
     ) -> Result<(), String> {
         if depth > MAX_DEPTH {
-            return Err(format!("Mehr als {MAX_DEPTH} Ordner-Ebenen ({prefix})."));
+            return Err(texts::fill("site.too_deep", &[("max", &MAX_DEPTH.to_string()), ("path", prefix)]));
         }
         let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         for entry in entries {
             let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
             *seen += 1;
             if *seen > MAX_ENTRIES {
-                return Err(format!("Mehr als {MAX_ENTRIES} Einträge - das ist kein Website-Ordner."));
+                return Err(texts::fill("site.too_many_entries", &[("max", &MAX_ENTRIES.to_string())]));
             }
             let kind = entry.file_type().map_err(|e| format!("{}: {e}", dir.display()))?;
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -181,7 +174,7 @@ pub fn scan(folder: &Path, start: &str) -> Result<FolderInfo, String> {
             }
             info.files += 1;
             if info.files > MAX_APP_FILES {
-                return Err("Mehr als 10.000 Dateien.".into());
+                return Err(texts::t("site.too_many_files").into());
             }
             info.bytes = info.bytes.saturating_add(entry.metadata().map(|meta| meta.len()).unwrap_or(0));
             if path == start {
@@ -277,9 +270,7 @@ async fn web_host_ready(entry: &NodeEntry, admin: &AdminClient) -> Result<bool, 
             return Ok(true);
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err("Das neue Siegel des Owner-Knotens (Dienst Websites) zählt noch nicht - bitte gleich noch \
-                        einmal hochladen."
-                .into());
+            return Err(texts::t("site.seal_pending").into());
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -312,20 +303,18 @@ pub(crate) async fn checked_request(app: &App, id: &str, body: &Map<String, Valu
     let dir = app.node_dir(&entry);
     let description = text(body, "description").trim().to_owned();
     check_text(&description, 0, MAX_APP_DESCRIPTION_CHARS, false, "description")
-        .map_err(|_| "Beschreibung: höchstens 500 Zeichen, eine Zeile".to_owned())?;
+        .map_err(|_| texts::t("site.description_size").to_owned())?;
     let address = text(body, "address").trim().to_ascii_lowercase();
     if !address.is_empty() {
-        check_name(&address).map_err(|_| {
-            "Adresse: 2-40 Zeichen a-z, 0-9 und -, nicht mit - beginnend oder endend, kein --".to_owned()
-        })?;
+        check_name(&address).map_err(|_| texts::t("site.bad_address").to_owned())?;
     }
     let existing = match text(body, "app").trim() {
         "" => None,
         raw => {
-            let app_id = Id::parse(raw).map_err(|_| "keine App-ID".to_owned())?;
+            let app_id = Id::parse(raw).map_err(|_| texts::t("site.no_app_id").to_owned())?;
             let keys = crate::moderation::app_keys(&dir).await;
             if !keys.iter().any(|key| key["id"] == json!(app_id.as_str())) {
-                return Err("Diese App hat ihren Schlüssel nicht im Ordner des Owner-Knotens.".into());
+                return Err(texts::t("names.app_key_missing").into());
             }
             Some(app_id)
         }
@@ -334,7 +323,7 @@ pub(crate) async fn checked_request(app: &App, id: &str, body: &Map<String, Valu
     if existing.is_none() {
         let count = name.chars().count();
         if count == 0 || count > MAX_APP_NAME_CHARS || name.chars().any(char::is_control) {
-            return Err(format!("Name der Website: 1-{MAX_APP_NAME_CHARS} Zeichen"));
+            return Err(texts::fill("site.name_size", &[("max", &MAX_APP_NAME_CHARS.to_string())]));
         }
     }
     Ok(Checked { description, address, existing, name })
@@ -368,17 +357,14 @@ pub(crate) async fn publish_folder(
     };
     let url = entry.local_url();
     let described = (!description.is_empty()).then_some(description.as_str());
-    let done = patient(|| {
-        bridge_node_cli::apps::publish(&dir, &app_id, folder, Vec::new(), Some(start), described, Some(&url))
-    })
-    .await
-    .map_err(|error| {
-        if new {
-            format!("{error} (Die App ist angelegt - „Neue Version“ versucht es noch einmal.)")
-        } else {
-            error
-        }
-    })?;
+    let done =
+        patient(|| {
+            bridge_node_cli::apps::publish(&dir, &app_id, folder, Vec::new(), Some(start), described, Some(&url))
+        })
+        .await
+        .map_err(|error| {
+            if new { texts::fill("site.created_retry", &[("error", &error.to_string())]) } else { error }
+        })?;
 
     // The address: a name for the app, like "Name anmelden". The site is published either way.
     let (mut registered, mut address_error) = (Value::Null, Value::Null);
@@ -416,12 +402,10 @@ pub async fn delete(app: &App, id: &str, body: &Map<String, Value>) -> Result<Va
     let entry = entry_of(app, id).await?;
     admin_client(app, &entry)?;
     let dir = app.node_dir(&entry);
-    let app_id = Id::parse(text(body, "app").trim()).map_err(|_| "keine App-ID".to_owned())?;
+    let app_id = Id::parse(text(body, "app").trim()).map_err(|_| texts::t("site.no_app_id").to_owned())?;
     let keys = crate::moderation::app_keys(&dir).await;
     if !keys.iter().any(|key| key["id"] == json!(app_id.as_str())) {
-        return Err("Diese App hat ihren Schlüssel nicht im Ordner des Owner-Knotens – löschen kann sie nur, wer den \
-                    Schlüssel hat (fremde Apps: „Sperren“)."
-            .into());
+        return Err(texts::t("site.delete_foreign").into());
     }
     let url = entry.local_url();
     let names = patient(|| bridge_node_cli::apps::delete(&dir, &app_id, Some(&url))).await?;
@@ -435,44 +419,42 @@ pub async fn change_hosts(app: &App, id: &str, body: &Map<String, Value>) -> Res
     let entry = entry_of(app, id).await?;
     admin_client(app, &entry)?;
     let dir = app.node_dir(&entry);
-    let app_id = Id::parse(text(body, "app").trim()).map_err(|_| "keine App-ID".to_owned())?;
-    let list = body.get("hosts").and_then(Value::as_array).ok_or("hosts: eine Liste von Knoten-IDs")?;
+    let app_id = Id::parse(text(body, "app").trim()).map_err(|_| texts::t("site.no_app_id").to_owned())?;
+    let list = body.get("hosts").and_then(Value::as_array).ok_or(texts::t("site.hosts_list"))?;
     if list.len() > MAX_APP_HOSTS {
-        return Err(format!("Höchstens {MAX_APP_HOSTS} Hosts je App."));
+        return Err(texts::fill("site.hosts_max", &[("max", &MAX_APP_HOSTS.to_string())]));
     }
     let mut wanted: Vec<Id> = Vec::with_capacity(list.len() + 1);
     for value in list {
-        let host = value.as_str().and_then(|text| Id::parse(text).ok()).ok_or("hosts: keine Knoten-ID")?;
+        let host = value.as_str().and_then(|text| Id::parse(text).ok()).ok_or(texts::t("site.hosts_bad"))?;
         if !wanted.contains(&host) {
             wanted.push(host);
         }
     }
     if bridge_node_cli::backup::app_of(&dir).as_ref() == Some(&app_id) {
-        return Err("Das Owner-Backup verwaltet BridgeControll selbst (es liegt auf allen Web-Hosts).".into());
+        return Err(texts::t("site.backup_own").into());
     }
     let keys = crate::moderation::app_keys(&dir).await;
     if !keys.iter().any(|key| key["id"] == json!(app_id.as_str())) {
-        return Err("Diese App hat ihren Schlüssel nicht im Ordner des Owner-Knotens – ihre Hosts wählt, wer den \
-                    Schlüssel hat."
-            .into());
+        return Err(texts::t("site.hosts_foreign").into());
     }
     // The owner node stays a host; every other one needs a `web` seal (checked in the network as this PC sees it).
     {
         let cache = app.poller.cache(&entry.id);
         let cache = cache.read().await;
-        let owner = cache.info.as_ref().map(|info| info.card.id().clone()).ok_or("Der Owner-Knoten läuft nicht.")?;
-        let state = &cache.net.as_ref().ok_or("Der Owner-Knoten lädt noch das Log.")?.state;
+        let owner = cache.info.as_ref().map(|info| info.card.id().clone()).ok_or(texts::t("site.owner_off"))?;
+        let state = &cache.net.as_ref().ok_or(texts::t("site.owner_loading"))?.state;
         if !wanted.contains(&owner) {
             wanted.insert(0, owner.clone()); // the new hosts fetch the files from it
         }
         if wanted.len() > MAX_APP_HOSTS {
-            return Err(format!("Höchstens {MAX_APP_HOSTS} Hosts je App."));
+            return Err(texts::fill("site.hosts_max", &[("max", &MAX_APP_HOSTS.to_string())]));
         }
         let now = now_ms();
         if let Some(host) = wanted.iter().find(|host| *host != &owner && !is_web_host(state, host, now)) {
-            return Err(format!(
-                "Knoten {} hat kein Siegel mit „Apps (web)“ – erst neu siegeln (Dienst „Apps (web)“ anhaken).",
-                host.as_str().chars().take(12).collect::<String>()
+            return Err(texts::fill(
+                "site.host_no_web",
+                &[("id", &(host.as_str().chars().take(12).collect::<String>()).to_string())],
             ));
         }
     }
@@ -482,7 +464,7 @@ pub async fn change_hosts(app: &App, id: &str, body: &Map<String, Value>) -> Res
         .map_err(|e| e.to_string())??
         .into_iter()
         .find(|hosted| hosted.app == app_id)
-        .ok_or("Diese App liegt nicht (mehr) auf dem Owner-Knoten.")?;
+        .ok_or(texts::t("site.not_on_owner"))?;
     let add: Vec<Id> = wanted.iter().filter(|host| !current.hosts.contains(host)).cloned().collect();
     let remove: Vec<Id> = current.hosts.iter().filter(|host| !wanted.contains(host)).cloned().collect();
     if add.is_empty() && remove.is_empty() {
@@ -538,11 +520,11 @@ mod tests {
         assert!(info.bad.contains(&"Mein Bild.png".to_owned()) && info.bad.contains(&"bilder/Größe.jpg".to_owned()));
         let problems = info.problems("index.html");
         assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("nicht erlaubt"), "{problems:?}");
-        assert!(scan(&site, "start.html")?.problems("start.html")[0].contains("fehlt"));
+        assert!(problems[0].contains("not allowed"), "{problems:?}");
+        assert!(scan(&site, "start.html")?.problems("start.html")[0].contains("is missing"));
         let empty = dir.path().join("leer");
         std::fs::create_dir_all(&empty).map_err(|e| e.to_string())?;
-        assert_eq!(scan(&empty, "index.html")?.problems("index.html"), vec!["Der Ordner ist leer.".to_owned()]);
+        assert_eq!(scan(&empty, "index.html")?.problems("index.html"), vec![texts::t("site.empty").to_owned()]);
         Ok(())
     }
 
@@ -555,7 +537,7 @@ mod tests {
             write(&site.join("index.html"), b"x");
             write(&site.join("tief/drin").join(key.to_uppercase()), b"{}");
             let info = scan(&site, "index.html")?;
-            assert!(info.key.is_some() && info.problems("index.html")[0].contains("Schlüssel"), "{key}");
+            assert!(info.key.is_some() && info.problems("index.html")[0].contains("key file"), "{key}");
         }
         let site = dir.path().join("mit-app-key");
         write(&site.join("index.html"), b"x");
@@ -587,7 +569,7 @@ mod tests {
             deep = deep.join(format!("e{level}"));
         }
         write(&deep.join("a.txt"), b"x");
-        assert!(scan(&dir.path().join("tief"), "index.html").is_err_and(|e| e.contains("Ebenen")));
+        assert!(scan(&dir.path().join("tief"), "index.html").is_err_and(|e| e.contains("folder levels")));
         #[cfg(unix)]
         {
             // A link out of the folder is not followed (like the upload).

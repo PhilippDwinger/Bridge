@@ -100,20 +100,20 @@ async fn a_second_node_hosts_a_website_too() -> TestResult {
     // Attack and mistakes: no list, bad IDs, too many, a made-up app, a member's node asking - all refused.
     let fake_app = owner_id.clone(); // a valid ID, but no app of the owner folder
     for (bad, says) in [
-        (json!({"app": app_id}), "Liste"),
-        (json!({"app": app_id, "hosts": "x"}), "Liste"),
-        (json!({"app": app_id, "hosts": ["../../etc"]}), "Knoten-ID"),
-        (json!({"app": app_id, "hosts": [5]}), "Knoten-ID"),
-        (json!({"app": app_id, "hosts": vec![second_id.clone(); 65]}), "Höchstens 64"),
-        (json!({"app": "kaputt", "hosts": []}), "App-ID"),
-        (json!({"app": fake_app, "hosts": []}), "Schlüssel nicht im Ordner"),
+        (json!({"app": app_id}), "list"),
+        (json!({"app": app_id, "hosts": "x"}), "list"),
+        (json!({"app": app_id, "hosts": ["../../etc"]}), "node ID"),
+        (json!({"app": app_id, "hosts": [5]}), "node ID"),
+        (json!({"app": app_id, "hosts": vec![second_id.clone(); 65]}), "At most 64"),
+        (json!({"app": "kaputt", "hosts": []}), "app ID"),
+        (json!({"app": fake_app, "hosts": []}), "does not have its key"),
     ] {
         let (status, answer) = app.post(&path, &bad).await?;
         assert!(status == 400 && answer.to_string().contains(says), "{bad}: {status} {answer}");
     }
     let (status, answer) =
         app.post(&format!("/api/nodes/{second}/app-hosts"), &json!({"app": app_id, "hosts": []})).await?;
-    assert!(status == 400 && answer.to_string().contains("Owner"), "{status} {answer}");
+    assert!(status == 400 && answer.to_string().contains("owner"), "{status} {answer}");
     assert_eq!(dashboard_app(&app, &owner).await?["hosts"], json!(2), "nothing refused changed it");
 
     // Taken away again: the owner node alone; the second node stops serving it.

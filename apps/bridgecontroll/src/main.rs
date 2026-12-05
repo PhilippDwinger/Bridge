@@ -8,7 +8,7 @@
 //! Without a command it runs the app: the UI on 127.0.0.1, the browser opens with a one-time login link (also printed),
 //! the nodes marked for autostart start. One app per app folder (an exclusive lock, held while it runs): a second start
 //! only opens the browser (with a new login link, proven by the running app) and ends. `--autostart` (start with the
-//! system): no browser. Ends with Ctrl+C or "Beenden" in the UI - or for an update (docs/12): the checked new version
+//! system): no browser. Ends with Ctrl+C or "Quit" in the UI - or for an update (docs/12): the checked new version
 //! takes the program's place and starts with `--after-update <old version>` (it waits for the lock), see
 //! [`bridgecontroll::update::hand_over`].
 //!
@@ -28,10 +28,10 @@ use std::process::ExitCode;
 use bridgecontroll::logfile::{DEFAULT_KEEP, DEFAULT_MAX_BYTES, LogWriter, RotatingLog};
 use bridgecontroll::{InstanceLock, Options, default_app_dir, delegate, open_login};
 
-const USAGE: &str = "Aufruf:
-  bridgecontroll [--data <app-ordner>] [--port 7380] [--no-browser] [--autostart]
-  bridgecontroll node [--supervised] --data <knoten-ordner> [Optionen von bridge-node]
-  bridgecontroll gate [--supervised] --listen 127.0.0.1:<port> --routes <datei>";
+const USAGE: &str = "Usage:
+  bridgecontroll [--data <app folder>] [--port 7380] [--no-browser] [--autostart]
+  bridgecontroll node [--supervised] --data <node folder> [options of bridge-node]
+  bridgecontroll gate [--supervised] --listen 127.0.0.1:<port> --routes <file>";
 
 struct AppArgs {
     data: Option<PathBuf>,
@@ -47,14 +47,14 @@ fn app_args(args: &[String]) -> Result<AppArgs, String> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--data" => parsed.data = Some(PathBuf::from(iter.next().ok_or("--data braucht einen Ordner")?)),
+            "--data" => parsed.data = Some(PathBuf::from(iter.next().ok_or("--data needs a folder")?)),
             "--port" => {
-                let port = iter.next().ok_or("--port braucht eine Zahl")?;
+                let port = iter.next().ok_or("--port needs a number")?;
                 parsed.port = port.parse().ok().filter(|port| *port >= 1024).ok_or("--port: 1024-65535")?;
             }
             "--no-browser" => parsed.browser = false,
             "--after-update" => {
-                let version = iter.next().ok_or("--after-update braucht eine Version")?;
+                let version = iter.next().ok_or("--after-update needs a version")?;
                 bridge_core::release::Version::parse(version).map_err(|_| "--after-update: a.b.c")?;
                 parsed.after_update = Some(version.clone());
             }
@@ -64,7 +64,7 @@ fn app_args(args: &[String]) -> Result<AppArgs, String> {
             }
             "--help" | "-h" => return Err(USAGE.to_owned()),
             "--version" => return Err(format!("bridgecontroll {}", env!("CARGO_PKG_VERSION"))),
-            other => return Err(format!("unbekanntes Argument {other}\n{USAGE}")),
+            other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
     Ok(parsed)
@@ -139,7 +139,7 @@ async fn app(args: &[String]) -> ExitCode {
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(error) => {
-            eprintln!("Programm-Pfad unbekannt: {error}");
+            eprintln!("program path unknown: {error}");
             return ExitCode::from(2);
         }
     };
@@ -159,7 +159,7 @@ async fn app(args: &[String]) -> ExitCode {
             .with_writer(LogWriter(log))
             .with_ansi(false)
             .init(),
-        Err(error) => eprintln!("Log-Datei: {error}"),
+        Err(error) => eprintln!("log file: {error}"),
     }
     if let Some(from) = &parsed.after_update {
         bridgecontroll::update::after_update(&exe, &app_dir, from);
@@ -174,33 +174,33 @@ async fn app(args: &[String]) -> ExitCode {
         Ok(running) => running,
         Err(message) => {
             eprintln!("{message}");
-            tracing::error!(%message, "Start fehlgeschlagen");
+            tracing::error!(%message, "start failed");
             return ExitCode::from(2);
         }
     };
     let login = running.login_url();
-    println!("BridgeControll läuft auf http://127.0.0.1:{}", running.addr().port());
-    println!("Anmelden (einmal gültig, 5 Minuten): {login}");
+    println!("BridgeControll runs on http://127.0.0.1:{}", running.addr().port());
+    println!("Log in (valid once, 5 minutes): {login}");
     if parsed.browser {
         if let Err(error) = open_login(running.app().options.app_dir.as_path(), &login) {
-            eprintln!("{error} - bitte den Link oben selbst öffnen.");
+            eprintln!("{error} - please open the link above yourself.");
         }
     }
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         () = running.quit_requested() => {}
     }
-    println!("BridgeControll beendet die Knoten …");
+    println!("BridgeControll is stopping the nodes …");
     let app = std::sync::Arc::clone(running.app());
     running.shutdown().await;
     if let Some(pending) = app.updater.take_pending() {
         drop(app);
         match bridgecontroll::update::hand_over(&exe, &app_dir, args, &pending).await {
             bridgecontroll::update::HandOver::Started => {
-                tracing::info!(version = %pending.version, "Update: die neue Version läuft");
+                tracing::info!(version = %pending.version, "update: the new version runs");
             }
             bridgecontroll::update::HandOver::WentBack(why) => {
-                tracing::error!(%why, "Update: zurück zur alten Version");
+                tracing::error!(%why, "update: back to the old version");
             }
         }
     }
@@ -224,10 +224,10 @@ async fn lock_after_update(app_dir: &std::path::Path) -> Result<Option<InstanceL
 /// Another app holds the folder's lock: ask it for a login link (it proves its launch key) and open the browser.
 async fn second_start(app_dir: &std::path::Path, autostart: bool) -> ExitCode {
     let Some(login) = delegate(app_dir).await else {
-        eprintln!("BridgeControll läuft schon für {}, antwortet aber nicht.", app_dir.display());
+        eprintln!("BridgeControll runs already for {}, but does not answer.", app_dir.display());
         return ExitCode::from(1);
     };
-    println!("BridgeControll läuft schon - öffne: {login}");
+    println!("BridgeControll runs already - open: {login}");
     if !autostart {
         if let Err(error) = open_login(app_dir, &login) {
             eprintln!("{error}");

@@ -21,6 +21,7 @@ use bridge_transport::download::{self, HostRule};
 use rand_core::{OsRng, RngCore as _};
 use serde_json::{Value, json};
 
+use crate::texts;
 use crate::{App, INSTANCE_FILE, config, now_ms};
 
 /// Paddy's public release keys (in `bridge-node release`, which signs with them; empty: self-update is off).
@@ -259,20 +260,20 @@ impl Updater {
 /// The newest announced version for this system, if it is higher than this one.
 async fn latest(source: &Source) -> Result<Option<Release>, String> {
     if source.keys.is_empty() {
-        return Err("Noch kein Update-Schlüssel im Programm".into());
+        return Err(texts::t("update.no_key").into());
     }
-    let platform = platform().ok_or("Für dieses System gibt es keine Updates")?;
+    let platform = platform().ok_or(texts::t("update.no_platform"))?;
     let bytes = download::fetch(&source.announcement, &source.rule, MAX_ANNOUNCEMENT_BYTES, ANNOUNCEMENT_TIMEOUT)
         .await
-        .map_err(|e| format!("Update-Ankündigung nicht erreichbar: {e}"))?;
+        .map_err(|e| texts::fill("update.announcement_unreachable", &[("error", &e.to_string())]))?;
     let (release, _) = verify_announcement(&bytes, &source.keys, now_ms())
-        .map_err(|e| format!("Update-Ankündigung abgelehnt: {e}"))?;
+        .map_err(|e| texts::fill("update.announcement_refused", &[("error", &e.to_string())]))?;
     if release.version <= own_version() {
         return Ok(None);
     }
     let Some(file) = release.file(platform) else { return Ok(None) };
     if !file.url.starts_with(&source.file_prefix) {
-        return Err("Update-Ankündigung abgelehnt: die Datei liegt nicht bei Bridge auf GitHub".into());
+        return Err(texts::t("update.announcement_foreign").into());
     }
     Ok(Some(release))
 }
@@ -318,7 +319,7 @@ pub fn beside(program: &Path, suffix: &str) -> PathBuf {
 
 /// Downloads and checks the announced version, then ends the app so that [`hand_over`] puts it in place.
 pub async fn install(app: &App, auto: bool) -> Result<Value, String> {
-    let program = app.options.program.clone().ok_or("Dieses Programm aktualisiert sich nicht selbst")?;
+    let program = app.options.program.clone().ok_or(texts::t("update.not_self"))?;
     let updater = &app.updater;
     if lock(&updater.state).available.is_none() {
         check(app).await?;
@@ -326,9 +327,9 @@ pub async fn install(app: &App, auto: bool) -> Result<Value, String> {
     let release = {
         let mut state = lock(&updater.state);
         if state.installing || state.checking {
-            return Err("Läuft schon".into());
+            return Err(texts::t("update.running").into());
         }
-        let release = state.available.clone().ok_or("BridgeControll ist aktuell")?;
+        let release = state.available.clone().ok_or(texts::t("update.current"))?;
         state.installing = true;
         release
     };
@@ -338,7 +339,7 @@ pub async fn install(app: &App, auto: bool) -> Result<Value, String> {
         Ok(file) => {
             *lock(&updater.pending) = Some(Pending { file, version: release.version, from: own_version(), auto });
             drop(state);
-            tracing::info!(version = %release.version, "Update geladen und geprüft - BridgeControll startet neu");
+            tracing::info!(version = %release.version, "update downloaded and checked - BridgeControll restarts");
             app.quit.notify_waiters();
             app.quit.notify_one();
             Ok(updater.status())
@@ -352,27 +353,24 @@ pub async fn install(app: &App, auto: bool) -> Result<Value, String> {
 }
 
 async fn fetch_file(source: &Source, program: &Path, release: &Release) -> Result<PathBuf, String> {
-    let platform = platform().ok_or("Für dieses System gibt es keine Updates")?;
-    let file = release.file(platform).ok_or("Für dieses System gibt es keine Datei")?;
+    let platform = platform().ok_or(texts::t("update.no_platform"))?;
+    let file = release.file(platform).ok_or(texts::t("update.no_file"))?;
     if !file.url.starts_with(&source.file_prefix) {
-        return Err("Die Datei liegt nicht bei Bridge auf GitHub".into());
+        return Err(texts::t("update.file_foreign").into());
     }
     let target = beside(program, ".new");
     let _ = std::fs::remove_file(&target);
     let hash = download::download_to(&file.url, &source.rule, &target, file.size, FILE_TIMEOUT).await.map_err(|e| {
         let folder = program.parent().map(|dir| dir.display().to_string()).unwrap_or_default();
         if matches!(e, bridge_transport::TransportError::Config(_)) {
-            format!(
-                "BridgeControll liegt in einem Ordner, in den es nicht schreiben darf ({folder}) - leg es in einen \
-                 eigenen Ordner (z. B. Dokumente\\BridgeControll): {e}"
-            )
+            texts::fill("update.folder_locked", &[("folder", &folder.to_string()), ("error", &e.to_string())])
         } else {
-            format!("Laden ging nicht: {e}")
+            texts::fill("update.download_failed", &[("error", &e.to_string())])
         }
     })?;
     if hash != file.sha256 {
         let _ = std::fs::remove_file(&target);
-        return Err("Die geladene Datei passt nicht zur Unterschrift - verworfen".into());
+        return Err(texts::t("update.bad_hash").into());
     }
     #[cfg(unix)]
     {
@@ -406,7 +404,7 @@ pub async fn background(app: Arc<App>) {
             if let Some(version) = available.filter(|version| saved.auto && saved.failed.as_ref() != Some(version)) {
                 match install(&app, true).await {
                     Ok(_) => return,
-                    Err(error) => tracing::warn!(%error, %version, "automatisches Update"),
+                    Err(error) => tracing::warn!(%error, %version, "automatic update"),
                 }
             }
         }
@@ -462,7 +460,7 @@ pub async fn hand_over(program: &Path, app_dir: &Path, args: &[String], pending:
     let (why, its_fault) = match swap_in(program, &old, &pending.file) {
         Err(error) => (error, false),
         Ok(()) => match spawn(program, &args, true) {
-            Err(error) => (format!("Start: {error}"), true),
+            Err(error) => (texts::fill("update.start", &[("error", &error.to_string())]), true),
             Ok(mut child) => match wait_for(&mut child, app_dir, &to).await {
                 Ok(()) => return HandOver::Started,
                 Err(error) => {
@@ -473,7 +471,7 @@ pub async fn hand_over(program: &Path, app_dir: &Path, args: &[String], pending:
             },
         },
     };
-    tracing::error!(%why, version = %to, "Update ging schief - zurück zur alten Version");
+    tracing::error!(%why, version = %to, "update went wrong - back to the old version");
     go_back(program, &old, &pending.file);
     edit_saved(app_dir, |saved| {
         if its_fault {
@@ -482,7 +480,7 @@ pub async fn hand_over(program: &Path, app_dir: &Path, args: &[String], pending:
         saved.last = Some(json!({"from": from, "to": to, "ok": false, "at": now_ms(), "why": why}));
     });
     if let Err(error) = spawn(program, &args, false) {
-        tracing::error!(%error, "alte Version startet nicht wieder");
+        tracing::error!(%error, "old version does not start again");
     }
     HandOver::WentBack(why)
 }
@@ -525,7 +523,7 @@ fn swap_in(program: &Path, old: &Path, new: &Path) -> Result<(), String> {
     rename(program, old).map_err(|e| format!("{} → .old: {e}", program.display()))?;
     if let Err(error) = rename(new, program) {
         if let Err(back) = rename(old, program) {
-            tracing::error!(%back, "alte Version zurückholen");
+            tracing::error!(%back, "bring back the old version");
         }
         return Err(format!(".new → {}: {error}", program.display()));
     }
@@ -538,11 +536,11 @@ fn go_back(program: &Path, old: &Path, new: &Path) {
         let _ = std::fs::remove_file(&bad);
         if program.exists() {
             if let Err(error) = rename(program, &bad) {
-                tracing::error!(%error, "neue Version beiseite legen");
+                tracing::error!(%error, "put the new version aside");
             }
         }
         if let Err(error) = rename(old, program) {
-            tracing::error!(%error, "alte Version zurückholen");
+            tracing::error!(%error, "bring back the old version");
         }
     }
     let _ = std::fs::remove_file(new);
@@ -566,14 +564,14 @@ async fn wait_for(child: &mut std::process::Child, app_dir: &Path, version: &str
     let deadline = tokio::time::Instant::now() + START_WAIT;
     while tokio::time::Instant::now() < deadline {
         if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!("die neue Version hat sich gleich beendet ({status})"));
+            return Err(texts::fill("update.ended_at_once", &[("status", &status.to_string())]));
         }
         if running_version(app_dir).as_deref() == Some(version) {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    Err(format!("die neue Version lief nach {} s noch nicht", START_WAIT.as_secs()))
+    Err(texts::fill("update.not_running", &[("seconds", &START_WAIT.as_secs().to_string())]))
 }
 
 #[cfg(test)]

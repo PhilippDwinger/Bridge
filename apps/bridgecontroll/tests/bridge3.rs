@@ -86,7 +86,7 @@ async fn get_json(url: &str) -> Option<(u16, Value)> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bridge3_servers_in_a_network() -> TestResult {
     let Some(python) = python() else {
-        eprintln!("kein Python auf diesem Rechner - Test übersprungen");
+        eprintln!("no Python on this machine - test skipped");
         return Ok(());
     };
     let code = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -113,21 +113,21 @@ async fn bridge3_servers_in_a_network() -> TestResult {
         )
         .await?;
     assert!(
-        status == 200 && answer["started"] == false && answer["problem"].to_string().contains("Bridge-3-Ordner"),
+        status == 200 && answer["started"] == false && answer["problem"].to_string().contains("Bridge 3 folder"),
         "{answer}"
     );
     app.ok("/api/bridge3/spiel/delete", &json!({"confirm": "spiel"})).await?;
     let empty = tempfile::tempdir().map_err(|e| e.to_string())?;
     let (status, answer) =
         app.post("/api/bridge3/settings", &json!({"code_dir": empty.path().display().to_string()})).await?;
-    assert!(status == 400 && answer.to_string().contains("kein Bridge-3-Ordner"), "{answer}");
+    assert!(status == 400 && answer.to_string().contains("is not a Bridge 3 folder"), "{answer}");
     let settings = app
         .ok("/api/bridge3/settings", &json!({"code_dir": code.path().display().to_string(), "python": python}))
         .await?;
     assert_eq!(settings["ok"], json!(true), "{settings}");
 
     // A server: local first (127.0.0.1 only, its local address).
-    for (bad, why) in [("bridge4", "Pfad"), ("admin", "Pfad"), ("A", "Zeichen")] {
+    for (bad, why) in [("bridge4", "path"), ("admin", "path"), ("A", "characters")] {
         let (status, answer) = app
             .post(&format!("/api/nodes/{owner}/bridge3-add"), &json!({"id": bad, "name": "X", "password": "geheim123"}))
             .await?;
@@ -136,7 +136,7 @@ async fn bridge3_servers_in_a_network() -> TestResult {
     let (status, answer) = app
         .post(&format!("/api/nodes/{owner}/bridge3-add"), &json!({"id": "kurz", "name": "X", "password": "1234"}))
         .await?;
-    assert!(status == 400 && answer.to_string().contains("Passwort"), "{answer}");
+    assert!(status == 400 && answer.to_string().contains("Password"), "{answer}");
     let added = app
         .ok(
             &format!("/api/nodes/{owner}/bridge3-add"),
@@ -200,7 +200,7 @@ async fn bridge3_servers_in_a_network() -> TestResult {
             &json!({"id": "zwei", "name": "Zwei", "password": "geheim123"}),
         )
         .await?;
-    assert!(status == 400 && answer.to_string().contains("Owner"), "{answer}");
+    assert!(status == 400 && answer.to_string().contains("owner"), "{answer}");
     app.shutdown().await;
     Ok(())
 }

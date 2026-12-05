@@ -112,7 +112,7 @@ async fn only_a_newer_version_paddy_signed_is_taken() -> TestResult {
     let stranger = ReleaseKey::generate(&mut OsRng);
     server.announce(&server.release("9.0.0", "new", &new_file, hash)?, &stranger)?;
     let (status, answer) = app.post("/api/update/check", &json!({})).await?;
-    assert!(status == 400 && answer.to_string().contains("abgelehnt"), "foreign key: {answer}");
+    assert!(status == 400 && answer.to_string().contains("refused"), "foreign key: {answer}");
     let mut elsewhere = server.release("9.0.0", "new", &new_file, hash)?;
     elsewhere.files[0].url = format!("{}/other/new", server.base);
     server.announce(&elsewhere, &server.key)?;
@@ -124,7 +124,7 @@ async fn only_a_newer_version_paddy_signed_is_taken() -> TestResult {
     let (status, answer) = app.post("/api/update/check", &json!({})).await?;
     assert_eq!((status, answer["available"]["version"].clone()), (200, json!("9.0.0")), "{answer}");
     let (status, answer) = app.post("/api/update/install", &json!({})).await?;
-    assert!(status == 400 && answer.to_string().contains("passt nicht"), "{answer}");
+    assert!(status == 400 && answer.to_string().contains("does not match"), "{answer}");
     assert!(!update::beside(&program, ".new").exists(), "the wrong file is gone");
     assert_eq!(std::fs::read(&program).map_err(|e| e.to_string())?, b"old program");
     assert!(app.running.app().updater.take_pending().is_none());
