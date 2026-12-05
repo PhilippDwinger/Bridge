@@ -7,7 +7,9 @@
 //! - **Entries**: `create` (version 1), `recover` (version + 1: a new passkey and a new code hash, proved by the old
 //!   code in clear - that code is worthless afterwards, every other device is out), `add` and `remove` (a device more or
 //!   less, signed by a passkey of the account: a WebAuthn assertion over [`Entry::approval_challenge`], docs/11 §14),
-//!   `allow` and `revoke` (a website may use the login or no longer, signed the same way, docs/11 §20).
+//!   `allow` and `revoke` (a website may use the login or no longer, signed the same way, docs/11 §20), `move` (a
+//!   device swaps its passkey of the old login node's address for one of the new address, signed by the old one over
+//!   [`move_challenge`], docs/11 §21).
 //!   Every storage node checks every entry itself; a node can not take an account over (only refuse service).
 //! - **Tokens** (statements signed by the node that checked the passkey): a **session** (`t: "session"`, at most
 //!   12 h, `{account}`) and an **app token** (`t: "login"`, at most 1 h, `{app, user, name}` with `user = H(account,
@@ -23,10 +25,19 @@ use crate::json::{canonical, parse_strict};
 use crate::statement::{MAX_STATEMENT_BYTES, Statement};
 use crate::webauthn::{
     Credential, MAX_AUTH_DATA, MAX_CLIENT_DATA, MAX_CREDENTIAL_ID, MAX_SIGNATURE, MAX_SPKI, check_approval,
+    relying_party,
 };
 
 /// Longest display name.
 pub const MAX_NAME_CHARS: usize = 40;
+/// How long a move confirmation is good (docs/11 §21): 10 minutes.
+pub const MOVE_GRANT_MS: i64 = 10 * 60 * 1000;
+/// Leeway for clocks that differ between the old and the new login node.
+const MOVE_SKEW_MS: i64 = 2 * 60 * 1000;
+/// Bytes of a move confirmation's nonce.
+pub const MOVE_NONCE_BYTES: usize = 16;
+/// Longest move target (an origin).
+pub const MAX_MOVE_TARGET: usize = 200;
 /// Bytes of a recovery code (120 bits - 24 characters of Base32).
 pub const RECOVERY_CODE_BYTES: usize = 15;
 /// Largest entry (an approval carries client data of up to 4 KiB).
@@ -266,6 +277,44 @@ pub enum Entry {
         /// A passkey of the account signs it.
         approval: Approval,
     },
+    /// A device moves to the new login node (docs/11 §21): the approving passkey is swapped for `credential` (the
+    /// device keeps its name). The approval is over [`move_challenge`] - not over the entry, which the old passkey
+    /// can not know yet.
+    Move {
+        /// The account.
+        account: Id,
+        /// Its new version.
+        version: u32,
+        /// The new passkey (of the new address).
+        credential: Credential,
+        /// The new address (an origin) the device confirmed.
+        to: String,
+        /// Makes each confirmation unique.
+        nonce: [u8; MOVE_NONCE_BYTES],
+        /// The confirmation is good until then (ms).
+        exp: i64,
+        /// When (ms).
+        at: i64,
+        /// The old passkey confirms the move.
+        approval: Approval,
+    },
+}
+
+/// The challenge a passkey signs to move its device to the address `to` (docs/11 §21):
+/// `H("bridge4/login/move\n" ‖ canonical {"exp", "nonce", "to"})`. It names no account - the passkey does.
+pub fn move_challenge(to: &str, nonce: &[u8; MOVE_NONCE_BYTES], exp: i64) -> CoreResult<[u8; 32]> {
+    check_move_target(to)?;
+    let grant = json!({"exp": exp, "nonce": b64(nonce), "to": to});
+    Ok(sha256_parts(&[b"bridge4/login/move\n", &canonical(&grant)?]))
+}
+
+/// A move target is exactly an origin a node can be a relying party for (`https://<host>[:port]`; `http` only for
+/// `localhost`), at most [`MAX_MOVE_TARGET`] characters.
+pub fn check_move_target(to: &str) -> CoreResult<()> {
+    match relying_party(to) {
+        Some((_, origin)) if origin == to && to.len() <= MAX_MOVE_TARGET => Ok(()),
+        _ => Err(CoreError::format("move: the target is an origin (https://host[:port])")),
+    }
 }
 
 /// The label of the first device (create, recover).
@@ -391,7 +440,18 @@ impl Entry {
                 let approval = Approval::from_value(object.get("approval"))?;
                 Ok(Self::Revoke { account, version, app, at, approval })
             }
-            _ => Err(CoreError::format("entry: op create, recover, add, remove, allow or revoke")),
+            "move" => {
+                exact(object, &["op", "v", "account", "cred", "to", "nonce", "exp", "at", "approval"])?;
+                let version = later_version(number("v")?)?;
+                let credential = credential_of(object.get("cred"))?;
+                let to = text("to")?.to_owned();
+                check_move_target(&to)?;
+                let nonce = b64_fixed::<MOVE_NONCE_BYTES>(text("nonce")?, "nonce")?;
+                let exp = number("exp")?;
+                let approval = Approval::from_value(object.get("approval"))?;
+                Ok(Self::Move { account, version, credential, to, nonce, exp, at, approval })
+            }
+            _ => Err(CoreError::format("entry: op create, recover, add, remove, allow, revoke or move")),
         }
     }
 
@@ -403,7 +463,8 @@ impl Entry {
             Self::Add { approval, .. }
             | Self::Remove { approval, .. }
             | Self::Allow { approval, .. }
-            | Self::Revoke { approval, .. },
+            | Self::Revoke { approval, .. }
+            | Self::Move { approval, .. },
             Some(object),
         ) = (self, value.as_object_mut())
         {
@@ -437,6 +498,10 @@ impl Entry {
             Self::Revoke { account, version, app, at, .. } => json!({
                 "op": "revoke", "v": version, "account": account.as_str(), "app": app.as_str(), "at": at,
             }),
+            Self::Move { account, version, credential, to, nonce, exp, at, .. } => json!({
+                "op": "move", "v": version, "account": account.as_str(), "cred": credential_value(credential),
+                "to": to, "nonce": b64(nonce), "exp": exp, "at": at,
+            }),
         }
     }
 
@@ -459,7 +524,8 @@ impl Entry {
             | Self::Add { account, .. }
             | Self::Remove { account, .. }
             | Self::Allow { account, .. }
-            | Self::Revoke { account, .. } => account,
+            | Self::Revoke { account, .. }
+            | Self::Move { account, .. } => account,
         }
     }
 
@@ -472,21 +538,21 @@ impl Entry {
             | Self::Add { version, .. }
             | Self::Remove { version, .. }
             | Self::Allow { version, .. }
-            | Self::Revoke { version, .. } => *version,
+            | Self::Revoke { version, .. }
+            | Self::Move { version, .. } => *version,
         }
     }
 
     fn approved(&self, current: &Account, approval: &Approval) -> CoreResult<()> {
-        let device = current.device(&approval.credential_id).ok_or(CoreError::BadSignature)?;
-        check_approval(&approval.client_data, &approval.auth_data, &self.approval_challenge()?)?;
-        device.credential.verify_assertion(&approval.auth_data, &approval.client_data, &approval.signature)
+        approved_over(current, approval, &self.approval_challenge()?)
     }
 
     /// Applies the entry to the account as it is (`None`: not known yet) - or why not. `create` only for an unknown
     /// account; every other entry only as the next version: `recover` with the code that belongs to the current hash
     /// (every device but the new one is out), `add` and `remove` signed by a passkey of the account (at most
     /// [`MAX_DEVICES`] devices, at least one stays), `allow` and `revoke` likewise (a website not allowed yet, at most
-    /// [`MAX_SITES`]; an allowed one).
+    /// [`MAX_SITES`]; an allowed one), `move` signed by the passkey it swaps over [`move_challenge`] (at most
+    /// [`MOVE_GRANT_MS`] + leeway before its end, not after it; a new passkey) - once, as that passkey is gone after.
     pub fn apply(&self, current: Option<&Account>) -> CoreResult<Account> {
         let Some(current) = current else {
             return match self {
@@ -565,9 +631,33 @@ impl Entry {
                 next.sites.retain(|site| &site.app != app);
                 next.updated = *at;
             }
+            Self::Move { credential, to, nonce, exp, at, approval, .. } => {
+                approved_over(current, approval, &move_challenge(to, nonce, *exp)?)?;
+                if *at > *exp || *exp > at.saturating_add(MOVE_GRANT_MS + MOVE_SKEW_MS) {
+                    return Err(CoreError::format("entry: the move confirmation is not good at this time"));
+                }
+                if current.device(&credential.id).is_some() {
+                    return Err(CoreError::format("entry: this passkey is there already"));
+                }
+                let device = next
+                    .devices
+                    .iter_mut()
+                    .find(|device| device.credential.id == approval.credential_id)
+                    .ok_or(CoreError::BadSignature)?;
+                device.credential = credential.clone();
+                device.added = *at;
+                next.updated = *at;
+            }
         }
         Ok(next)
     }
+}
+
+/// Whether `approval` is a passkey of `current` signing `challenge` (an approval, see [`check_approval`]).
+fn approved_over(current: &Account, approval: &Approval, challenge: &[u8; 32]) -> CoreResult<()> {
+    let device = current.device(&approval.credential_id).ok_or(CoreError::BadSignature)?;
+    check_approval(&approval.client_data, &approval.auth_data, challenge)?;
+    device.credential.verify_assertion(&approval.auth_data, &approval.client_data, &approval.signature)
 }
 
 impl Account {
@@ -789,11 +879,14 @@ mod tests {
 
     /// A WebAuthn assertion of the test passkey `seed` (Ed25519) over `entry`'s approval challenge.
     fn approval(seed: u8, entry: &Entry, kind: &str) -> CoreResult<Approval> {
+        assertion(seed, &entry.approval_challenge()?, kind)
+    }
+
+    /// A WebAuthn assertion of the test passkey `seed` (Ed25519) over `challenge`.
+    fn assertion(seed: u8, challenge: &[u8; 32], kind: &str) -> CoreResult<Approval> {
         use ed25519_dalek::Signer as _;
-        let challenge = entry.approval_challenge()?;
-        let client_data = json!({"type": kind, "challenge": b64(&challenge), "origin": "https://pc.example"})
-            .to_string()
-            .into_bytes();
+        let client_data =
+            json!({"type": kind, "challenge": b64(challenge), "origin": "https://pc.example"}).to_string().into_bytes();
         let mut auth_data = crate::crypto::sha256(b"pc.example").to_vec();
         auth_data.extend_from_slice(&[0x05, 0, 0, 0, 0]);
         let mut message = auth_data.clone();
@@ -821,6 +914,128 @@ mod tests {
             *approval = signed;
         }
         Ok(entry)
+    }
+
+    /// A move of the device with passkey `signer` to `to`: the new passkey `seed`, confirmed over `confirmed`'s
+    /// challenge (`(to, nonce, exp)`), entered at `at`.
+    fn moving(
+        account: &Id,
+        version: u32,
+        seed: u8,
+        signer: u8,
+        to: &str,
+        confirmed: (&str, [u8; MOVE_NONCE_BYTES], i64),
+        at: i64,
+    ) -> CoreResult<Entry> {
+        let (signed_to, nonce, exp) = confirmed;
+        Ok(Entry::Move {
+            account: account.clone(),
+            version,
+            credential: credential(seed)?,
+            to: to.into(),
+            nonce,
+            exp,
+            at,
+            approval: assertion(signer, &move_challenge(signed_to, &nonce, exp)?, "webauthn.get")?,
+        })
+    }
+
+    /// docs/11 §21: a device swaps its passkey for one of the new address, confirmed by the old one - and nothing
+    /// else does: a stranger's passkey, a confirmation for another address or nonce, an expired or overlong one, the
+    /// same confirmation twice, a passkey the account has, a target that is no origin, an approval of the entry.
+    #[test]
+    fn a_device_moves_with_its_old_passkey() -> CoreResult<()> {
+        let code = [5u8; RECOVERY_CODE_BYTES];
+        let first = credential(1)?;
+        let account = account_id(&first.key, &recovery_hash(&code));
+        let create = Entry::Create {
+            account: account.clone(),
+            name: "Paddy".into(),
+            credential: first,
+            recovery: recovery_hash(&code),
+            at: 10,
+        };
+        let two = add(&account, 2, 2, 1, "webauthn.get")?.apply(Some(&create.apply(None)?))?;
+        let to = "https://new.example";
+        let (nonce, at) = ([7u8; MOVE_NONCE_BYTES], 1_000);
+        let exp = at + MOVE_GRANT_MS;
+        let entry = moving(&account, 3, 3, 2, to, (to, nonce, exp), at)?;
+        assert_eq!(Entry::parse(&entry.to_bytes()?)?, entry, "round trip");
+        let moved = entry.apply(Some(&two))?;
+        assert_eq!(moved.version, 3);
+        assert_eq!(moved.devices.len(), 2, "swapped, not added");
+        assert_eq!(moved.devices[0], two.devices[0], "the other device stays as it was");
+        let device = &moved.devices[1];
+        assert_eq!((device.credential.id.clone(), device.label.as_str(), device.added), (vec![3; 8], "Gerät 2", at));
+        assert!(moved.device(&[2; 8]).is_none(), "the old passkey is gone");
+        assert_eq!(Account::from_value(&moved.to_value())?, moved);
+
+        // The same confirmation again (next version, another new passkey): its passkey is gone.
+        let again = moving(&account, 4, 4, 2, to, (to, nonce, exp), at)?;
+        assert_eq!(again.apply(Some(&moved)), Err(CoreError::BadSignature));
+        // A stranger's passkey; a confirmation for another address or another nonce; the wrong ceremony.
+        assert_eq!(
+            moving(&account, 3, 3, 9, to, (to, nonce, exp), at)?.apply(Some(&two)),
+            Err(CoreError::BadSignature)
+        );
+        let elsewhere = moving(&account, 3, 3, 2, to, ("https://evil.example", nonce, exp), at)?;
+        assert!(elsewhere.apply(Some(&two)).is_err(), "confirmed for another address");
+        let other_nonce = moving(&account, 3, 3, 2, to, (to, [8; MOVE_NONCE_BYTES], exp), at)?;
+        if let (Entry::Move { approval, .. }, Entry::Move { credential, .. }) = (&other_nonce, &entry) {
+            let swapped = Entry::Move {
+                account: account.clone(),
+                version: 3,
+                credential: credential.clone(),
+                to: to.into(),
+                nonce,
+                exp,
+                at,
+                approval: approval.clone(),
+            };
+            assert!(swapped.apply(Some(&two)).is_err(), "confirmed with another nonce");
+        }
+        let created = Entry::Move {
+            account: account.clone(),
+            version: 3,
+            credential: credential(3)?,
+            to: to.into(),
+            nonce,
+            exp,
+            at,
+            approval: assertion(2, &move_challenge(to, &nonce, exp)?, "webauthn.create")?,
+        };
+        assert!(created.apply(Some(&two)).is_err(), "not an assertion");
+        // Time: entered after the end; good for too long; entered before it was confirmed is fine (clocks differ).
+        assert!(moving(&account, 3, 3, 2, to, (to, nonce, exp), exp + 1)?.apply(Some(&two)).is_err(), "expired");
+        let long = at + MOVE_GRANT_MS + MOVE_SKEW_MS + 1;
+        assert!(moving(&account, 3, 3, 2, to, (to, nonce, long), at)?.apply(Some(&two)).is_err(), "too long");
+        assert!(moving(&account, 3, 3, 2, to, (to, nonce, exp), at - 60_000)?.apply(Some(&two)).is_ok());
+        // A passkey the account has already; no version skip.
+        assert!(moving(&account, 3, 1, 2, to, (to, nonce, exp), at)?.apply(Some(&two)).is_err(), "passkey known");
+        assert!(moving(&account, 4, 3, 2, to, (to, nonce, exp), at)?.apply(Some(&two)).is_err(), "version skip");
+        // The target must be exactly an origin.
+        for bad in ["https://new.example/path", "http://new.example", "https://1.2.3.4", "new.example", ""] {
+            assert!(move_challenge(bad, &nonce, exp).is_err(), "{bad}");
+            let mut value = entry.to_value();
+            value["to"] = json!(bad);
+            assert!(Entry::from_value(&value).is_err(), "{bad}");
+        }
+        assert!(move_challenge("http://localhost:8080", &nonce, exp).is_ok(), "tests");
+        // An approval of the entry itself (as for `add`) is not a move confirmation.
+        let mut by_entry = entry.clone();
+        let signed = approval(2, &entry, "webauthn.get")?;
+        if let Entry::Move { approval, .. } = &mut by_entry {
+            *approval = signed;
+        }
+        assert!(by_entry.apply(Some(&two)).is_err());
+        // Odd fields.
+        let mut value = entry.to_value();
+        value["nonce"] = json!(b64(&[1; 8]));
+        assert!(Entry::from_value(&value).is_err(), "short nonce");
+        let mut value = entry.to_value();
+        value["extra"] = json!(1);
+        assert!(Entry::from_value(&value).is_err(), "exactly the fields");
+        Ok(())
     }
 
     fn unsigned() -> Approval {

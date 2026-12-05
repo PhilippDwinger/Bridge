@@ -25,8 +25,8 @@ pub struct Bridge3Route {
 }
 
 /// Names the node part of a key may never have (docs/11 §19.4): the paths of a node (`/v4/`, `/app/`, `/web/`,
-/// `/login.js`, `/status`) and of the gate, and a few kept for later - besides `v<digits>` (protocol versions). A node
-/// key of this list would hide those paths of the network's first node.
+/// `/login.js`, `/login/move`, `/status`) and of the gate, and a few kept for later - besides `v<digits>` (protocol
+/// versions). A node key of this list would hide those paths of the network's first node.
 pub const RESERVED: [&str; 11] =
     ["api", "app", "apps", "bridge3", "bridge4", "login", "logout", "site", "sites", "status", "web"];
 
@@ -406,6 +406,10 @@ mod tests {
             assert_eq!(d("/zu/login.js"), Decision::Off);
             assert_eq!(d("/zu/v4/poll"), forward(7402, "/v4/poll"));
             assert_eq!(d("/zu/status"), forward(7402, "/status"), "the status page is no website");
+            // Neither is the move page of Bridge Login (docs/11 §21): devices still move along.
+            assert_eq!(d("/zu/login/move"), forward(7402, "/login/move"));
+            assert_eq!(d("/zu/move.js"), forward(7402, "/move.js"));
+            assert_eq!(d("/testnetz/login/move"), forward(7401, "/login/move"));
             // Bridge 3 servers of a network (also with its websites off).
             assert_eq!(d("/testnetz/bridge3/spiel/client/login?x=1"), forward(7801, "/client/login?x=1"));
             assert_eq!(d("/testnetz/bridge3/spiel/"), forward(7801, "/"));

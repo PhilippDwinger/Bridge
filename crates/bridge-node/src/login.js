@@ -464,6 +464,19 @@
         pairFromLink = null;
       }
       box.appendChild(pair);
+      var origins = movedFrom();
+      if (origins.length) {
+        var move = el("details", "bl-more");
+        move.appendChild(el("summary", "", t("login.move_summary")));
+        move.appendChild(el("p", "bl-muted", t("login.move_hint")));
+        origins.forEach(function (from) {
+          var link = el("a", "bl-btn", t("login.move_from", { host: from.host }));
+          link.href = from.href;
+          link.rel = "noreferrer";
+          move.appendChild(link);
+        });
+        box.appendChild(move);
+      }
       var more = el("details", "bl-more");
       more.appendChild(el("summary", "", t("login.recover_summary")));
       var account = el("input");
@@ -491,6 +504,26 @@
     close.addEventListener("click", closeDialog);
     box.appendChild(close);
     document.body.appendChild(dialog);
+  }
+
+  // Where a device may move here from (docs/11 §21): the move page of the other holders of the accounts (`move_from`,
+  // plain https addresses of their cards, at most 4), with this website to come back to.
+  function movedFrom() {
+    var list = info && Array.isArray(info.move_from) ? info.move_from.slice(0, 4) : [];
+    var name = location.pathname.match(/\/web\/([a-z0-9-]{1,40})\/?$/);
+    var site = name ? "?site=" + name[1] : "";
+    var out = [];
+    list.forEach(function (base) {
+      if (typeof base !== "string" || !/^https:\/\/[^\s"'<>\\`]+$/.test(base)) return;
+      var host = "";
+      try {
+        host = new URL(base).host;
+      } catch (ignored) {
+        return;
+      }
+      out.push({ host: host, href: base.replace(/\/+$/, "") + "/login/move" + site });
+    });
+    return out;
   }
 
   // Not here (docs/11 §18): the same website at the network's login node - only a plain https address of the node's

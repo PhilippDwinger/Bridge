@@ -310,6 +310,9 @@ freigegeben).
    **15.11.2026**: Speicher fürs Netz (docs/09 §4a), Login-Weg im Bridge-Browser (docs/08 §12), Mithosten (docs/07
    §8a), **ein Anmelde-Knoten je Netz** (docs/11 §18 – Dienst `login`, Stufe 3, genau einer; Kopien auf den
    Speicher-Knoten). Offen: App-API über den Leser, Umzug des Anmelde-Knotens mit beiden Knoten.
+   **05.12.2026 (Teil 45)**: Umzug des Anmelde-Knotens (docs/11 §21, ADR 0027 Nachtrag 4) – solange der alte Knoten
+   läuft, bestätigt ein Gerät dort mit dem alten Passkey und legt am neuen einen an (Eintrag `move`); danach hilft der
+   Wiederherstellungs-Code. Offen: App-API über den Leser.
 
 ## Phase 9 – Vorlagen und Design-Plugins (Paddy 13.11.2026)
 - **Viele Vorlagen** (Paddy: „ganz wichtig, dass es da viele gibt“): Bridge soll auf vielen Geräten laufen, auch bei

@@ -79,6 +79,21 @@ pub(crate) fn credential_of(value: Option<&Value>) -> NodeResult<Credential> {
 }
 
 /// The challenge inside client data (Base64url) - only to find it; [`check_client_data`] compares exactly.
+/// The address of a node offered to visitors (docs/11 §18.3, §21): the first public address on its card that can be a
+/// relying party, without spaces, controls or quotes, at most [`MAX_LOGIN_URL`] long, without a trailing `/`.
+pub(crate) fn login_url_of(card: &KeyCard) -> Option<String> {
+    card.urls()
+        .iter()
+        .find(|url| {
+            relying_party(url).is_some()
+                && url.len() <= MAX_LOGIN_URL
+                && !url
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`'))
+        })
+        .map(|url| url.trim_end_matches('/').to_owned())
+}
+
 pub(crate) fn challenge_of(client_data: &[u8]) -> NodeResult<[u8; 32]> {
     let value: Value = serde_json::from_slice(client_data).map_err(|_| NodeError::bad_format("client data"))?;
     let text = value.get("challenge").and_then(Value::as_str).unwrap_or_default();
@@ -87,7 +102,7 @@ pub(crate) fn challenge_of(client_data: &[u8]) -> NodeResult<[u8; 32]> {
 
 impl Node {
     /// The relying party of this node: the host of its first public address that can be one, and its origin.
-    fn relying_party(&self) -> Option<(String, String)> {
+    pub(crate) fn relying_party(&self) -> Option<(String, String)> {
         self.inner.card.urls().iter().find_map(|url| relying_party(url))
     }
 
@@ -132,6 +147,8 @@ impl Node {
             (Method::Post, "/v4/login/assert") => self.login_assert(request, now).await,
             (Method::Post, "/v4/login/recover") => self.login_recover(request, now).await,
             (Method::Post, "/v4/login/app") => self.login_app(request, now).await,
+            (Method::Post, "/v4/login/move/start") => self.move_start(now),
+            (Method::Post, "/v4/login/move") => self.move_finish(request, now).await,
             (Method::Post, path) => self.route_devices(path, request, now).await,
             _ => Err(NodeError::not_found()),
         }
@@ -139,29 +156,13 @@ impl Node {
 
     /// The address of the login node for visitors of another entrance (docs/11 §18.3): its first public address that
     /// can be a relying party, without spaces, controls or quotes - `None` if this node is it or there is none.
-    fn login_elsewhere(&self, now: i64) -> (&'static str, Option<String>) {
+    pub(crate) fn login_elsewhere(&self, now: i64) -> (&'static str, Option<String>) {
         let me = self.inner.identity.id();
         let login = self.with_core(|core| core.state.login_node(now)).ok().flatten();
         match login {
             None => ("none", None),
             Some((id, _)) if &id == me => ("here", None),
-            Some((_, card)) => {
-                let url = card.and_then(|card| {
-                    card.urls()
-                        .iter()
-                        .find(|url| {
-                            relying_party(url).is_some()
-                                && url.len() <= MAX_LOGIN_URL
-                                && !url.chars().any(|c| {
-                                    c.is_whitespace()
-                                        || c.is_control()
-                                        || matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`')
-                                })
-                        })
-                        .map(|url| url.trim_end_matches('/').to_owned())
-                });
-                ("elsewhere", url)
-            }
+            Some((_, card)) => ("elsewhere", card.as_ref().and_then(login_url_of)),
         }
     }
 
@@ -172,7 +173,7 @@ impl Node {
         let (login_node, login_url) = self.login_elsewhere(now);
         json!({
             "enabled": blocker.is_none(), "reason": blocker, "rp_id": rp_id, "origin": origin, "holders": holders,
-            "login_node": login_node, "login_url": login_url,
+            "login_node": login_node, "login_url": login_url, "move_from": self.move_from(now),
         })
     }
 

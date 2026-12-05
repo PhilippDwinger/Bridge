@@ -40,6 +40,16 @@
   und eigenem `MessagePort`, Antwort nur über den Port, ungefragt nur „changed“. Folge: alte Kopien von `login.js`
   in Apps bekommen keinen Login mehr (fail closed), bis sie die neue haben. Mehrseitige Websites: `carryPass()` (in
   `bridge.js` an) trägt das Geheimnis nur zu Seiten derselben App weiter.
+- **Nachtrag 4, 05.12.2026 – Umzug des Anmelde-Knotens** (Teil 45, docs/11 §21): Neuer Eintrag `move` – ein Gerät
+  tauscht seinen Passkey der alten Adresse gegen einen der neuen, bestätigt mit dem alten über
+  `H("bridge4/login/move\n" ‖ {to, nonce, exp})` (10 Minuten; einmal, weil der alte Passkey danach weg ist).
+  **Entschieden**: erst am alten Knoten bestätigen, dann am neuen den Passkey anlegen – der alte Knoten nennt das Ziel
+  aus dem Log, die Bestätigung reist nur im Browser. Verworfen: erst den neuen Passkey anlegen und ihn am alten
+  bestätigen lassen (ein fremder Link könnte so den Passkey eines Angreifers zur Bestätigung vorlegen; nur eine
+  Prüfzahl auf zwei Geräten wie bei §14 hülfe, die gibt es beim Umzug eines Geräts nicht); eine gemeinsame Domain für
+  alle Anmelde-Knoten (kostet, gehört nicht allen); alte Passkeys einfach behalten (sie gelten an der neuen Adresse
+  nicht). Restrisiko: der neue Anmelde-Knoten sieht die Bestätigung – er ist vom Owner gesiegelt und stellt die
+  Sitzungen ohnehin aus.
 - **Alternativen**: Passwörter mit Argon2 (stehlbar, Phishing); Login per E-Mail (fremder Dienst, kostet); OAuth bei
   großen Anbietern (fremd, Tracking); Konten im Transparenz-Log (öffentlich, bläht das Log auf).
 - **Folgen**: Kein Geheimnis auf dem Server; ein Speicher-Knoten kann kein Konto übernehmen (nur verweigern). Ein

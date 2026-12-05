@@ -21,10 +21,17 @@ import path from 'node:path';
 import test from 'node:test';
 
 const repo = (p) => readFileSync(new URL(`../../../${p}`, import.meta.url));
-const SHELL = repo('crates/bridge-node/src/login.js');
+// The frame's script as the node serves it (`login_script` in crates/bridge-node/src/texts.rs): its `login.*` texts of
+// the node's catalog first, frozen, then the script.
+const CATALOG = JSON.parse(repo('crates/bridge-node/texts/en.json'));
+const LOGIN_TEXTS = Object.fromEntries(Object.entries(CATALOG).filter(([key]) => key.startsWith('login.')));
+const SHELL = `window.BRIDGE_TEXTS = Object.freeze(${JSON.stringify(LOGIN_TEXTS)});\n${repo('crates/bridge-node/src/login.js')}`;
 const SDK_LOGIN = repo('sdk/javascript/src/login.js');
 const SDK_STORE = repo('sdk/javascript/src/store.js');
 const BRIDGE = repo('apps/bridgecontroll/templates/bridge.js');
+// The templates' catalog as each template site gets it (`texts.js`, apps/bridgecontroll/src/templates.rs): bridge.js
+// imports it.
+const TEMPLATE_TEXTS = `export default Object.freeze(${repo('apps/bridgecontroll/templates/texts/en.json')});\n`;
 
 const A = 'a'.repeat(52);
 const B = 'b'.repeat(52);
@@ -181,26 +188,35 @@ async function run(apps, { consent = true, user = false } = {}) {
       if (url === `${dir}bridge.js`) return send(200, 'text/javascript', BRIDGE, appHeaders);
       if (url === `${dir}login.js`) return send(200, 'text/javascript', SDK_LOGIN, appHeaders);
       if (url === `${dir}store.js`) return send(200, 'text/javascript', SDK_STORE, appHeaders);
+      if (url === `${dir}texts.js`) return send(200, 'text/javascript', TEMPLATE_TEXTS, appHeaders);
     }
     send(404, 'text/plain', 'not found');
   });
+  await browse(server, '/web/a/', finished, () => `no answer of app B in time: ${JSON.stringify(reports)}`);
+  return reports;
+}
+
+/**
+ * Starts the browser on `start` (a path of `server`, which is not listening yet), waits for `finished` (at most a minute,
+ * then fails with `late()`), then stops the browser and the server.
+ */
+async function browse(server, start, finished, late) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const profile = mkdtempSync(path.join(os.tmpdir(), 'bridge-browser-test-'));
   const args = ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`];
   // On Linux runners Chrome's process sandbox may need user namespaces the runner forbids. The iframe sandbox, the CSP
   // and the origins this test is about are the renderer's own rules and stay in force.
   if (process.platform === 'linux') args.push('--no-sandbox');
-  args.push(`http://127.0.0.1:${server.address().port}/web/a/`);
+  args.push(`http://127.0.0.1:${server.address().port}${start}`);
   const browser = spawn(BROWSER, args, { stdio: 'ignore', detached: process.platform !== 'win32' });
   let timer;
   try {
     await Promise.race([
       finished,
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`no answer of app B in time: ${JSON.stringify(reports)}`)), 60000);
+        timer = setTimeout(() => reject(new Error(late())), 60000);
       }),
     ]);
-    return reports;
   } finally {
     clearTimeout(timer);
     try {
@@ -336,4 +352,77 @@ location.href = '../${B}/';`,
   assert.ok(b, all);
   assert.equal(b.token, null, 'B in the frame afterwards gets nothing');
   assert.ok(!JSON.stringify(b).includes(TOKEN), all);
+});
+
+// The move page of Bridge Login (docs/11 §21): the shape of `move_page` in crates/bridge-node/src/public.rs, the node's
+// move.js without its texts (so `t()` answers with the keys), and a probe of the test that reports what the page shows.
+const MOVE = repo('crates/bridge-node/src/move.js');
+const MOVE_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Move</title></head><body>
+<main id="bridge-move"><h1>Move this device</h1><p id="move-text">One moment</p><div id="move-actions"></div>
+<p id="move-error" role="alert"></p></main><script src="../move.js"></script><script src="../probe.js"></script></body></html>`;
+const PROBE = `setTimeout(() => {
+  const buttons = [...document.querySelectorAll('#move-actions button')].map((b) => b.textContent);
+  const text = document.getElementById('move-text').textContent;
+  fetch('/report', { method: 'POST', body: JSON.stringify({ href: location.href, hash: location.hash, text, buttons }) });
+}, 1500);`;
+
+/** Opens `/login/move<rest>` while the node's `login/info` says `info`; resolves with the probe's report. */
+async function movePage(rest, info) {
+  let done;
+  const finished = new Promise((resolve) => (done = resolve));
+  let report = null;
+  const server = http.createServer((req, res) => {
+    const url = req.url.split('?')[0];
+    const send = (status, type, body, headers = {}) => {
+      res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', ...headers });
+      res.end(body);
+    };
+    if (url === '/login/move') {
+      const headers = { 'content-security-policy': FRAME_CSP, 'cross-origin-opener-policy': 'same-origin' };
+      return send(200, 'text/html; charset=utf-8', MOVE_PAGE, headers);
+    }
+    if (url === '/move.js') return send(200, 'text/javascript', MOVE);
+    if (url === '/probe.js') return send(200, 'text/javascript', PROBE);
+    if (url === '/v4/login/info') return send(200, 'application/json', JSON.stringify(info));
+    if (url === '/report' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        report = JSON.parse(body);
+        send(204, 'text/plain', '');
+        done();
+      });
+      return;
+    }
+    send(404, 'text/plain', 'not found');
+  });
+  await browse(server, `/login/move${rest}`, finished, () => 'no report of the move page in time');
+  return report;
+}
+
+test('ATTACK: the move confirmation leaves the address at once - and only the login node finishes a move', { skip: SKIP, timeout: 240000 }, async () => {
+  const here = { enabled: true, login_node: 'here', rp_id: '127.0.0.1' };
+  const grant = Buffer.from(
+    JSON.stringify({ to: 'https://b.example', nonce: 'n'.repeat(22), exp: Date.now() + 60000, credential_id: 'c', site: 'shop' }),
+  ).toString('base64url');
+
+  // At the login node with a confirmation: gone from the address (the query stays), the last step offered.
+  const finish = await movePage(`?site=shop#${grant}`, here);
+  assert.equal(finish.hash, '', JSON.stringify(finish));
+  assert.ok(finish.href.endsWith('/login/move?site=shop'), finish.href);
+  assert.deepEqual([finish.text, finish.buttons], ['move.finish', ['move.new_passkey']]);
+
+  // A confirmation brought to a node that is not the login node: gone too, and nothing to click.
+  const notHere = await movePage(`#${grant}`, { enabled: false, login_node: 'elsewhere', login_url: 'https://b.example/x' });
+  assert.equal(notHere.hash, '');
+  assert.deepEqual([notHere.text, notHere.buttons], ['move.not_here', []]);
+
+  // Something else after `#` (no Base64url JSON object): dropped, no confirmation - the login node says where to start.
+  const junk = await movePage('#%3Cscript%3Ealert(1)%3C/script%3E', here);
+  assert.equal(junk.hash, '');
+  assert.deepEqual([junk.text, junk.buttons], ['move.here', []]);
+
+  // At the old address without a confirmation: the start, to the login node named by the node.
+  const start = await movePage('', { enabled: false, login_node: 'elsewhere', login_url: 'https://b.example/bridge4/testnetz' });
+  assert.deepEqual([start.text, start.buttons], ['move.start', ['move.confirm']]);
 });

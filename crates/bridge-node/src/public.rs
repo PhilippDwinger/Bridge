@@ -87,7 +87,12 @@ impl Node {
     /// Whether `path` is one of the public pages (only with the reader `public`).
     pub(crate) fn is_public_page(&self, path: &str) -> bool {
         self.inner.reader.access() == ReaderAccess::Public
-            && (path == "/" || path == "/login.js" || path == "/status" || path.starts_with("/web/"))
+            && (path == "/"
+                || path == "/login.js"
+                || path == "/status"
+                || path == "/login/move"
+                || path == "/move.js"
+                || path.starts_with("/web/"))
     }
 
     /// `GET /` and `GET /web/<name>[/]` (see module docs).
@@ -104,6 +109,13 @@ impl Node {
         if request.path == "/status" {
             return self.status_page(now);
         }
+        // Neither is the move page (docs/11 §21): the old node starts a move, the login node finishes it.
+        if request.path == "/login/move" {
+            return move_page();
+        }
+        if request.path == "/move.js" {
+            return script(crate::texts::move_script());
+        }
         if !self.website_entrance(now) {
             return page(
                 404,
@@ -119,10 +131,7 @@ impl Node {
             return self.start_page(now);
         }
         if request.path == "/login.js" {
-            return Response::ok(crate::texts::login_script().as_bytes().to_vec())
-                .with_header("content-type", "text/javascript; charset=utf-8")
-                .with_header("x-content-type-options", "nosniff")
-                .with_header("cache-control", "no-cache");
+            return script(crate::texts::login_script());
         }
         let rest = request.path.strip_prefix("/web/").unwrap_or_default();
         match rest.split_once('/') {
@@ -294,6 +303,31 @@ fn valid_web_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_WEB_NAME
         && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+}
+
+/// One of Bridge's own scripts.
+fn script(text: &'static str) -> Response {
+    Response::ok(text.as_bytes().to_vec())
+        .with_header("content-type", "text/javascript; charset=utf-8")
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("cache-control", "no-cache")
+}
+
+/// `GET /login/move` (docs/11 §21): static, the rest is Bridge's own `/move.js` - with the CSP and isolation of the
+/// frame. The confirmation that may come after `#` never reaches a server.
+fn move_page() -> Response {
+    let title = html_text("move.title");
+    let content = format!(
+        "<main id=\"bridge-move\"><h1>{title}</h1><p id=\"move-text\" class=\"muted\">{}</p><div id=\"move-actions\">\
+         </div><p id=\"move-error\" class=\"bl-err\" role=\"alert\"></p></main><script src=\"../move.js\"></script>",
+        html_text("move.loading")
+    );
+    let mut response = page(200, &title, &content);
+    response.headers.retain(|(header, _)| header != "content-security-policy");
+    response
+        .with_header("content-security-policy", LOGIN_CSP)
+        .with_header("cross-origin-opener-policy", "same-origin")
+        .with_header("cache-control", "no-store")
 }
 
 fn not_found_page() -> Response {

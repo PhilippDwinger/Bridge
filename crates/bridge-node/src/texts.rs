@@ -18,6 +18,12 @@ const LOGIN_JS: &str = include_str!("login.js");
 /// The texts of the login script: the keys with this prefix.
 const LOGIN_PREFIX: &str = "login.";
 
+/// The move page's script (docs/11 §21) without its texts.
+const MOVE_JS: &str = include_str!("move.js");
+
+/// The texts of the move script.
+const MOVE_PREFIX: &str = "move.";
+
 fn catalog() -> &'static Catalog {
     // Read once and never changed afterwards: a constant of the program, not state. A damaged catalog is empty -
     // every text shows its key, and the catalog test fails.
@@ -41,12 +47,21 @@ pub fn fill(key: &'static str, values: &[(&str, &str)]) -> String {
 /// the frame's CSP stays as it is).
 pub(crate) fn login_script() -> &'static str {
     static SCRIPT: OnceLock<String> = OnceLock::new();
-    SCRIPT.get_or_init(|| {
-        let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(CATALOG).unwrap_or_default();
-        let login: serde_json::Map<String, serde_json::Value> =
-            all.into_iter().filter(|(key, _)| key.starts_with(LOGIN_PREFIX)).collect();
-        format!("window.BRIDGE_TEXTS = Object.freeze({});\n{LOGIN_JS}", serde_json::Value::Object(login))
-    })
+    SCRIPT.get_or_init(|| with_texts(LOGIN_PREFIX, LOGIN_JS))
+}
+
+/// `/move.js` (docs/11 §21): the `move.*` texts, then the script - like [`login_script`].
+pub(crate) fn move_script() -> &'static str {
+    static SCRIPT: OnceLock<String> = OnceLock::new();
+    SCRIPT.get_or_init(|| with_texts(MOVE_PREFIX, MOVE_JS))
+}
+
+/// `window.BRIDGE_TEXTS` with the texts whose keys start with `prefix`, frozen, then `script`.
+fn with_texts(prefix: &str, script: &str) -> String {
+    let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(CATALOG).unwrap_or_default();
+    let texts: serde_json::Map<String, serde_json::Value> =
+        all.into_iter().filter(|(key, _)| key.starts_with(prefix)).collect();
+    format!("window.BRIDGE_TEXTS = Object.freeze({});\n{script}", serde_json::Value::Object(texts))
 }
 
 #[cfg(test)]
@@ -115,6 +130,21 @@ mod tests {
             serde_json::from_str(json).map_err(|e| e.to_string())?;
         assert!(texts.len() > 40 && texts.keys().all(|key| key.starts_with(LOGIN_PREFIX)), "{texts:?}");
         assert_eq!(texts["login.log_in"], "Log in");
+        Ok(())
+    }
+
+    /// The move script likewise carries exactly the `move.*` texts.
+    #[test]
+    fn the_move_script_gets_its_texts() -> Result<(), String> {
+        let (head, rest) = move_script().split_once('\n').ok_or("no first line")?;
+        assert_eq!(rest, MOVE_JS);
+        let json = head
+            .strip_prefix("window.BRIDGE_TEXTS = Object.freeze(")
+            .and_then(|json| json.strip_suffix(");"))
+            .ok_or("first line")?;
+        let texts: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(json).map_err(|e| e.to_string())?;
+        assert!(texts.len() > 8 && texts.keys().all(|key| key.starts_with(MOVE_PREFIX)), "{texts:?}");
         Ok(())
     }
 }

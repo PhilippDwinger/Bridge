@@ -28,6 +28,7 @@ mod error;
 pub mod keyfile;
 mod lan;
 mod login;
+mod login_move;
 mod names;
 mod network;
 pub mod plugins;

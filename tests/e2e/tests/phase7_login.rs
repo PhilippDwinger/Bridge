@@ -1,6 +1,7 @@
 //! Phase 7, step 4 (docs/11 §9, §18, ADR 0027): Bridge Login - accounts with passkeys at the one login node of a
 //! network, copies at its storage nodes. A test authenticator (ES256 via `es256_test_sign`) stands in for the browser:
-//! register, log in, recover, the copies, one login node only, the switch, app tokens and the frame's login script.
+//! register, log in, recover, the copies, one login node only, the switch and the move of a device (§21), app tokens
+//! and the frame's login script.
 
 use bridge_core::encoding::b64;
 use bridge_core::login::{account_id, recovery_hash};
@@ -151,7 +152,113 @@ async fn accounts_register_log_in_recover_and_reach_every_storage_node() -> Test
     assert_eq!(info["login_url"], json!("https://b.tail1234.ts.net/bridge4/testnetz"), "{info}");
     // A session of the old login node counts no more anywhere.
     assert_eq!(b.post("app", &json!({"session": session, "app": shop.id().as_str()})).await?.0, 401);
+
+    // The move (docs/11 §21): the device confirms at A with its old passkey, then creates a new one at B.
+    let info = b.info().await?;
+    assert_eq!(info["move_from"], json!(["https://a.tail1234.ts.net/bridge4/testnetz"]), "{info}");
+    assert_eq!(a.info().await?["move_from"], json!([]), "only the login node offers moves");
+    assert_eq!(b.post("move/start", &json!({})).await?.0, 403, "a move starts at the old address");
+    let (status, begun) = a.post("move/start", &json!({})).await?;
+    assert_eq!(status, 200, "{begun}");
+    assert_eq!(
+        (begun["to"].clone(), begun["url"].clone(), begun["rp_id"].clone()),
+        (
+            json!("https://b.tail1234.ts.net"),
+            json!("https://b.tail1234.ts.net/bridge4/testnetz"),
+            json!("a.tail1234.ts.net")
+        ),
+        "{begun}"
+    );
+    let challenge = begun["challenge"].as_str().unwrap_or_default().to_owned();
+    let good = grant(&begun, a.approval(&second, &challenge, 0));
+    let third = Passkey::new(30);
+
+    // Attack: a confirmation for another address - signed correctly, but not for B.
+    let elsewhere = signed_grant(&a, &second, "https://c.tail1234.ts.net", &begun, None)?;
+    assert_eq!(b.post("move", &moving(&b, elsewhere, &third).await?).await?.0, 403, "for another address");
+    // Attack: confirmed at an address that holds no accounts of the network (a look-alike page).
+    let fake = Entrance { url: String::new(), rp_id: "evil.example".into(), origin: "https://evil.example".into() };
+    let phished = grant(&begun, fake.approval(&second, &challenge, 0));
+    assert_eq!(b.post("move", &moving(&b, phished, &third).await?).await?.0, 403, "confirmed at a stranger");
+    // Attack: a passkey of no account, and a nonce the passkey did not sign.
+    let stranger = grant(&begun, a.approval(&Passkey::new(77), &challenge, 0));
+    assert_eq!(b.post("move", &moving(&b, stranger, &third).await?).await?.0, 403, "unknown passkey");
+    let mut other_nonce = good.clone();
+    other_nonce["nonce"] = json!(b64(&[9u8; 16]));
+    let tampered = moving(&b, other_nonce, &third).await?;
+    let (status, refused) = b.post("move", &tampered).await?;
+    assert_eq!(
+        (status, refused["message"].as_str()),
+        (400, Some("bad format: approval: not for this entry")),
+        "nonce not signed"
+    );
+    // Attack: the create ceremony again (its challenge is used up), and the grant too old or good for too long.
+    let mut again = tampered.clone();
+    again["grant"] = good.clone();
+    assert_eq!(b.post("move", &again).await?.0, 403, "challenge used up");
+    let now = now_ms();
+    let expired = signed_grant(&a, &second, "https://b.tail1234.ts.net", &begun, Some(now - 1000))?;
+    assert_eq!(b.post("move", &moving(&b, expired, &third).await?).await?.0, 403, "expired");
+    let forever = signed_grant(&a, &second, "https://b.tail1234.ts.net", &begun, Some(now + 3600 * 1000))?;
+    assert_eq!(b.post("move", &moving(&b, forever, &third).await?).await?.0, 403, "good for too long");
+    // Attack: at A, which is no login node now, and a body without a grant.
+    assert_eq!(a.post("move", &moving(&b, good.clone(), &third).await?).await?.0, 403, "A takes no moves");
+    assert_eq!(b.post("move", &json!({"grant": "x"})).await?.0, 400, "no grant");
+
+    let (status, moved) = b.post("move", &moving(&b, good.clone(), &third).await?).await?;
+    assert_eq!(status, 200, "{moved}");
+    assert_eq!((moved["account"].as_str(), moved["name"].as_str()), (Some(account.as_str()), Some("Paddy")));
+    assert_eq!(b.assert(&third, 0).await?.0, 200, "the new passkey logs in");
+    assert_eq!(b.assert(&second, 0).await?.0, 403, "the old passkey is gone");
+    // Attack: the same confirmation once more - the passkey that gave it is no longer in the account.
+    assert_eq!(b.post("move", &moving(&b, good, &Passkey::new(31)).await?).await?.0, 403, "replay");
+    // A checks the entry itself and holds the new passkey too.
+    eventually("the move reached A", || async {
+        let held = bridge_node::admin::login_credential_account(a_node.dir.path(), &net.net, &third.id)?;
+        if held.as_deref() == Some(account.as_str()) { Ok(()) } else { Err(format!("{held:?}")) }
+    })
+    .await?;
     Ok(())
+}
+
+/// The confirmation the browser carries from the old address (docs/11 §21.2): `to`, `nonce` and `exp` of the start,
+/// and the old passkey's get ceremony.
+fn grant(begun: &serde_json::Value, approval: serde_json::Value) -> serde_json::Value {
+    let mut grant = approval;
+    for field in ["to", "nonce", "exp"] {
+        grant[field] = begun[field].clone();
+    }
+    grant
+}
+
+/// A confirmation correctly signed at `at` by `passkey` - but for `to` and `exp` of the test's choosing.
+fn signed_grant(
+    at: &Entrance,
+    passkey: &Passkey,
+    to: &str,
+    begun: &serde_json::Value,
+    exp: Option<i64>,
+) -> Result<serde_json::Value, String> {
+    let nonce =
+        bridge_core::encoding::b64_fixed::<16>(begun["nonce"].as_str().unwrap_or_default(), "nonce").map_err(e)?;
+    let exp = exp.unwrap_or_else(|| begun["exp"].as_i64().unwrap_or_default());
+    let challenge = bridge_core::login::move_challenge(to, &nonce, exp).map_err(e)?;
+    let mut grant = at.approval(passkey, &b64(&challenge), 0);
+    grant["to"] = json!(to);
+    grant["nonce"] = begun["nonce"].clone();
+    grant["exp"] = json!(exp);
+    Ok(grant)
+}
+
+/// `POST /v4/login/move` at the login node `at`: the confirmation and a create ceremony of `passkey` there.
+async fn moving(at: &Entrance, grant: serde_json::Value, passkey: &Passkey) -> Result<serde_json::Value, String> {
+    let challenge = at.challenge().await?;
+    Ok(json!({
+        "grant": grant,
+        "credential": passkey.credential(),
+        "client_data": b64(&at.client_data("webauthn.create", &challenge)),
+        "auth_data": b64(&at.auth_data(0)),
+    }))
 }
 
 /// A session signed by a node that holds no accounts.
@@ -335,5 +442,26 @@ async fn the_frame_of_a_login_node_carries_bridges_login_script() -> TestResult 
     // The iframe's sandbox flags are exactly the app's own CSP's.
     let flags = bridge_node::APP_CSP.trim_start_matches("sandbox ");
     assert!(frame.contains(&format!("sandbox=\"{flags}\"")), "{frame}");
+
+    // The move page (docs/11 §21): static, only Bridge's own `/move.js`, the same CSP and isolation as the frame.
+    let (status, headers, page) = get(&format!("{}/login/move", public.url)).await?;
+    let page = String::from_utf8_lossy(&page);
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains("<script src=\"../move.js\"></script>") && page.matches("<script").count() == 1, "{page}");
+    assert_eq!(header(&headers, "content-security-policy"), csp);
+    assert_eq!(header(&headers, "cross-origin-opener-policy"), "same-origin");
+    assert_eq!(header(&headers, "cache-control"), "no-store");
+    let (status, headers, script) = get(&format!("{}/move.js", public.url)).await?;
+    assert_eq!((status, header(&headers, "x-content-type-options")), (200, "nosniff".to_owned()));
+    let script = String::from_utf8_lossy(&script);
+    assert!(script.starts_with("window.BRIDGE_TEXTS = Object.freeze({\"move."), "{script}");
+    // The confirmation lives only in the address after `#` and in memory: no storage, no cookies, no HTML strings.
+    assert!(
+        script.contains("history.replaceState")
+            && !script.contains("innerHTML")
+            && !script.contains("localStorage")
+            && !script.contains("sessionStorage")
+            && !script.contains("document.cookie")
+    );
     Ok(())
 }

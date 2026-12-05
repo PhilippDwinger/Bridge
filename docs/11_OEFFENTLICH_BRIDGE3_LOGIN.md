@@ -260,6 +260,8 @@ fremdes Konto übernehmen (`bridge-core::login`):
   **Sitzung**: vom Knoten signierte Aussage `t:"session"`, `{account}`, höchstens 12 h.
 - `POST /v4/login/recover` `{account, code, credential, client_data, auth_data, recovery}` (Zeremonie
   `webauthn.create` für den neuen Passkey) → `recover` + Sitzung.
+- *Seit Teil 45*: `POST /v4/login/move/start` (am alten Knoten) und `POST /v4/login/move` (am Anmelde-Knoten) – ein
+  Gerät zieht mit seinem Passkey zum neuen Anmelde-Knoten um (§21); `info` nennt dafür `move_from`.
 - `POST /v4/login/app` `{session, app}` → **App-Zeichen**: vom Knoten signierte Aussage `t:"login"`,
   `{app, user:H(account,app), name}`, höchstens 1 h. Zeichen gehen als Base64url ihrer kanonischen Bytes über die
   Leitung. *Seit Teil 39* nur für eine Website, der das Konto zugestimmt hat (§20), sonst `403 CONSENT_NEEDED`.
@@ -514,7 +516,7 @@ Die Hülle zeigt dann **„Anmelden“** und schickt den Besucher mit einem Klic
   die Konten schon“ mit **„Weiter wie bisher“**: er wird Anmelde-Knoten, Adresse und Passkeys bleiben gleich.
 - **Siegel-Dialog**: Das Häkchen **„Anmeldung (Bridge Login)“** gibt es nur, solange kein anderer Knoten Anmelde-Knoten
   ist; sonst ist es ausgegraut mit „Anmelde-Knoten ist schon ‚<name>‘“. Angehakt setzt der Dialog Stufe 3. Die
-  Steuer-API prüft dasselbe (Stufe 3, kein anderer) – mit deutscher Meldung statt eines übersprungenen Log-Eintrags.
+  Steuer-API prüft dasselbe (Stufe 3, kein anderer) – mit einer Meldung statt eines übersprungenen Log-Eintrags.
 - **Wechseln** (bei „Bridge Login“: „Anmelde-Knoten wechseln“): neuen Knoten wählen, Bestätigung mit Warnung (siehe
   §18.5). Dann zwei Siegel: der alte behält seine Dienste ohne `login` und mit `storage` (er bleibt Kopie), danach
   bekommt der neue `login` (Stufe 3). Der neue holt sich alle Konten von den Kopien (§9.3).
@@ -523,8 +525,8 @@ Die Hülle zeigt dann **„Anmelden“** und schickt den Besucher mit einem Klic
 Die **Daten** ziehen mit (Abgleich, s. o.), die **Passkeys** nicht: Sie liegen auf den Geräten der Nutzer und gehören
 zur alten Adresse. Nach einem Wechsel zu einem Knoten mit anderer Adresse braucht jeder Nutzer an der neuen Adresse
 einen neuen Passkey – mit seinem Wiederherstellungs-Code (das macht die alten Passkeys ungültig, §9.3). Deshalb sagt
-BridgeControll beim Festlegen: Nimm ein Gerät, das immer läuft. **Später**: ein „Umzug“, bei dem eine Weile beide
-laufen und ein angemeldetes Gerät am neuen Knoten einen Passkey anlegt, bestätigt mit dem alten (wie §14).
+BridgeControll beim Festlegen: Nimm ein Gerät, das immer läuft. *Seit Teil 45* (§21): ein „Umzug“, bei dem eine
+Weile beide laufen und jedes Gerät am neuen Knoten einen Passkey anlegt, bestätigt mit dem alten.
 
 ### 18.6 Abnahme
 - Netz: ein Siegel mit `login` unter Stufe 3 und ein zweiter Anmelde-Knoten werden übersprungen; derselbe Knoten neu
@@ -700,3 +702,66 @@ dieselbe Website → auch angemeldet. Lücke aus Teil 36?
   gestohlene Challenge mit fremdem Konto, Name einer anderen App → abgelehnt; IDs je Website verschieden.
 - Browser (`sdk/javascript/test/browser.test.js`): Website ohne Zustimmung bekommt kein Zeichen (auch nicht nach
   Neuladen und nicht über Rahmen-Navigation); „Allow“ im Dialog → Zeichen.
+
+
+## 21. Umzug des Anmelde-Knotens: Geräte ziehen mit (Teil 45, 05.12.2026, ADR 0027 Nachtrag 4)
+Nach einem Wechsel (§18.4) ziehen die Konten mit, die Passkeys nicht (§18.5). Solange der **alte** Knoten läuft,
+tauscht jetzt jedes Gerät seinen Passkey der alten Adresse gegen einen der neuen – bestätigt mit dem alten Passkey,
+ohne Wiederherstellungs-Code. Name, Geräte und Zustimmungen des Kontos bleiben.
+
+### 21.1 Eintrag `move`
+- `{op:"move", v, account, cred:{id, alg, key}, to, nonce, exp, at, approval}`: der Passkey, der `approval`
+  unterschreibt, wird durch `cred` ersetzt; der Gerätename bleibt, „hinzugefügt am“ wird `at`. Die Zahl der Geräte
+  bleibt gleich.
+- `approval` (wie §14.1) ist eine WebAuthn-Anmeldung (`webauthn.get`) eines Passkeys des Kontos über die Challenge
+  `H("bridge4/login/move\n" ‖ kanonisch {"exp", "nonce", "to"})` – „dieses Gerät zieht zur Adresse `to` um“. Das Konto
+  steht nicht darin: der Passkey bestimmt es.
+- `to`: genau ein Ursprung (`https://<host>[:port]`, ≤ 200 Zeichen, wie §9.2), `nonce`: 16 Byte, `exp`: höchstens
+  10 Minuten nach der Bestätigung. Jeder Speicher-Knoten prüft selbst: nächste Version, Passkey gehört zum Konto,
+  Zeremonie, Challenge, „User Present“, Signatur, `at ≤ exp ≤ at + 12 min` (2 Minuten für abweichende Uhren), `cred` ist
+  noch nicht im Konto. Dieselbe Bestätigung wirkt nur einmal: danach ist ihr Passkey nicht mehr im Konto.
+- Ursprung und Relying Party der Bestätigung (die alte Adresse) und der Anlage des neuen Passkeys (die neue) prüft der
+  Eingang, der den Eintrag annimmt – der Anmelde-Knoten, und nur, wenn `to` seine eigene Adresse ist.
+
+### 21.2 Ablauf (A: alter Knoten, B: neuer Anmelde-Knoten)
+1. Das Anmelde-Fenster an B (Hülle, §9.4) zeigt bei „Anmelden“ zusätzlich **„Vorher unter einer anderen Adresse
+   angemeldet?“** mit den `https`-Adressen der anderen Konten-Halter (`login/info` → `move_from`, höchstens 4, aus dem
+   Log). Ein Klick öffnet `<A>/login/move?site=<name>` (`site`: die Website, zu der es danach zurückgeht).
+2. A, Seite `/login/move` (Bridges eigene Seite, Skript `/move.js`, CSP wie die Hülle): „Bridge Login dieses Netzes
+   ist umgezogen nach <B>.“ **„Dieses Gerät umziehen“** → `POST /v4/login/move/start` → `{to, url, nonce, exp,
+   challenge, rp_id}`: `to` ist der Ursprung des Anmelde-Knotens **aus dem Log** (nie aus der Anfrage), `url` seine
+   Adresse (dort liegt seine Seite `/login/move`), `rp_id` der Host von A, `exp` = jetzt + 10 min. Nur wenn A
+   selbst nicht Anmelde-Knoten ist, eine öffentliche Adresse hat und es einen Anmelde-Knoten mit Adresse gibt. A merkt
+   sich nichts.
+3. Das Gerät bestätigt mit seinem Passkey der alten Adresse (`webauthn.get`, RP = Host von A) und geht zu
+   `<to>/login/move#<Bestätigung>` – der Teil nach `#` geht an keinen Server.
+4. B, Seite `/login/move`: liest die Bestätigung und löscht sie aus der Adresse. **„Neuen Passkey anlegen“** →
+   `webauthn.create` (RP = Host von B, Challenge von B) → `POST /v4/login/move {grant, credential, client_data,
+   auth_data}`. B prüft: es ist Anmelde-Knoten, `to` ist seine Adresse, `exp` ist nicht vorbei; die Anlage wie beim
+   Registrieren (§9.4); die Bestätigung: Ursprung ist die `https`-Adresse eines anderen Konten-Halters, `rpIdHash`
+   dessen Host; das Konto über den Passkey (`login_credentials`). Dann der Eintrag `move` → `{account, name}`, die
+   Seite sagt „Fertig“ und bietet „Zurück zur Website“ (`/web/<site>/`). Eine Sitzung gibt B hier nicht aus: die
+   Seite könnte sie der Website nicht weitergeben (Sitzungen leben nur im Speicher der Hülle, §9.4).
+5. Danach meldet sich das Gerät an B mit dem neuen Passkey an. Jedes Gerät des Kontos zieht einzeln um; eines, das nie
+   umzieht, behält den alten Passkey (in „Meine Geräte“ sichtbar und entfernbar).
+
+### 21.3 BridgeControll
+„Anmelde-Knoten wechseln“ sagt jetzt: Lass den alten Knoten eine Weile laufen (etwa 30 Tage) – so lange ziehen die
+Geräte der Nutzer mit „Dieses Gerät umziehen“ mit. Ist er weg, hilft nur noch der Wiederherstellungs-Code.
+
+### 21.4 Restrisiken (bewusst)
+- Der neue Anmelde-Knoten sieht die Bestätigung; er könnte statt des Geräts seinen eigenen Passkey eintauschen. Er ist
+  vom Owner mit Stufe 3 gesiegelt und stellt ohnehin die Sitzungen aus.
+- Die Bestätigung steht kurz in der Adresse der Umzugs-Seite (nur im Browser, 10 Minuten, einmal); Skripte anderer
+  Seiten desselben Ursprungs hinter dem Tor sind das Restrisiko aus §9.5.
+- Ein Gerät, das umzieht, braucht den alten **und** den neuen Knoten erreichbar. Ist der alte weg: Wiederherstellungs-
+  Code (§9.3).
+
+### 21.5 Abnahme
+- Kern: `move` lesen, schreiben, anwenden (ersetzt genau den bestätigenden Passkey, Name bleibt); Angriffe: fremder
+  Passkey, Challenge für ein anderes `to`/eine andere `nonce`, abgelaufen, zu lang gültig, zweimal (Wiederholung),
+  neuer Passkey schon im Konto, `to` kein Ursprung.
+- e2e: Wechsel von A zu B, Umzug über A und B, Anmelden an B mit dem neuen Passkey, der Eintrag erreicht A (Kopie);
+  Angriffe: Bestätigung für ein anderes Ziel, abgelaufen, zweimal, Ursprung kein Konten-Halter, Start an B selbst,
+  Eintrag an einem Knoten, der nicht Anmelde-Knoten ist.
+- Katalog-Test (`move.*`), Sichtprüfung der Seiten im Browser.
