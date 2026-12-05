@@ -32,6 +32,7 @@ pub mod release;
 pub mod request;
 pub mod statement;
 pub mod stream;
+pub mod text;
 pub mod webauthn;
 
 pub use agent::{Agent, Scope};

@@ -1,0 +1,21 @@
+{
+  "gate.busy": "Too many requests",
+  "gate.busy_text": "Please try again in a moment.",
+  "gate.down": "Not reachable right now",
+  "gate.down_text": "The node of this network is not answering right now.",
+  "gate.home_text": "BridgeNets live here. Without the address of a network there is nothing to see.",
+  "gate.invalid": "Invalid",
+  "gate.invalid_address": "The gate does not take this address.",
+  "gate.invalid_request": "The gate does not take this request.",
+  "gate.lang": "en",
+  "gate.method": "Not allowed",
+  "gate.method_text": "This kind of request does not exist here.",
+  "gate.next": "Continue",
+  "gate.next_text": "Continue …",
+  "gate.not_found": "Not found",
+  "gate.not_found_text": "This network does not exist here.",
+  "gate.off": "Not public right now",
+  "gate.off_text": "The websites of this network are not public right now.",
+  "gate.too_large": "Too large",
+  "gate.too_large_text": "The request is too large."
+}

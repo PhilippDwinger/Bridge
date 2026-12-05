@@ -14,12 +14,13 @@
 //! - The site is put together in `<owner node>/templates/build-<random>/` and removed after the upload; the raw
 //!   settings stay in `<owner node>/templates/<app-id>.json` for "Bearbeiten".
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use bridge_core::Id;
 use bridge_core::json::parse_strict;
+use bridge_core::text::Catalog;
 use rand_core::{OsRng, RngCore};
 use serde_json::{Map, Value, json};
 
@@ -56,10 +57,10 @@ struct Embedded {
 /// The catalog of the template pages (docs/13 §2, ADR 0034): a flat JSON object `key → text`.
 pub const PAGE_TEXTS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/templates/texts/en.json"));
 
-/// The page catalog parsed once - a constant of the program, like [`crate::texts`].
-fn page_texts() -> &'static HashMap<String, String> {
-    static PARSED: OnceLock<HashMap<String, String>> = OnceLock::new();
-    PARSED.get_or_init(|| texts::parse(PAGE_TEXTS))
+/// The page catalog read once - a constant of the program, like [`crate::texts`].
+fn page_texts() -> &'static Catalog {
+    static PARSED: OnceLock<Catalog> = OnceLock::new();
+    PARSED.get_or_init(|| Catalog::parse(PAGE_TEXTS).unwrap_or_default())
 }
 
 /// The start file; its text markers are filled from the page catalog when a site is put together.
@@ -654,7 +655,8 @@ pub fn site_files(template: &str, design: &str, config: &Map<String, Value>) -> 
     let embedded = embedded(template).ok_or(texts::t("template.unknown"))?;
     let spec = Spec::parse(embedded.spec)?;
     let design = DESIGNS.iter().find(|candidate| candidate.id == design).ok_or(texts::t("template.unknown_design"))?;
-    let mut files: Vec<(String, Vec<u8>)> = vec![(START.to_owned(), texts::html_from(START_PAGE, page_texts()))];
+    let mut files: Vec<(String, Vec<u8>)> =
+        vec![(START.to_owned(), page_texts().fill_page(&String::from_utf8_lossy(START_PAGE)).into_bytes())];
     files.extend(SHARED.iter().chain(embedded.files.iter()).map(|(path, bytes)| ((*path).to_owned(), bytes.to_vec())));
     files.push(("design.css".into(), design.css.to_vec()));
     let config = json!({"template": template, "settings": config});

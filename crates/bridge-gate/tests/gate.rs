@@ -125,7 +125,7 @@ async fn the_gate_routes_and_sets_its_own_headers() -> TestResult {
     // The gate's own answers.
     let (status, headers, body) = get(&format!("{url}/bridge4/testnetz"), &[]).await?;
     assert_eq!((status, headers.get("location").and_then(|v| v.to_str().ok())), (308, Some("testnetz/")));
-    assert!(String::from_utf8_lossy(&body).contains("Weiter"));
+    assert!(String::from_utf8_lossy(&body).contains("Continue"));
     let (status, headers, body) = get(&format!("{url}/bridge4/"), &[]).await?;
     assert!(status == 200 && String::from_utf8_lossy(&body).contains("BridgeNets"));
     assert!(

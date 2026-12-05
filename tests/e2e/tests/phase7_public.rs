@@ -98,7 +98,7 @@ async fn a_public_node_shows_start_page_frame_and_apps_of_trusted_owners() -> Te
     let (status, _, body) = get(&format!("{}/web/shop/", public.url)).await?;
     assert_eq!(status, 404, "no frame either: {}", text(&body));
     let (status, _, body) = get(&format!("{}/", public.url)).await?;
-    assert!(status == 200 && text(&body).contains("Noch keine öffentlichen Websites"), "{}", text(&body));
+    assert!(status == 200 && text(&body).contains("No public websites yet"), "{}", text(&body));
     // ... level 2: everything public.
     seal_owner(&apps, 2).await?;
     served(&format!("{}{app_path}", public.url), ENTRY).await?;
@@ -190,7 +190,7 @@ async fn only_a_level_3_node_shows_websites_to_the_internet() -> TestResult {
     let member = public_node(&apps.net, 2).await?;
     let app_path = format!("/app/{}/", app.id());
     let (status, _, body) = get(&format!("{}/", member.url)).await?;
-    assert!(status == 404 && text(&body).contains("keine Websites"), "{status} {}", text(&body));
+    assert!(status == 404 && text(&body).contains("No websites here"), "{status} {}", text(&body));
     for path in ["/web/shop/", "/login.js", app_path.as_str()] {
         let (status, _, _) = get(&format!("{}{path}", member.url)).await?;
         assert_eq!(status, 404, "{path}");
@@ -220,11 +220,11 @@ async fn the_status_page_shows_the_network_on_every_public_node() -> TestResult 
     assert!(header(&headers, "content-type").starts_with("text/html"));
     assert!(header(&headers, "content-security-policy").contains("default-src 'none'"), "no scripts");
     for expected in
-        ["Testnetz", "Transparenz-Log", "Einträge, zuletzt bezeugt vor", "Nachrichten", "Geht, aber schwach", "Fehlt"]
+        ["Testnetz", "Transparency log", "entries, last witnessed", " ago", "Messages", "Works, but weak", "Missing"]
     {
         assert!(page.contains(expected), "{expected}: {page}");
     }
-    assert!(!page.contains("Log-Führer"), "the member's node is not the operator");
+    assert!(!page.contains("log leader"), "the member's node is not the operator");
     assert!(
         !page.contains(apps.net.owner.url.as_str()) && !page.contains(&apps.owner().id().to_string()),
         "no addresses or IDs"

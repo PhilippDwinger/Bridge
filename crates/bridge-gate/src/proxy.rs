@@ -20,6 +20,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 use crate::route::{Decision, Routes, decide};
+use crate::texts::t;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type Body = BoxBody<Bytes, BoxError>;
@@ -217,31 +218,23 @@ pub async fn serve_shared(
 
 async fn handle(request: Request<Incoming>, peer: SocketAddr, state: Arc<State>) -> Response<Body> {
     if !matches!(*request.method(), Method::GET | Method::POST | Method::OPTIONS) {
-        return page(StatusCode::METHOD_NOT_ALLOWED, "Nicht erlaubt", "Diese Art Anfrage gibt es hier nicht.");
+        return page(StatusCode::METHOD_NOT_ALLOWED, t("gate.method"), t("gate.method_text"));
     }
     if request.uri().scheme().is_some() || request.uri().authority().is_some() {
-        return page(StatusCode::BAD_REQUEST, "Ungültig", "Diese Anfrage nimmt das Tor nicht an.");
+        return page(StatusCode::BAD_REQUEST, t("gate.invalid"), t("gate.invalid_request"));
     }
     let client = client_ip(request.headers(), peer.ip());
     let Some(_slot) = state.enter(bucket(client)) else {
-        return page(StatusCode::TOO_MANY_REQUESTS, "Zu viele Anfragen", "Bitte gleich noch einmal versuchen.");
+        return page(StatusCode::TOO_MANY_REQUESTS, t("gate.busy"), t("gate.busy_text"));
     };
     let target = request.uri().path_and_query().map_or("/", |pq| pq.as_str()).to_owned();
     let routes = state.routes.get();
     match decide(&routes, &target) {
-        Decision::Home => page(
-            StatusCode::OK,
-            "Bridge 4",
-            "Hier wohnen BridgeNets. Ohne die Adresse eines Netzes gibt es hier nichts zu sehen.",
-        ),
+        Decision::Home => page(StatusCode::OK, "Bridge 4", t("gate.home_text")),
         Decision::Redirect(location) => redirect(&location),
-        Decision::NotFound => page(StatusCode::NOT_FOUND, "Nicht gefunden", "Dieses Netz gibt es hier nicht."),
-        Decision::Off => page(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Gerade nicht öffentlich",
-            "Die Websites dieses Netzes sind gerade nicht öffentlich.",
-        ),
-        Decision::Bad => page(StatusCode::BAD_REQUEST, "Ungültig", "Diese Adresse nimmt das Tor nicht an."),
+        Decision::NotFound => page(StatusCode::NOT_FOUND, t("gate.not_found"), t("gate.not_found_text")),
+        Decision::Off => page(StatusCode::SERVICE_UNAVAILABLE, t("gate.off"), t("gate.off_text")),
+        Decision::Bad => page(StatusCode::BAD_REQUEST, t("gate.invalid"), t("gate.invalid_address")),
         Decision::Forward { port, target } => {
             let too_large = request
                 .headers()
@@ -250,17 +243,13 @@ async fn handle(request: Request<Incoming>, peer: SocketAddr, state: Arc<State>)
                 .and_then(|value| value.parse::<u64>().ok())
                 .is_some_and(|length| length > state.limits.max_body as u64);
             if too_large {
-                return page(StatusCode::PAYLOAD_TOO_LARGE, "Zu groß", "Die Anfrage ist zu groß.");
+                return page(StatusCode::PAYLOAD_TOO_LARGE, t("gate.too_large"), t("gate.too_large_text"));
             }
             match forward(request, port, &target, client, &state.limits).await {
                 Ok(response) => response,
                 Err(error) => {
                     tracing::debug!(%error, port, "forward");
-                    page(
-                        StatusCode::BAD_GATEWAY,
-                        "Gerade nicht erreichbar",
-                        "Der Knoten dieses Netzes antwortet gerade nicht.",
-                    )
+                    page(StatusCode::BAD_GATEWAY, t("gate.down"), t("gate.down_text"))
                 }
             }
         }
@@ -344,20 +333,38 @@ async fn forward(
 }
 
 fn redirect(location: &str) -> Response<Body> {
-    let mut response = page(StatusCode::PERMANENT_REDIRECT, "Weiter", "Weiter …");
+    let mut response = page(StatusCode::PERMANENT_REDIRECT, t("gate.next"), t("gate.next_text"));
     if let Ok(value) = location.parse() {
         response.headers_mut().insert(hyper::header::LOCATION, value);
     }
     response
 }
 
-/// A small page of the gate itself (German, no scripts).
+/// `text` safe inside HTML (text and attribute values).
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// A small page of the gate itself (texts from its catalog, escaped; no scripts).
 fn page(status: StatusCode, title: &str, text: &str) -> Response<Body> {
+    let (title, text) = (escape(title), escape(text));
     let html = format!(
-        "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
+        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
          content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>body{{font:16px/1.5 system-ui,\
          sans-serif;color:#1d2433;background:#f6f7fb;max-width:40rem;margin:3rem auto;padding:0 1rem}}</style></head>\
-         <body><h1>{title}</h1><p>{text}</p></body></html>"
+         <body><h1>{title}</h1><p>{text}</p></body></html>",
+        t("gate.lang")
     );
     let mut response = Response::new(Full::new(Bytes::from(html)).map_err(BoxError::from).boxed());
     *response.status_mut() = status;
@@ -385,6 +392,19 @@ fn page(status: StatusCode, title: &str, text: &str) -> Response<Body> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The gate's pages put their texts in escaped: markup in a text stays text (attack: a catalog text with HTML).
+    #[test]
+    fn page_texts_are_escaped() {
+        assert_eq!(
+            escape("<script>alert('x')</script> & \"q\""),
+            "&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; &quot;q&quot;"
+        );
+        assert_eq!(escape("Continue …"), "Continue …");
+        let response = page(StatusCode::NOT_FOUND, t("gate.not_found"), t("gate.not_found_text"));
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(response.headers()["content-security-policy"], PAGE_CSP);
+    }
 
     #[test]
     fn client_addresses() {

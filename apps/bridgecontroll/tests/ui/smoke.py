@@ -600,7 +600,7 @@ def main():
             shot_page("28-oeffentlich-startseite")
             public.click("a:has-text('meine-testseite')")
             public.frame_locator("iframe").locator("h1:has-text('Hallo von der Testseite')").wait_for(timeout=30000)
-            assert "Problem melden" in public.locator(".bar").inner_text(), public.locator(".bar").inner_text()
+            assert "Report a problem" in public.locator(".bar").inner_text(), public.locator(".bar").inner_text()
             shot_page("29-oeffentlich-huelle")
             # The website row links the public frame (with Bridge Login) besides the local view.
             page.wait_for_selector(".srv:has-text('Meine Testseite') a:has-text('Public')", timeout=30000)

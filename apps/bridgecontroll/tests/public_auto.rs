@@ -153,7 +153,7 @@ async fn the_assistant_and_join_make_nodes_public_by_themselves() -> TestResult 
     assert_eq!(card_through_gate(&format!("{first}/web-2")).await?, web_id);
     assert_eq!(card_through_gate(&first).await?, owner_id);
     let (status, page) = get(&format!("{first}/web-2/")).await;
-    assert!(status == 404 && page.contains("keine Websites"), "a member's node shows no websites: {status} {page}");
+    assert!(status == 404 && page.contains("No websites here"), "a member's node shows no websites: {status} {page}");
     let (status, _) = get(&format!("{first}/web/nichts/")).await;
     assert_eq!(status, 404, "/web/ of the first node is still its own");
     assert_eq!(app.row(&owner).await?["public"], json!({"key": "testnetz", "url": url, "web": true}));

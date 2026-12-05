@@ -95,27 +95,27 @@ impl Routes {
     /// Too many routes or Bridge 3 servers, an invalid key, ID or port, a key or ID twice.
     pub fn new(routes: Vec<Route>) -> Result<Self, String> {
         if routes.len() > MAX_ROUTES {
-            return Err(format!("höchstens {MAX_ROUTES} Routen"));
+            return Err(format!("at most {MAX_ROUTES} routes"));
         }
         for (index, route) in routes.iter().enumerate() {
             if !valid_key(&route.key) {
-                return Err(format!("Route {index}: ungültiger Schlüssel"));
+                return Err(format!("route {index}: bad key"));
             }
             if route.port < 1024 {
-                return Err(format!("Route {index}: Port 1024-65535"));
+                return Err(format!("route {index}: port 1024-65535"));
             }
             if routes[..index].iter().any(|other| other.key == route.key) {
-                return Err(format!("Route {index}: Schlüssel doppelt"));
+                return Err(format!("route {index}: key twice"));
             }
             if route.bridge3.len() > MAX_BRIDGE3 {
-                return Err(format!("Route {index}: höchstens {MAX_BRIDGE3} Bridge-3-Server"));
+                return Err(format!("route {index}: at most {MAX_BRIDGE3} Bridge 3 servers"));
             }
             for (number, server) in route.bridge3.iter().enumerate() {
                 if !valid_bridge3_id(&server.id) || server.port < 1024 {
-                    return Err(format!("Route {index}: Bridge-3-Server {number} ungültig"));
+                    return Err(format!("route {index}: Bridge 3 server {number} is bad"));
                 }
                 if route.bridge3[..number].iter().any(|other| other.id == server.id) {
-                    return Err(format!("Route {index}: Bridge-3-Server {} doppelt", server.id));
+                    return Err(format!("route {index}: Bridge 3 server {} twice", server.id));
                 }
             }
         }
@@ -129,11 +129,11 @@ impl Routes {
     /// Not this form, or [`Routes::new`] refuses it.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() > 64 * 1024 {
-            return Err("Routen-Datei zu groß".into());
+            return Err("routes file too large".into());
         }
-        let value: Value = serde_json::from_slice(bytes).map_err(|e| format!("Routen-Datei: {e}"))?;
-        let object = value.as_object().filter(|o| o.len() == 1).ok_or("Routen-Datei: nur {\"routes\": [...]}")?;
-        let list = object.get("routes").and_then(Value::as_array).ok_or("Routen-Datei: routes fehlt")?;
+        let value: Value = serde_json::from_slice(bytes).map_err(|e| format!("routes file: {e}"))?;
+        let object = value.as_object().filter(|o| o.len() == 1).ok_or("routes file: only {\"routes\": [...]}")?;
+        let list = object.get("routes").and_then(Value::as_array).ok_or("routes file: routes is missing")?;
         let port_of = |value: Option<&Value>| value.and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok());
         let mut routes = Vec::with_capacity(list.len().min(MAX_ROUTES));
         for item in list.iter().take(MAX_ROUTES + 1) {

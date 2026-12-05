@@ -24,6 +24,7 @@ use bridge_transport::{Method, Request, Response};
 use rand_core::{OsRng, RngCore};
 
 use crate::reader::ReaderAccess;
+use crate::texts::{fill, t};
 use crate::{Node, NodeError};
 
 /// Longest name in a `/web/` path (names are shorter, docs/08 §3).
@@ -37,9 +38,6 @@ const PAGE_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; frame-src
 /// CSP of the frame with Bridge Login: as [`PAGE_CSP`] plus Bridge's own script and its calls to this origin.
 const LOGIN_CSP: &str = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; \
                          frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-
-/// The shell's login script (docs/11 §9.4).
-const LOGIN_JS: &str = include_str!("login.js");
 
 /// Random bytes of the frame's pass (docs/07 §5a): 16 bytes, 22 characters of Base64url.
 const PASS_BYTES: usize = 16;
@@ -95,7 +93,8 @@ impl Node {
     /// `GET /` and `GET /web/<name>[/]` (see module docs).
     pub(crate) fn public_page(&self, request: &Request) -> Response {
         if request.method != Method::Get || self.network().is_none() {
-            return page(404, "Nicht gefunden", "<main><h1>Nicht gefunden</h1></main>");
+            let title = html_text("page.not_found");
+            return page(404, &title, &format!("<main><h1>{title}</h1></main>"));
         }
         let now = self.now();
         if let Err(refused) = self.inner.guard.admit_read(request.peer, now) {
@@ -108,16 +107,19 @@ impl Node {
         if !self.website_entrance(now) {
             return page(
                 404,
-                "Keine Websites",
-                "<main><h1>Hier gibt es keine Websites</h1><p class=\"muted\">Dieser Knoten ist nur für das \
-                 Bridge-Protokoll erreichbar. Die Websites seines Netzes zeigen die Eingänge des Owners.</p></main>",
+                &html_text("page.no_websites_title"),
+                &format!(
+                    "<main><h1>{}</h1><p class=\"muted\">{}</p></main>",
+                    html_text("page.no_websites"),
+                    html_text("page.no_websites_text")
+                ),
             );
         }
         if request.path == "/" {
             return self.start_page(now);
         }
         if request.path == "/login.js" {
-            return Response::ok(LOGIN_JS.as_bytes().to_vec())
+            return Response::ok(crate::texts::login_script().as_bytes().to_vec())
                 .with_header("content-type", "text/javascript; charset=utf-8")
                 .with_header("x-content-type-options", "nosniff")
                 .with_header("cache-control", "no-cache");
@@ -139,43 +141,53 @@ impl Node {
         let content = self.with_core(|core| {
             let state = &core.state;
             let looks = |status: &str| match status {
-                "green" => ("ok", "Bereit"),
-                "yellow" => ("warn", "Geht, aber schwach"),
-                _ => ("bad", "Fehlt"),
+                "green" => ("ok", t("status.ready")),
+                "yellow" => ("warn", t("status.weak")),
+                _ => ("bad", t("status.missing")),
             };
             let rows: String = state
                 .abilities(now)
                 .iter()
                 .map(|ability| {
-                    let (class, text) = looks(ability.status());
+                    let (class, words) = looks(ability.status());
+                    let count = fill(
+                        "status.count",
+                        &[("have", &ability.have.to_string()), ("green", &ability.green.to_string())],
+                    );
                     format!(
-                        "<tr><td>{}</td><td class=\"{class}\">{text}</td><td class=\"muted\">{} von {}</td></tr>",
-                        escape(ability.name),
-                        ability.have,
-                        ability.green
+                        "<tr><td>{}</td><td class=\"{class}\">{}</td><td class=\"muted\">{}</td></tr>",
+                        escape(ability_name(ability.key, ability.name)),
+                        escape(words),
+                        escape(&count)
                     )
                 })
                 .collect();
             let witnessed = core.best_witnessed().map(|witnessed| (witnessed.head.size(), witnessed.head.times().0));
             let log = match witnessed {
                 Some((size, at)) => {
-                    format!("{size} Einträge, zuletzt bezeugt {}", ago(now.saturating_sub(at)))
+                    fill("status.log_size", &[("size", &size.to_string()), ("ago", &ago(now.saturating_sub(at)))])
                 }
-                None => "noch nicht bezeugt".to_owned(),
+                None => t("status.not_witnessed").to_owned(),
             };
             let operator = state.manifest().logs.first().is_some_and(|id| id == &me);
             format!(
-                "<main><h1>{}</h1><p class=\"muted\">Status des BridgeNetzes</p>\
-                 <h2>Dieser Eingang</h2><p class=\"ok\">läuft{}</p>\
-                 <h2>Transparenz-Log</h2><p>{log}</p>\
-                 <h2>Was kann das Netz?</h2><table>{rows}</table></main>",
+                "<main><h1>{}</h1><p class=\"muted\">{}</p><h2>{}</h2><p class=\"ok\">{}</p><h2>{}</h2><p>{}</p>\
+                 <h2>{}</h2><table>{rows}</table></main>",
                 escape(&state.manifest().name),
-                if operator { " – Log-Führer" } else { "" },
+                html_text("status.subtitle"),
+                html_text("status.entrance"),
+                if operator { html_text("status.running_leader") } else { html_text("status.running") },
+                html_text("status.log"),
+                escape(&log),
+                html_text("status.abilities"),
             )
         });
+        let title = html_text("status.title");
         match content {
-            Ok(content) => page(200, "Status", &content).with_header("cache-control", "no-cache"),
-            Err(_) => page(503, "Status", "<main><h1>Status</h1><p>Der Knoten lädt das Log noch.</p></main>"),
+            Ok(content) => page(200, &title, &content).with_header("cache-control", "no-cache"),
+            Err(_) => {
+                page(503, &title, &format!("<main><h1>{title}</h1><p>{}</p></main>", html_text("status.loading")))
+            }
         }
     }
 
@@ -199,15 +211,19 @@ impl Node {
                 })
                 .collect();
             let list = if names.is_empty() {
-                "<p class=\"muted\">Noch keine öffentlichen Websites.</p>".to_owned()
+                format!("<p class=\"muted\">{}</p>", html_text("start.no_websites"))
             } else {
                 format!("<ul>{}</ul>", names.concat())
             };
             format!(
-                "<main><h1>{}</h1><p class=\"muted\">Ein öffentliches BridgeNet (Bridge 4).</p><h2>Websites</h2>{list}\
-                 <footer>Problem melden: {} · <a href=\"status\">Status</a></footer></main>",
+                "<main><h1>{}</h1><p class=\"muted\">{}</p><h2>{}</h2>{list}\
+                 <footer>{}: {} · <a href=\"status\">{}</a></footer></main>",
                 escape(&manifest.name),
-                contact_html(manifest.contact.as_deref())
+                html_text("start.subtitle"),
+                html_text("start.websites"),
+                html_text("page.report"),
+                contact_html(manifest.contact.as_deref()),
+                html_text("start.status"),
             )
         });
         match content {
@@ -256,9 +272,11 @@ impl Node {
         );
         let content = format!(
             "<div class=\"frame\"><div class=\"bar\"><strong>{net}</strong><span>{name}</span><span class=\"end\">\
-             {slot}<a href=\"../../app/{app}/\" target=\"_top\" rel=\"noreferrer\">Nur die Seite</a> · Problem melden: {}\
+             {slot}<a href=\"../../app/{app}/\" target=\"_top\" rel=\"noreferrer\">{}</a> · {}: {}\
              </span></div><iframe src=\"../../app/{app}/#bridge={pass}\" sandbox=\"{FRAME_SANDBOX}\" referrerpolicy=\"no-referrer\" \
              title=\"{name}\"></iframe></div>{script}",
+            html_text("page.only_page"),
+            html_text("page.report"),
             contact_html(contact.as_deref())
         );
         let mut response = page(200, &format!("{name} – {net}"), &content);
@@ -279,15 +297,36 @@ fn valid_web_name(name: &str) -> bool {
 }
 
 fn not_found_page() -> Response {
-    page(404, "Nicht gefunden", "<main><h1>Nicht gefunden</h1><p>Diese Seite gibt es hier nicht (mehr).</p></main>")
+    let title = html_text("page.not_found");
+    page(404, &title, &format!("<main><h1>{title}</h1><p>{}</p></main>", html_text("page.not_found_text")))
+}
+
+/// A text of the catalog, escaped for HTML.
+fn html_text(key: &'static str) -> String {
+    escape(t(key))
+}
+
+/// The name of an ability for people: from the catalog by its key (`bridge-net` names it too, in its own words - an
+/// ability this node does not know yet keeps those).
+fn ability_name(key: &str, core: &'static str) -> &'static str {
+    match key {
+        "messages" => t("ability.messages"),
+        "web" => t("ability.web"),
+        "storage" => t("ability.storage"),
+        "compute" => t("ability.compute"),
+        "login" => t("ability.login"),
+        "watch" => t("ability.watch"),
+        _ => core,
+    }
 }
 
 /// A whole HTML page with the headers of the public pages. `title` must be escaped already.
 fn page(status: u16, title: &str, content: &str) -> Response {
     let html = format!(
-        "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
+        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
          content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>{STYLE}</style></head><body>\
-         {content}</body></html>"
+         {content}</body></html>",
+        html_text("page.lang")
     );
     Response { status, ..Response::ok(html.into_bytes()) }
         .with_header("content-type", "text/html; charset=utf-8")
@@ -296,14 +335,14 @@ fn page(status: u16, title: &str, content: &str) -> Response {
         .with_header("referrer-policy", "no-referrer")
 }
 
-/// "vor 12 s", "vor 5 min", "vor 3 h", "vor 2 Tagen".
+/// "12 s ago", "5 min ago", "3 h ago", "2 days ago".
 fn ago(ms: i64) -> String {
     let seconds = ms.max(0) / 1000;
     match seconds {
-        0..60 => format!("vor {seconds} s"),
-        60..3600 => format!("vor {} min", seconds / 60),
-        3600..86_400 => format!("vor {} h", seconds / 3600),
-        _ => format!("vor {} Tagen", seconds / 86_400),
+        0..60 => fill("page.ago_seconds", &[("n", &seconds.to_string())]),
+        60..3600 => fill("page.ago_minutes", &[("n", &(seconds / 60).to_string())]),
+        3600..86_400 => fill("page.ago_hours", &[("n", &(seconds / 3600).to_string())]),
+        _ => fill("page.ago_days", &[("n", &(seconds / 86_400).to_string())]),
     }
 }
 
@@ -328,7 +367,7 @@ fn escape(text: &str) -> String {
 /// characters, else the escaped text.
 fn contact_html(contact: Option<&str>) -> String {
     let Some(contact) = contact.map(str::trim).filter(|c| !c.is_empty()) else {
-        return "<span class=\"muted\">kein Meldeweg angegeben</span>".to_owned();
+        return format!("<span class=\"muted\">{}</span>", html_text("page.no_contact"));
     };
     let text = escape(contact);
     if plain_email(contact) {
@@ -375,8 +414,8 @@ mod tests {
             assert!(!html.contains("href"), "{bad}: {html}");
             assert!(!html.contains('<') || html.starts_with("<span"), "{bad}: {html}");
         }
-        assert!(contact_html(None).contains("kein Meldeweg"));
-        assert!(contact_html(Some("  ")).contains("kein Meldeweg"));
+        assert!(contact_html(None).contains("no report channel"));
+        assert!(contact_html(Some("  ")).contains("no report channel"));
     }
 
     #[test]

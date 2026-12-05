@@ -38,6 +38,7 @@ mod remember;
 mod reports;
 mod sessions;
 mod storage;
+mod texts;
 pub use storage::{DISK_RESERVE_BYTES, MAX_STORAGE_BYTES, MIN_STORAGE_BYTES};
 
 use std::collections::{BTreeSet, HashMap};

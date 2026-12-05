@@ -3,6 +3,15 @@
 // memory (gone on reload): other pages of the same origin (other networks, Bridge 3 servers) can not read it.
 (function () {
   "use strict";
+  // The texts (ADR 0034): the node puts its `login.*` texts in front of this script as `BRIDGE_TEXTS`.
+  var TEXTS = window.BRIDGE_TEXTS || {};
+  function t(key, values) {
+    var text = Object.prototype.hasOwnProperty.call(TEXTS, key) ? TEXTS[key] : key;
+    if (!values) return text;
+    return text.replace(/\{([a-z_]{1,32})\}/g, function (whole, name) {
+      return Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : whole;
+    });
+  }
   var root = document.getElementById("bridge-login");
   var frame = document.querySelector("iframe");
   if (!root || !frame) return;
@@ -31,7 +40,7 @@
   var wanted = false; // the website asked for the login (ask) - after logging in, the consent question follows
   var dialog = null;
   var mine = null; // the passkey this page logged in with (Base64url)
-  var remember = true; // "Angemeldet bleiben" (docs/11 §16)
+  var remember = true; // "Stay logged in" (docs/11 §16)
   var polling = 0; // the poll running now (a new dialog stops the old one)
   var pairFromLink = null; // a pairing code from #koppeln=… (QR code)
 
@@ -98,7 +107,7 @@
     return new Uint8Array(await crypto.subtle.digest("SHA-256", all));
   }
 
-  // `cookies`: only the calls of "angemeldet bleiben" (docs/11 §16) send and take the HttpOnly cookie of this entrance.
+  // `cookies`: only the calls of "stay logged in" (docs/11 §16) send and take the HttpOnly cookie of this entrance.
   async function call(path, body, cookies) {
     var response = await fetch(API + path, {
       method: body === undefined ? "GET" : "POST",
@@ -114,7 +123,7 @@
       answer = {};
     }
     if (!response.ok) {
-      var problem = new Error(answer.message || "Error " + response.status);
+      var problem = new Error(answer.message || t("login.error_status", { status: response.status }));
       problem.code = answer.error;
       throw problem;
     }
@@ -133,7 +142,7 @@
   async function newPasskey(name, given) {
     var credential = await navigator.credentials.create({
       publicKey: {
-        rp: { id: info.rp_id, name: "Bridge Login" },
+        rp: { id: info.rp_id, name: t("login.title") },
         user: { id: crypto.getRandomValues(new Uint8Array(16)), name: name, displayName: name },
         challenge: given || (await challenge()),
         pubKeyCredParams: [
@@ -147,10 +156,10 @@
     });
     var response = credential.response;
     if (!response.getPublicKey || !response.getAuthenticatorData || !response.getPublicKeyAlgorithm) {
-      throw new Error("This browser is too old for Bridge Login.");
+      throw new Error(t("login.browser_too_old"));
     }
     var key = response.getPublicKey();
-    if (!key) throw new Error("This passkey type does not work here (only ES256 and Ed25519).");
+    if (!key) throw new Error(t("login.passkey_type"));
     return {
       credential: { id: b64(credential.rawId), alg: response.getPublicKeyAlgorithm(), key: b64(key) },
       client_data: b64(response.clientDataJSON),
@@ -219,10 +228,10 @@
   async function recover(account, oldCode) {
     account = String(account).trim().toLowerCase();
     var old = unb32(oldCode);
-    if (!/^[a-z2-7]{32}$/.test(account)) throw new Error("The account ID has 32 characters (a–z, 2–7).");
-    if (old.length !== CODE_BYTES) throw new Error("The code has 24 characters (a–z, 2–7).");
+    if (!/^[a-z2-7]{32}$/.test(account)) throw new Error(t("login.account_id_format"));
+    if (old.length !== CODE_BYTES) throw new Error(t("login.code_format"));
     var code = crypto.getRandomValues(new Uint8Array(CODE_BYTES));
-    var made = await newPasskey("Account " + account.slice(0, 6));
+    var made = await newPasskey(t("login.account_name", { id: account.slice(0, 6) }));
     made.account = account;
     made.code = b64(old);
     made.recovery = b64(await recoveryHash(code));
@@ -293,23 +302,21 @@
   // "<Website> wants to use your Bridge Login" (docs/11 §20): Allow (a passkey of the account signs it - it holds on
   // every device of the account) or Not now (nothing is kept; the website may ask again).
   function consentDialog() {
-    var inner = box((siteName || "This website") + " wants to use your Bridge Login");
+    var inner = box(t("login.consent_title", { site: siteName || t("login.this_website") }));
     inner.setAttribute("data-consent", "");
     var where = el("div", "bl-site");
-    where.appendChild(el("span", "bl-muted", "Website"));
+    where.appendChild(el("span", "bl-muted", t("login.website")));
     where.appendChild(el("strong", "", siteName || app));
-    where.appendChild(el("span", "bl-muted", "Network"));
+    where.appendChild(el("span", "bl-muted", t("login.network")));
     where.appendChild(el("strong", "", netName || "–"));
     inner.appendChild(where);
-    var gets = "It gets an ID that only this website sees, and your display name “" + (who ? who.name : "") + "”.";
+    var gets = t("login.consent_gets", { name: who ? who.name : "" });
     inner.appendChild(el("p", "", gets));
-    inner.appendChild(
-      el("p", "bl-muted", "Your choice holds on all your devices. You can revoke it any time under Devices."),
-    );
+    inner.appendChild(el("p", "bl-muted", t("login.consent_holds")));
     var error = el("p", "bl-err");
     inner.appendChild(
       action(
-        "Allow",
+        t("login.allow"),
         async function () {
           var prepared = await call("allow/prepare", { session: session, app: app, name: siteName });
           if (!prepared.allowed) {
@@ -325,7 +332,7 @@
       ),
     );
     inner.appendChild(error);
-    var later = el("button", "bl-link bl-close", "Not now");
+    var later = el("button", "bl-link bl-close", t("login.not_now"));
     later.type = "button";
     later.addEventListener("click", function () {
       wanted = false;
@@ -338,18 +345,18 @@
     root.textContent = "";
     if (who) {
       root.appendChild(el("span", "", who.name));
-      var devices = el("button", "bl-link", "Devices");
+      var devices = el("button", "bl-link", t("login.devices"));
       devices.type = "button";
       devices.addEventListener("click", devicesDialog);
       root.appendChild(devices);
-      var out = el("button", "bl-link", "Log out");
+      var out = el("button", "bl-link", t("login.log_out"));
       out.type = "button";
       out.addEventListener("click", function () {
         logout(true);
       });
       root.appendChild(out);
     } else {
-      var button = el("button", "bl-link", "Log in");
+      var button = el("button", "bl-link", t("login.log_in"));
       button.type = "button";
       button.addEventListener("click", function () {
         openDialog();
@@ -382,7 +389,7 @@
         await run();
       } catch (problem) {
         error.textContent =
-          problem && problem.name === "NotAllowedError" ? "Cancelled." : (problem && problem.message) || "Error";
+          problem && problem.name === "NotAllowedError" ? t("login.cancelled") : (problem && problem.message) || t("login.error");
       } finally {
         button.disabled = false;
       }
@@ -395,15 +402,14 @@
     dialog = el("div", "bl-shade");
     var box = el("div", "bl-box");
     box.setAttribute("role", "dialog");
-    box.setAttribute("aria-label", "Bridge Login");
+    box.setAttribute("aria-label", t("login.title"));
     dialog.appendChild(box);
-    box.appendChild(el("h2", "", "Bridge Login"));
+    box.appendChild(el("h2", "", t("login.title")));
     var error = el("p", "bl-err");
     if (!supported()) {
-      box.appendChild(el("p", "", "This browser can not use passkeys."));
+      box.appendChild(el("p", "", t("login.no_passkeys")));
     } else {
-      var intro = "With a passkey – no password, no e-mail. One account for this network; each website asks before it may use it.";
-      box.appendChild(el("p", "bl-muted", intro));
+      box.appendChild(el("p", "bl-muted", t("login.intro")));
       var keep = el("input");
       keep.type = "checkbox";
       keep.checked = remember;
@@ -412,48 +418,42 @@
       });
       var keepLabel = el("label", "bl-check");
       keepLabel.appendChild(keep);
-      keepLabel.appendChild(document.createTextNode("Stay logged in (30 days on this device)"));
+      keepLabel.appendChild(document.createTextNode(t("login.stay")));
       box.appendChild(keepLabel);
-      box.appendChild(action("Log in with passkey", signIn, error));
-      box.appendChild(el("h3", "", "New account"));
+      box.appendChild(action(t("login.with_passkey"), signIn, error));
+      box.appendChild(el("h3", "", t("login.new_account")));
       var name = el("input");
       name.maxLength = 40;
       name.autocomplete = "nickname";
-      box.appendChild(field("Display name", name));
+      box.appendChild(field(t("login.display_name"), name));
       box.appendChild(
         action(
-          "Create account",
+          t("login.create_account"),
           function () {
             var text = name.value.trim();
-            if (!text) throw new Error("Please enter a display name.");
+            if (!text) throw new Error(t("login.enter_name"));
             return register(text);
           },
           error,
         ),
       );
       var pair = el("details", "bl-more");
-      pair.appendChild(el("summary", "", "Account on another device already? Connect"));
-      pair.appendChild(
-        el(
-          "p",
-          "bl-muted",
-          "On the other device: Devices → “Add device”. Enter the code here (or scan the QR code).",
-        ),
-      );
+      pair.appendChild(el("summary", "", t("login.pair_summary")));
+      pair.appendChild(el("p", "bl-muted", t("login.pair_hint")));
       var pairCode = el("input");
       pairCode.maxLength = 12;
       pairCode.spellcheck = false;
       pairCode.autocomplete = "off";
       var label = el("input");
       label.maxLength = 40;
-      label.value = "New device";
-      pair.appendChild(field("Code", pairCode));
-      pair.appendChild(field("Name of this device", label));
+      label.value = t("login.new_device");
+      pair.appendChild(field(t("login.code"), pairCode));
+      pair.appendChild(field(t("login.device_name"), label));
       pair.appendChild(
         action(
-          "Connect",
+          t("login.connect"),
           function () {
-            return joinAccount(pairCode.value, label.value.trim() || "New device");
+            return joinAccount(pairCode.value, label.value.trim() || t("login.new_device"));
           },
           error,
         ),
@@ -465,18 +465,18 @@
       }
       box.appendChild(pair);
       var more = el("details", "bl-more");
-      more.appendChild(el("summary", "", "Lost your passkey? Recover the account"));
+      more.appendChild(el("summary", "", t("login.recover_summary")));
       var account = el("input");
       account.maxLength = 40;
       account.spellcheck = false;
       var code = el("input");
       code.maxLength = 40;
       code.spellcheck = false;
-      more.appendChild(field("Account ID", account));
-      more.appendChild(field("Recovery code", code));
+      more.appendChild(field(t("login.account_id"), account));
+      more.appendChild(field(t("login.recovery_code"), code));
       more.appendChild(
         action(
-          "Set a new passkey",
+          t("login.new_passkey"),
           function () {
             return recover(account.value, code.value);
           },
@@ -486,7 +486,7 @@
       box.appendChild(more);
     }
     box.appendChild(error);
-    var close = el("button", "bl-link bl-close", "Close");
+    var close = el("button", "bl-link bl-close", t("login.close"));
     close.type = "button";
     close.addEventListener("click", closeDialog);
     box.appendChild(close);
@@ -505,27 +505,19 @@
   // Login is not here: the way to the login node, or the warning that the network has none yet (docs/11 §18.2).
   function elsewhereDialog() {
     var target = loginTarget();
-    var inner = box("Bridge Login");
+    var inner = box(t("login.title"));
     if (target) {
-      inner.appendChild(el("p", "", "Logging in works at the login node of this network. The same page opens there."));
-      var go = el("a", "bl-btn", "Go there to log in");
+      inner.appendChild(el("p", "", t("login.elsewhere")));
+      var go = el("a", "bl-btn", t("login.go_there"));
       go.href = target;
       go.rel = "noopener";
       inner.appendChild(go);
     } else if (info && info.login_node === "elsewhere") {
-      inner.appendChild(el("p", "bl-err", "The login node of this network has no public address."));
-      inner.appendChild(
-        el("p", "bl-muted", "The operator has to choose a login node with a public address in BridgeControll."),
-      );
+      inner.appendChild(el("p", "bl-err", t("login.no_address")));
+      inner.appendChild(el("p", "bl-muted", t("login.no_address_hint")));
     } else {
-      inner.appendChild(el("p", "bl-err", "Logging in is not set up in this network yet."));
-      inner.appendChild(
-        el(
-          "p",
-          "bl-muted",
-          "The operator of the network has to choose a login node first (in BridgeControll: “Was kann mein Netz?”). Until then the page works without login.",
-        ),
-      );
+      inner.appendChild(el("p", "bl-err", t("login.not_set_up")));
+      inner.appendChild(el("p", "bl-muted", t("login.not_set_up_hint")));
     }
     closer(inner);
   }
@@ -545,7 +537,7 @@
   }
 
   function closer(inner, text) {
-    var close = el("button", "bl-link bl-close", text || "Close");
+    var close = el("button", "bl-link bl-close", text || t("login.close"));
     close.type = "button";
     close.addEventListener("click", closeDialog);
     inner.appendChild(close);
@@ -558,12 +550,12 @@
     var made = await newPasskey(joinedAnswer.name || label, unb64(joinedAnswer.challenge));
     made.ticket = joinedAnswer.ticket;
     var offered = await call("pair/offer", made);
-    var inner = box("Confirm");
-    inner.appendChild(el("p", "", "Confirm on your other device if it shows the same check number:"));
+    var inner = box(t("login.confirm"));
+    inner.appendChild(el("p", "", t("login.confirm_text")));
     inner.appendChild(el("p", "bl-big", offered.check.split("").join(" ")));
-    var state = el("p", "bl-muted", "Waiting for the other device …");
+    var state = el("p", "bl-muted", t("login.waiting"));
     inner.appendChild(state);
-    closer(inner, "Cancel");
+    closer(inner, t("login.cancel"));
     var mineNow = ++polling;
     try {
       while (mineNow === polling) {
@@ -577,21 +569,21 @@
           return;
         }
         if (answer.state === "cancelled" || answer.state === "expired") {
-          throw new Error(answer.state === "cancelled" ? "The other device refused." : "The code has expired.");
+          throw new Error(answer.state === "cancelled" ? t("login.refused") : t("login.expired"));
         }
       }
     } catch (problem) {
-      state.textContent = (problem && problem.message) || "Error";
+      state.textContent = (problem && problem.message) || t("login.error");
       state.className = "bl-err";
     }
   }
 
   function day(ms) {
-    return new Date(ms).toLocaleDateString("en-GB");
+    return new Date(ms).toLocaleDateString(t("login.locale"));
   }
 
   async function devicesDialog() {
-    var inner = box("Devices and websites");
+    var inner = box(t("login.devices_title"));
     var error = el("p", "bl-err");
     var list = el("div", "bl-devs");
     inner.appendChild(list);
@@ -601,13 +593,13 @@
       list.textContent = "";
       data.devices.forEach(function (device) {
         var row = el("div", "bl-dev");
-        var text = el("span", "", device.label + (device.id === mine ? " (this device)" : ""));
+        var text = el("span", "", device.id === mine ? t("login.this_device", { name: device.label }) : device.label);
         row.appendChild(text);
         row.appendChild(el("span", "bl-muted", day(device.added)));
         if (data.devices.length > 1) {
           row.appendChild(
             action(
-              "Remove",
+              t("login.remove"),
               async function () {
                 var prepared = await call("remove/prepare", { session: session, target: device.id });
                 var signed = await approval(prepared.challenge);
@@ -629,15 +621,15 @@
       // Allowed websites (docs/11 §20): revoking needs a passkey too and holds at once for new tokens.
       siteList.textContent = "";
       var sites = Array.isArray(data.sites) ? data.sites : [];
-      if (!sites.length) siteList.appendChild(el("p", "bl-muted", "No website yet. A website asks before it may use it."));
+      if (!sites.length) siteList.appendChild(el("p", "bl-muted", t("login.no_sites")));
       sites.forEach(function (site) {
         var row = el("div", "bl-dev");
         row.setAttribute("data-site", site.app);
-        row.appendChild(el("span", "", site.label + (site.app === app ? " (this website)" : "")));
+        row.appendChild(el("span", "", site.app === app ? t("login.this_site", { name: site.label }) : site.label));
         row.appendChild(el("span", "bl-muted", day(site.at)));
         row.appendChild(
           action(
-            "Revoke",
+            t("login.revoke"),
             async function () {
               var prepared = await call("revoke/prepare", { session: session, app: site.app });
               var signed = await approval(prepared.challenge);
@@ -658,10 +650,10 @@
     try {
       await load();
     } catch (problem) {
-      error.textContent = (problem && problem.message) || "Error";
+      error.textContent = (problem && problem.message) || t("login.error");
     }
-    inner.appendChild(action("Add device", pairingDialog, error));
-    inner.appendChild(el("h3", "", "Websites using your login"));
+    inner.appendChild(action(t("login.add_device"), pairingDialog, error));
+    inner.appendChild(el("h3", "", t("login.sites_title")));
     inner.appendChild(siteList);
     inner.appendChild(error);
     closer(inner);
@@ -674,7 +666,7 @@
     svg.setAttribute("viewBox", "0 0 " + full + " " + full);
     svg.setAttribute("class", "bl-qr");
     svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", "QR code");
+    svg.setAttribute("aria-label", t("login.qr"));
     var back = document.createElementNS(ns, "rect");
     back.setAttribute("width", String(full));
     back.setAttribute("height", String(full));
@@ -696,15 +688,9 @@
   // A: shows a code and its QR code, waits for the new device, compares the check digits, approves.
   async function pairingDialog() {
     var started = await call("pair/start", { session: session, link: location.href.split("#")[0] });
-    var inner = box("Add device");
+    var inner = box(t("login.add_device"));
     var shown = el("div", "");
-    shown.appendChild(
-      el(
-        "p",
-        "",
-        "On the new device open this page → Log in → “Connect” and enter the code – or scan the QR code.",
-      ),
-    );
+    shown.appendChild(el("p", "", t("login.pair_start")));
     shown.appendChild(el("p", "bl-big", started.code));
     shown.appendChild(qrPicture(started.qr));
     inner.appendChild(shown);
@@ -714,12 +700,12 @@
     var choice = el("div", "bl-choice");
     inner.appendChild(choice);
     inner.appendChild(error);
-    var cancel = closer(inner, "Cancel");
+    var cancel = closer(inner, t("login.cancel"));
     var mineNow = ++polling;
     try {
       await watchPairing(mineNow, started, { state: state, shown: shown, choice: choice, error: error, cancel: cancel });
     } catch (problem) {
-      error.textContent = (problem && problem.message) || "Error";
+      error.textContent = (problem && problem.message) || t("login.error");
     }
   }
 
@@ -728,29 +714,29 @@
     var choice = parts.choice;
     while (mineNow === polling) {
       var left = Math.max(0, Math.round((started.exp - Date.now()) / 1000));
-      state.textContent = "Valid for " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + " more minutes.";
+      state.textContent = t("login.valid_for", { time: Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") });
       var status = await call("pair/status", { session: session, code: started.code });
       if (mineNow !== polling) return;
       if (status.state === "expired" || status.state === "cancelled") {
-        state.textContent = "The code has expired.";
+        state.textContent = t("login.expired");
         return;
       }
       if (status.state === "offered") {
         state.textContent = "";
         parts.shown.remove();
         choice.textContent = "";
-        choice.appendChild(el("p", "", "New device “" + status.label + "”. Does it show the same check number?"));
+        choice.appendChild(el("p", "", t("login.offered", { name: status.label })));
         choice.appendChild(el("p", "bl-big", status.check.split("").join(" ")));
         choice.appendChild(
           action(
-            "Yes, add it",
+            t("login.yes_add"),
             async function () {
               var signed = await approval(status.challenge);
               await call("pair/approve", joined({ session: session, code: started.code }, signed));
               choice.textContent = "";
-              choice.appendChild(el("p", "", "Added – the new device is logged in now."));
+              choice.appendChild(el("p", "", t("login.added")));
               parts.cancel.remove();
-              var done = el("button", "bl-btn", "Done");
+              var done = el("button", "bl-btn", t("login.done"));
               done.type = "button";
               done.addEventListener("click", devicesDialog);
               choice.appendChild(done);
@@ -758,7 +744,7 @@
             parts.error,
           ),
         );
-        var no = el("button", "bl-link bl-close", "No, refuse");
+        var no = el("button", "bl-link bl-close", t("login.no_refuse"));
         no.type = "button";
         no.addEventListener("click", function () {
           call("pair/cancel", { session: session, code: started.code }).then(closeDialog, closeDialog);
@@ -776,31 +762,29 @@
     var box = el("div", "bl-box");
     box.setAttribute("role", "dialog");
     dialog.appendChild(box);
-    box.appendChild(el("h2", "", "Recovery code"));
-    var hint = "Shown only now – write it down or keep it somewhere safe. With it you get your account back if your " +
-      "passkey is lost.";
-    box.appendChild(el("p", "", hint));
-    box.appendChild(el("p", "bl-muted", "Account ID"));
+    box.appendChild(el("h2", "", t("login.recovery_code")));
+    box.appendChild(el("p", "", t("login.code_hint")));
+    box.appendChild(el("p", "bl-muted", t("login.account_id")));
     box.appendChild(el("p", "bl-code", account));
-    box.appendChild(el("p", "bl-muted", "Code"));
+    box.appendChild(el("p", "bl-muted", t("login.code")));
     box.appendChild(el("p", "bl-code", grouped(b32(code))));
     if (navigator.clipboard) {
-      var copy = el("button", "bl-link bl-close", "Copy");
+      var copy = el("button", "bl-link bl-close", t("login.copy"));
       copy.type = "button";
       copy.addEventListener("click", function () {
-        var text = "Bridge Login – account ID: " + account + " – code: " + grouped(b32(code));
+        var text = t("login.copy_text", { account: account, code: grouped(b32(code)) });
         navigator.clipboard.writeText(text).then(
           function () {
-            copy.textContent = "Copied";
+            copy.textContent = t("login.copied");
           },
           function () {
-            copy.textContent = "Copying failed – please write it down";
+            copy.textContent = t("login.copy_failed");
           },
         );
       });
       box.appendChild(copy);
     }
-    var done = el("button", "bl-btn", "I have noted it");
+    var done = el("button", "bl-btn", t("login.noted"));
     done.type = "button";
     done.addEventListener("click", function () {
       asked = false;
@@ -955,7 +939,7 @@
   frame.addEventListener("load", ping);
   ping();
 
-  // A QR code of a pairing (…#koppeln=CODE): take the code, forget the hash, open "Verbinden".
+  // A QR code of a pairing (…#koppeln=CODE): take the code, forget the hash, open "Connect".
   if (location.hash.indexOf("#koppeln=") === 0) {
     pairFromLink = decodeURIComponent(location.hash.slice(9)).slice(0, 12);
     history.replaceState(null, "", location.pathname + location.search);
@@ -967,7 +951,7 @@
       if (!info.enabled && (info.login_node === "none" || info.login_node === "elsewhere")) {
         // Not here: one button to the login node, or the warning (docs/11 §18).
         root.textContent = "";
-        var other = el("button", "bl-link", info.login_node === "none" ? "Log in: not set up yet" : "Log in");
+        var other = el("button", "bl-link", info.login_node === "none" ? t("login.not_set_up_button") : t("login.log_in"));
         other.type = "button";
         other.addEventListener("click", elsewhereDialog);
         root.appendChild(other);

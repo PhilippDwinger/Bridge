@@ -26,5 +26,18 @@
 ## Nachtrag (Teil 41): die übrigen Programme
 - Vorlagen: `template.json` ist der Text der Vorlage selbst (Englisch); die Seiten der Vorlagen haben den Katalog
   `apps/bridgecontroll/templates/texts/en.json`, der als `texts.js` in jede Vorlagen-Website kommt (docs/13 §2).
-- Knoten und Tor bekommen je einen Katalog `texts/en.json` in ihrem Crate, mit demselben Test.
+- Knoten und Tor bekommen je einen Katalog `texts/en.json` in ihrem Crate, mit demselben Test (Teil 42).
 - Daten bleiben Daten: Namen von Sammlungen und Feldern, IDs von Vorlagen und Designs ändern sich nicht.
+
+## Nachtrag (Teil 42): Mechanik im Kern, Knoten und Tor
+- Die Mechanik steht einmal in `bridge-core::text`: Katalog lesen und prüfen (flaches JSON, Schlüssel `a-z0-9._-`,
+  höchstens 80 Zeichen, Texte höchstens 2.000 Zeichen, höchstens 4.000 Einträge – ein kaputter Katalog wird leer, jeder
+  Text zeigt dann seinen Schlüssel), Platzhalter in einem Durchgang füllen (ein eingesetzter Wert wird nie noch einmal
+  gelesen), benutzte Schlüssel im Quelltext finden und den Katalog prüfen (für die Tests). BridgeControll und der
+  Knoten nutzen sie. Das Tor hängt von keinem Bridge-Crate ab (ADR 0025) und hat eine eigene kleine Kopie.
+- Knoten (`crates/bridge-node/texts/en.json`): die öffentlichen Seiten (Startseite, Status, Hülle, „nicht gefunden“)
+  und Bridge Login in der Hülle. `login.js` bekommt den Katalog vor sich gestellt (`BRIDGE_TEXTS`, eingefroren) – kein
+  zweiter Abruf, die CSP bleibt. Die Namen der Fähigkeiten auf der Status-Seite nimmt der Knoten über ihren Schlüssel
+  aus dem eigenen Katalog (wie BridgeControll). Meldungen der Knoten-API und die Konsole folgen in Teil 43.
+- Tor (`crates/bridge-gate/texts/en.json`): seine kleinen Seiten (Startseite, nicht gefunden, nicht öffentlich, zu
+  viele Anfragen …). Seine Log-Zeilen und Konsolen-Meldungen stehen Englisch im Code.

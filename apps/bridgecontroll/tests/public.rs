@@ -195,7 +195,7 @@ async fn make_a_network_public_switch_websites_off_and_back() -> TestResult {
         Ok((status == 503).then_some(page))
     })
     .await?;
-    assert!(off.contains("nicht öffentlich"), "{off}");
+    assert!(off.contains("not public right now"), "{off}");
     assert_eq!(login_link(&app).await?, Value::Null, "websites off: no login link");
     assert_eq!(get_page(&format!("{base}/app/{app_id}/")).await?.0, 503);
     wait_for(20, "protocol through the gate", || async {
@@ -321,7 +321,7 @@ async fn a_member_pc_makes_its_node_reachable() -> TestResult {
     })
     .await?;
     let (status, page) = get_page(&format!("{base}/")).await?;
-    assert!(status == 404 && page.contains("keine Websites"), "{status} {page}");
+    assert!(status == 404 && page.contains("No websites here"), "{status} {page}");
     let (status, _) = get_page(&format!("{base}/web/testseite/")).await?;
     assert_eq!(status, 404, "no website entrance without level 3");
     // Its Ausweis now carries the public address - the owner seals it with that.

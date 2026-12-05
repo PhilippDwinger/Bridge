@@ -139,11 +139,16 @@ Mehrere Anbieter → Auswahl nach Stufe, Ruf, Last (Erbe von BridgeAgent).
   Konsole des Programms (Hilfe, Start-Meldungen) – sie stehen als englischer Text im Code, sie sind für Fehlersuche,
   nicht für die Oberfläche. Ebenso Texte, die nur ein Test prüft, und Texte anderer Programme, die BridgeControll
   durchreicht (Meldungen von `bridge-node`, Tailscale) – die bekommen ihren Katalog im jeweiligen Programm.
-- Stand Teil 41: BridgeControll (Oberfläche und Server-Meldungen, Teil 40) und die Vorlagen (Felder in
-  `template.json`, Seiten über ihren eigenen Katalog `templates/texts/en.json`, docs/13 §2). Noch Deutsch: die Seiten
-  der Knoten und des Tors, die Konsole und Meldungen von `bridge-node` – sie folgen in eigenen Teilen.
-  Texte, die der Kern liefert (Namen der Fähigkeiten in `bridge-net`, „Was kann mein Netz?“), zeigt BridgeControll
-  über ihren Schlüssel aus dem eigenen Katalog; eine Fähigkeit, die es noch nicht kennt, behält den Text des Kerns.
+- Die Mechanik (Katalog lesen, Platzhalter füllen, für HTML maskieren, Schlüssel im Quelltext finden, Katalog
+  prüfen) steht einmal im Kern, `bridge_core::text`; das Tor hängt von keinem Bridge-Crate ab (ADR 0025) und hat eine
+  kleine eigene Kopie.
+- Stand Teil 42: BridgeControll (Oberfläche und Server-Meldungen, Teil 40), die Vorlagen (Felder in
+  `template.json`, Seiten über ihren eigenen Katalog `templates/texts/en.json`, docs/13 §2), die Seiten der Knoten
+  und Bridge Login im Rahmen (Katalog `crates/bridge-node/texts/en.json`) und die Seiten des Tors
+  (`crates/bridge-gate/texts/en.json`). Noch Deutsch: die Konsole und die Meldungen von `bridge-node` – sie folgen in
+  Teil 43. Texte, die der Kern liefert (Namen der Fähigkeiten in `bridge-net`), zeigen BridgeControll und die
+  Status-Seite des Knotens über ihren Schlüssel aus dem eigenen Katalog; eine Fähigkeit, die sie noch nicht kennen,
+  behält den Text des Kerns.
 
 ## 8. Was aus Bridge 3 weiterlebt
 | Bridge 3 | in Bridge 4 |

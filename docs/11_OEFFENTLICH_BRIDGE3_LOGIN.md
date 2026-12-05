@@ -68,8 +68,8 @@ den Knoten-Ports dieses PCs auf `127.0.0.1`.
     geht an die Route `<netz>/<seg>`, wenn es sie gibt, sonst an `<netz>`; `/<netz>/<seg>` → `308` auf `<seg>/`.
     `<knoten>` ist nie ein Pfad des Knotens oder des Tors (reservierte Namen, `bridge_gate::route::RESERVED`).
   - `/<netz>/<rest>` → an `http://127.0.0.1:<port>/<rest>` (Abfrage `?…` bleibt). Unbekanntes Netz → `404`.
-  - **Not-Aus** (`"web": false`): `/<netz>/`, `/<netz>/web/…`, `/<netz>/app/…` → `503` „Websites dieses Netzes sind
-    gerade nicht öffentlich“; `/<netz>/v4/…` bleibt (das Protokoll ist signiert und verschlüsselt, Mitglieder
+  - **Not-Aus** (`"web": false`): `/<netz>/`, `/<netz>/web/…`, `/<netz>/app/…` → `503` „The websites of this network are
+    not public right now“; `/<netz>/v4/…` bleibt (das Protokoll ist signiert und verschlüsselt, Mitglieder
     unterwegs brauchen es).
 - **Methoden**: `GET`, `POST`, `OPTIONS`; sonst `405`. Keine Anfragen in absoluter Form (`GET http://…`).
 - **Kopfzeilen**: Hop-by-Hop-Köpfe (`Connection`, `Keep-Alive`, `Proxy-*`, `TE`, `Trailer`, `Transfer-Encoding`,
@@ -93,8 +93,8 @@ den Knoten-Ports dieses PCs auf `127.0.0.1`.
 - **`GET /`** (nur wenn der Knoten ein Netz hat): Startseite – Netzname, Meldeweg, bis zu 100 öffentliche Websites
   (Namen der Art `app`, die jetzt auflösen, sichere Suche: kein 18+, Inhaber ab Stufe 2, Sperrlisten beachtet),
   sortiert, Links `web/<name>/`.
-- **`GET /web/<name>/`**: die **Hülle** – eine HTML-Seite ohne Skripte: oben eine Leiste (Netzname, `<name>`, „Problem
-  melden: <Meldeweg>“, Link „Nur die Seite“), darunter die App im `<iframe sandbox="allow-scripts allow-forms
+- **`GET /web/<name>/`**: die **Hülle** – eine HTML-Seite ohne Skripte: oben eine Leiste (Netzname, `<name>`, „Report a
+  problem: <Meldeweg>“, Link „Only the page“), darunter die App im `<iframe sandbox="allow-scripts allow-forms
   allow-popups allow-downloads" src="../../app/<app-id>/">`. CSP `default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'`,
   `frame-ancestors 'none'`. Name, der nicht (mehr) auflöst, nicht auf eine App zeigt oder 18+ ist → `404`-Seite.
   `/web/<name>` ohne `/` → `308` auf `<name>/`.
@@ -342,7 +342,7 @@ Knoten ihn erreichen. Dafür braucht er eine eigene öffentliche Adresse – Web
 - **Websites nur bei Stufe 3** (die Regel im Knoten, `Node::website_entrance`): Startseite, Hülle, `/login.js` und
   `/app/…` für Besucher aus dem Internet gibt es nur an einem Knoten, dessen Siegel Stufe 3 hat – der Owner-Knoten oder
   ein Knoten, dem der Owner so vertraut (Stufe 3 heißt im Netz „vertraut“). Jeder andere öffentliche Knoten ist nur für
-  das **Protokoll** (`/v4/…`) erreichbar; `/` sagt das („Hier gibt es keine Websites“). Bridge Login (`/v4/login/…`)
+  das **Protokoll** (`/v4/…`) erreichbar; `/` sagt das („No websites here“). Bridge Login (`/v4/login/…`)
   läuft auch an solchen Speicher-Knoten – Konten anlegen und anmelden lässt die Hülle aber nur an Website-Eingängen.
   Ein Mitglied, das seinen Knoten von Hand anders startet, umgeht das nur auf dem eigenen PC (er hat die Daten ja);
   das Netz zeigt seine Adresse erst, wenn der Owner sie siegelt.
@@ -415,9 +415,9 @@ denselben Eingang benutzen.
   Prüfzahl, A bestätigt, beide Apps sehen dieselbe Nutzer-ID, B meldet sich neu an, A entfernt „Handy“).
 
 ## 15. Phase 8, Schritt 6: Status-Seite und Zahl der Konten (gebaut 14.11.2026)
-- **Status-Seite** `…/bridge4/<netz>/status` (`GET /status` am Knoten, nur mit Leser `public`): Netzname, „Dieser
-  Eingang läuft“ (beim Log-Führer mit Hinweis), das Transparenz-Log (Größe des neuesten bezeugten Kopfes und wie alt er
-  ist) und die Ampel „Was kann das Netz?“ (§9.1). Keine Adressen, keine IDs, keine Mitglieder, kein Skript (CSP der
+- **Status-Seite** `…/bridge4/<netz>/status` (`GET /status` am Knoten, nur mit Leser `public`): Netzname, „This
+  entrance: running“ (beim Log-Führer mit Hinweis), das Transparenz-Log (Größe des neuesten bezeugten Kopfes und wie
+  alt er ist) und die Ampel „What can the network do?“ (§9.1). Keine Adressen, keine IDs, keine Mitglieder, kein Skript (CSP der
   Seiten). Sie ist **keine Website**: jeder öffentliche Knoten zeigt sie (auch einer mit Stufe 2), und das Tor leitet
   sie auch beim Not-Aus weiter. Die Startseite verlinkt sie, BridgeControll unter „Öffentlich“ ebenso.
 - **Zahl der Konten** im Owner-Dashboard (Kasten „Was kann mein Netz?“), wenn Login am Owner-Knoten läuft
