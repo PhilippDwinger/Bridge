@@ -70,7 +70,7 @@ pub async fn serve(
         for (index, message) in tasks.into_iter().enumerate() {
             let task = task_of(&message);
             let reply = if index >= MAX_QUEUE {
-                bridge_ai::error(&task, "BUSY", "gerade zu viele Aufgaben - später noch einmal")
+                bridge_ai::error(&task, "BUSY", "too many tasks right now - try again later")
             } else {
                 handle(&task, &config, &mut limiter, &backend).await
             };
@@ -110,8 +110,8 @@ async fn handle(task: &Task, config: &Config, limiter: &mut Limiter, backend: &H
             Ok(text) => bridge_ai::answer(task, &request.model, &text),
             Err(message) => bridge_ai::error(task, "BACKEND", &message),
         },
-        Ok(answer) => bridge_ai::error(task, "BACKEND", &format!("Modell-Server antwortet {}", answer.status)),
-        Err(error) => bridge_ai::error(task, "BACKEND", &format!("Modell-Server nicht erreichbar: {error}")),
+        Ok(answer) => bridge_ai::error(task, "BACKEND", &format!("model server answers {}", answer.status)),
+        Err(error) => bridge_ai::error(task, "BACKEND", &format!("model server not reachable: {error}")),
     }
 }
 

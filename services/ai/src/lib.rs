@@ -100,7 +100,7 @@ pub struct AiRequest {
 /// path of safe characters. Anything else is refused - the service never talks to another machine.
 pub fn check_backend(url: &str) -> Result<(), String> {
     let refuse = || {
-        Err("--backend: nur ein Modell-Server auf diesem PC (http://127.0.0.1:…, http://[::1]:…, http://localhost:…)"
+        Err("--backend: only a model server on this PC (http://127.0.0.1:…, http://[::1]:…, http://localhost:…)"
             .to_owned())
     };
     let Some(rest) = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://")) else { return refuse() };
@@ -131,7 +131,7 @@ pub fn access(task: &Task, config: &Config) -> Result<(), Reply> {
         Allow::List(ids) => ids.contains(&task.from),
     };
     if !listed || (task.agent_of.is_some() && !config.allow_agents) {
-        return Err(error(task, "NOT_ALLOWED", "du darfst diesen Dienst nicht nutzen"));
+        return Err(error(task, "NOT_ALLOWED", "you may not use this service"));
     }
     Ok(())
 }
@@ -140,24 +140,24 @@ pub fn access(task: &Task, config: &Config) -> Result<(), Reply> {
 pub fn parse_task(task: &Task, config: &Config) -> Result<AiRequest, Reply> {
     let bad = |message: &str| error(task, "BAD_TASK", message);
     if task.ctype != JSON {
-        return Err(bad("Aufgaben sind application/json"));
+        return Err(bad("tasks are application/json"));
     }
     let Ok(Value::Object(object)) = parse_strict(&task.data, MAX_TASK_BYTES) else {
-        return Err(bad("kein JSON-Objekt (oder zu groß)"));
+        return Err(bad("no JSON object (or too large)"));
     };
     if let Some(unknown) =
         object.keys().find(|key| !["prompt", "system", "model", "max_tokens"].contains(&key.as_str()))
     {
-        return Err(bad(&format!("unbekanntes Feld {unknown:?}")));
+        return Err(bad(&format!("unknown field {unknown:?}")));
     }
     let text = |name: &str, max: usize| -> Result<Option<String>, Reply> {
         match object.get(name) {
             None => Ok(None),
             Some(Value::String(text)) if !text.is_empty() && text.len() <= max => Ok(Some(text.clone())),
-            Some(_) => Err(bad(&format!("{name}: Text mit 1 bis {max} Bytes"))),
+            Some(_) => Err(bad(&format!("{name}: text with 1 to {max} bytes"))),
         }
     };
-    let prompt = text("prompt", MAX_PROMPT_BYTES)?.ok_or_else(|| bad("prompt fehlt"))?;
+    let prompt = text("prompt", MAX_PROMPT_BYTES)?.ok_or_else(|| bad("prompt missing"))?;
     let system = text("system", MAX_SYSTEM_BYTES)?;
     let model = match text("model", 100)? {
         Some(model) if model == config.model || config.models.contains(&model) => model,
@@ -168,7 +168,7 @@ pub fn parse_task(task: &Task, config: &Config) -> Result<AiRequest, Reply> {
         Some(value) => value
             .as_u64()
             .filter(|tokens| (1..=MAX_TOKENS).contains(tokens))
-            .ok_or_else(|| bad("max_tokens: 1 bis 4096"))?,
+            .ok_or_else(|| bad("max_tokens: 1 to 4096"))?,
     };
     Ok(AiRequest { prompt, system, model, max_tokens })
 }
@@ -204,10 +204,9 @@ pub fn backend_request(api: Api, request: &AiRequest) -> (&'static str, Vec<u8>)
 /// The answer text from the model server's answer (bounded; the server is local but its answer is still checked).
 pub fn parse_backend(api: Api, bytes: &[u8]) -> Result<String, String> {
     if bytes.len() > MAX_BACKEND_BYTES {
-        return Err("Antwort des Modell-Servers zu groß".into());
+        return Err("answer of the model server too large".into());
     }
-    let value: Value =
-        serde_json::from_slice(bytes).map_err(|_| "Antwort des Modell-Servers ist kein JSON".to_owned())?;
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| "answer of the model server is no JSON".to_owned())?;
     let text = match api {
         Api::Ollama => value.get("response").and_then(Value::as_str),
         Api::OpenAi => value
@@ -218,7 +217,7 @@ pub fn parse_backend(api: Api, bytes: &[u8]) -> Result<String, String> {
             .and_then(|message| message.get("content"))
             .and_then(Value::as_str),
     };
-    text.map(str::to_owned).ok_or_else(|| "Antwort des Modell-Servers ohne Text".into())
+    text.map(str::to_owned).ok_or_else(|| "answer of the model server without text".into())
 }
 
 /// The reply with the model's answer (cut at [`MAX_ANSWER_BYTES`] on a character boundary).
@@ -259,7 +258,7 @@ impl Limiter {
         if !self.seen.contains_key(&task.from) && self.seen.len() >= MAX_SENDERS {
             self.seen.retain(|_, times| times.back().is_some_and(|last| *last > now - HOUR_MS));
             if self.seen.len() >= MAX_SENDERS {
-                return Err(error(task, "BUSY", "zu viele Fragende - später noch einmal"));
+                return Err(error(task, "BUSY", "too many asking - try again later"));
             }
         }
         let times = self.seen.entry(task.from.clone()).or_default();
@@ -267,7 +266,7 @@ impl Limiter {
             times.pop_front();
         }
         if times.len() >= rate as usize {
-            return Err(error(task, "RATE_LIMITED", "zu viele Aufgaben in dieser Stunde"));
+            return Err(error(task, "RATE_LIMITED", "too many tasks this hour"));
         }
         times.push_back(now);
         Ok(())

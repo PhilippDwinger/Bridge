@@ -68,7 +68,7 @@ impl BlobSource {
     /// The node a client is connected to.
     #[must_use]
     pub fn of(client: &Client) -> Self {
-        Self { http: client.http.clone(), label: "verbundener Knoten".into() }
+        Self { http: client.http.clone(), label: "connected node".into() }
     }
 
     /// Where it is.
@@ -358,9 +358,9 @@ pub fn scan_app_folder(folder: &Path) -> SdkResult<Vec<FolderFile>> {
             if kind.is_dir() {
                 walk(&entry.path(), &path, depth + 1, out)?;
             } else if kind.is_file() {
-                check_path(&path).map_err(|_| untrusted(format!("Dateiname nicht erlaubt: {path}")))?;
+                check_path(&path).map_err(|_| untrusted(format!("file name not allowed: {path}")))?;
                 if out.len() >= MAX_APP_FILES {
-                    return Err(untrusted("mehr als 10.000 Dateien"));
+                    return Err(untrusted("more than 10,000 files"));
                 }
                 let extension = Path::new(&name).extension().map(|e| e.to_string_lossy().into_owned());
                 out.push(FolderFile {
@@ -576,7 +576,7 @@ impl Client {
             files.push(AppFile { path: file.path, blob, size, kind: file.kind });
         }
         if files.is_empty() {
-            return Err(untrusted("der Ordner enthält keine Dateien"));
+            return Err(untrusted("the folder holds no files"));
         }
         let statement = self.sign_app(app, draft, files)?;
         let published = self.publish_app(&statement).await?;

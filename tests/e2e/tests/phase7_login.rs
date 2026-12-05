@@ -29,7 +29,7 @@ async fn accounts_register_log_in_recover_and_reach_every_storage_node() -> Test
     let owner = Entrance { url: net.owner.url.clone(), rp_id: "x".into(), origin: "https://x".into() };
     let info = owner.info().await?;
     assert_eq!(info["enabled"], json!(false), "{info}");
-    assert!(info["reason"].as_str().unwrap_or_default().contains("Anmelde-Knoten"), "{info}");
+    assert!(info["reason"].as_str().unwrap_or_default().contains("login node"), "{info}");
     assert_eq!((info["login_node"].clone(), info["login_url"].clone()), (json!("none"), json!(null)), "{info}");
     assert_eq!(owner.post("challenge", &json!({})).await?.0, 403);
 

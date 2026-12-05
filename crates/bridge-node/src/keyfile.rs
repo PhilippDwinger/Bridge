@@ -84,7 +84,7 @@ pub fn load_or_create_tls(data_dir: &Path) -> Result<TlsIdentity, String> {
 
 /// The identity in the bytes of a secret file (`{"v":4,"t":"secret","sign","box"}`) - e.g. a restored backup.
 pub fn identity_of(bytes: &[u8]) -> Result<Identity, String> {
-    parse(bytes).map_err(|e| format!("keine Schlüssel-Datei ({e})"))
+    parse(bytes).map_err(|e| crate::texts::fill("admin.key_file", &[("error", &e.to_string())]))
 }
 
 fn parse(bytes: &[u8]) -> Result<Identity, CoreError> {

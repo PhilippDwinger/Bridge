@@ -230,7 +230,7 @@ pub fn pick_holders(
     }
     if picked.len() < n {
         return Err(untrusted(format!(
-            "zu wenige Speicher-Knoten auf verschiedenen Rechnern: {} von {n} (docs/09 §4)",
+            "too few storage nodes on different computers: {} of {n} (docs/09 §4)",
             picked.len()
         )));
     }
@@ -307,7 +307,7 @@ async fn place(
             }
         }
         placed.push(done.ok_or_else(|| {
-            untrusted(format!("kein weiterer Speicher-Knoten mit Platz für Stück {} (docs/09 §4a)", index + 1))
+            untrusted(format!("no further storage node with room for piece {} (docs/09 §4a)", index + 1))
         })?);
     }
     Ok(placed)
@@ -324,8 +324,8 @@ fn enough_room(
 ) -> SdkResult<()> {
     pick_holders(roomy, n, avoid, hosts).map(|_| ()).map_err(|_| {
         untrusted(format!(
-            "zu wenige Speicher-Knoten mit Platz auf verschiedenen Rechnern: {n} nötig, {} von {asked} haben Platz \
-             für ein Stück von {} KiB (docs/09 §4a)",
+            "too few storage nodes with room on different computers: {n} needed, {} of {asked} have room for a \
+             piece of {} KiB (docs/09 §4a)",
             roomy.len(),
             shard.div_ceil(1024)
         ))
@@ -418,7 +418,7 @@ pub async fn fetch(map: &StorageMap) -> SdkResult<Vec<u8>> {
     let code = map.code()?;
     let mut shards = gather(map, false).await;
     code.reconstruct(&mut shards)
-        .map_err(|_| untrusted("weniger als k Stücke erreichbar - die Datei ist im Moment nicht lesbar"))?;
+        .map_err(|_| untrusted("fewer than k pieces reachable - the file can not be read right now"))?;
     let data: Vec<Vec<u8>> = shards.into_iter().take(map.k).map(Option::unwrap_or_default).collect();
     let cipher = code.join(&data, usize::try_from(map.cipher).map_err(|_| untrusted("size"))?)?;
     Ok(decrypt_file(&map.key, &cipher)?)
@@ -485,7 +485,7 @@ pub async fn repair(identity: &Identity, map: &StorageMap, candidates: &[Holder]
     for shard in map.shards.iter().filter(|shard| !bad.contains(&shard.index)) {
         shards[shard.index] = get_shard(map, shard).await;
     }
-    code.reconstruct(&mut shards).map_err(|_| untrusted("weniger als k gute Stücke - nicht mehr reparierbar"))?;
+    code.reconstruct(&mut shards).map_err(|_| untrusted("fewer than k good pieces - no longer repairable"))?;
     let keep: Vec<&Shard> = map.shards.iter().filter(|shard| !bad.contains(&shard.index)).collect();
     let avoid: Vec<Id> = map.shards.iter().map(|shard| shard.holder.node.clone()).collect();
     let hosts: BTreeSet<String> = keep.iter().filter_map(|shard| shard.holder.host()).collect();

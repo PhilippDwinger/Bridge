@@ -36,8 +36,24 @@
   gelesen), benutzte Schlüssel im Quelltext finden und den Katalog prüfen (für die Tests). BridgeControll und der
   Knoten nutzen sie. Das Tor hängt von keinem Bridge-Crate ab (ADR 0025) und hat eine eigene kleine Kopie.
 - Knoten (`crates/bridge-node/texts/en.json`): die öffentlichen Seiten (Startseite, Status, Hülle, „nicht gefunden“)
-  und Bridge Login in der Hülle. `login.js` bekommt den Katalog vor sich gestellt (`BRIDGE_TEXTS`, eingefroren) – kein
+  und Bridge Login in der Hülle. `login.js` bekommt die `login.*`-Texte des Katalogs vor sich gestellt (`BRIDGE_TEXTS`, eingefroren) – kein
   zweiter Abruf, die CSP bleibt. Die Namen der Fähigkeiten auf der Status-Seite nimmt der Knoten über ihren Schlüssel
-  aus dem eigenen Katalog (wie BridgeControll). Meldungen der Knoten-API und die Konsole folgen in Teil 43.
+  aus dem eigenen Katalog (wie BridgeControll). Meldungen der Knoten-API und die Konsole folgen in Teil 43 und 44.
 - Tor (`crates/bridge-gate/texts/en.json`): seine kleinen Seiten (Startseite, nicht gefunden, nicht öffentlich, zu
   viele Anfragen …). Seine Log-Zeilen und Konsolen-Meldungen stehen Englisch im Code.
+
+## Nachtrag (Teil 43): Meldungen des Knotens, Schnittstellen, Kern
+- Meldungen der Verwaltung des Knotens (`bridge_node::admin`: Netz anlegen, einladen, siegeln, verbinden, retten,
+  Daten-Ordner lesen …) und die Gründe, warum ein Knoten kein Login annimmt (`GET /v4/login/info` → `reason`, docs/11
+  §18): über den Katalog des Knotens (`admin.*`, `blocker.*`). BridgeControll zeigt sie wörtlich; die Konsole von
+  `bridge-node` gibt dieselben Texte aus.
+- Fehler-Antworten einer Schnittstelle (fester Code + kurze Meldung, docs/04 §9 – Protokoll des Knotens, Dienste wie
+  `services/ai`, die SDKs) stehen Englisch im Code, nicht im Katalog: Programme entscheiden über den **Code**, die
+  Meldung ist für Entwickler (wie Log-Zeilen).
+- Kern: die Namen der Fähigkeiten in `bridge-net` sind Englisch; BridgeControll und die Status-Seite des Knotens zeigen
+  ihren eigenen Text über den Schlüssel.
+- **Daten bleiben, wie sie sind** – auch wo sie deutsch sind: Gründe in signierten Aussagen (Widerruf des Wächters
+  „Proben fehlgeschlagen“, „Anmeldung abgelaufen“ …, docs/06 §11; „getrennt“ beim Trennen einer Verbindung), der Name
+  des ersten Geräts eines Kontos („Gerät 1“, docs/11 §20) und der Ersatz-Kurzname `netz`. Sie stehen im Log oder im
+  Konto und werden verglichen, weitergegeben und unterschrieben; eine spätere Sprache ändert sie nicht.
+- Die Konsole von `bridge-node` (Hilfe, Ausgaben, Fragen) folgt in Teil 44 – Englisch im Code.

@@ -33,6 +33,7 @@ use rand_core::{OsRng, RngCore};
 use serde_json::{Map, Value, json};
 
 use crate::network::Endpoint;
+use crate::texts::t;
 use crate::{Node, NodeError, NodeResult, body_object, lock};
 
 /// Longest login node address handed to visitors of another entrance.
@@ -94,22 +95,19 @@ impl Node {
     pub(crate) fn login_blocker(&self, now: i64) -> Option<&'static str> {
         let me = self.inner.identity.id();
         let Ok(login) = self.with_core(|core| core.state.login_node(now).map(|(id, _)| id)) else {
-            return Some("Dieser Knoten ist in keinem Netz.");
+            return Some(t("blocker.no_network"));
         };
         match login {
             None => {
-                return Some(
-                    "In diesem Netz ist noch kein Anmelde-Knoten festgelegt – Anmelden geht noch nicht. Der Betreiber \
-                     legt ihn in BridgeControll fest („Was kann mein Netz?“ → Bridge Login).",
-                );
+                return Some(t("blocker.no_login_node"));
             }
             Some(id) if &id != me => {
-                return Some("Anmelden geht nur am Anmelde-Knoten dieses Netzes – dieser Knoten hält nur eine Kopie.");
+                return Some(t("blocker.elsewhere"));
             }
             Some(_) => {}
         }
         if self.relying_party().is_none() {
-            return Some("Login braucht eine öffentliche https-Adresse des Knotens.");
+            return Some(t("blocker.no_address"));
         }
         None
     }

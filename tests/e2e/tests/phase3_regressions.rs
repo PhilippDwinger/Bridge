@@ -352,7 +352,7 @@ async fn seal_only_for_the_expected_node_id() -> TestResult {
     // The address answers with another node's card (wrong address, or somebody in between): nothing is sealed,
     // and the message names the ID that answered.
     let refused = net.admin.seal(&second.url, &third.id(), 2, services).await.err().unwrap_or_default();
-    assert!(refused.contains(second.id().as_str()) && refused.contains("Abgebrochen"), "{refused}");
+    assert!(refused.contains(second.id().as_str()) && refused.contains("Cancelled"), "{refused}");
     assert_eq!(net.owner.status().size, size, "nothing in the log");
     let (statement, _) = net.admin.seal(&second.url, &second.id(), 2, services).await?;
     assert_eq!(statement.body()["subject"].as_str(), Some(second.id().as_str()));

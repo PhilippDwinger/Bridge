@@ -298,7 +298,7 @@ async fn only_nodes_with_room_get_shards() -> TestResult {
         Holder { node: roomy[1].id(), urls: vec![roomy[1].url.clone()] },
     ];
     let error = storage::store(&owner, &net.net, &data(700_000), &few, 2, 1).await.err().map(|e| e.to_string());
-    assert!(error.as_deref().is_some_and(|text| text.contains("mit Platz")), "{error:?}");
+    assert!(error.as_deref().is_some_and(|text| text.contains("with room")), "{error:?}");
     for (node, used) in roomy.iter().zip(before) {
         assert_eq!(space(node).await?["used"].as_u64(), Some(used), "nothing uploaded");
     }

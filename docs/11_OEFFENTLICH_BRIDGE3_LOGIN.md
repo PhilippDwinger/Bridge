@@ -487,8 +487,8 @@ Adresse.
   Server-Code einer App). Nach einem Wechsel melden sich alle einmal neu an (Zeichen gelten ohnehin höchstens 1 h).
 
 ### 18.2 Ohne Anmelde-Knoten
-- Login ist aus. `GET /v4/login/info` → `{"enabled": false, "reason": "In diesem Netz ist noch kein Anmelde-Knoten
-  festgelegt …", "login_url": null}`.
+- Login ist aus. `GET /v4/login/info` → `{"enabled": false, "reason": "This network has no login node yet …",
+  "login_url": null}`.
 - **Warnung** in der Hülle (`/web/<name>/`): In der Leiste steht „Anmelden: noch nicht eingerichtet“; klickt jemand
   darauf oder fragt die App nach einer Anmeldung (`ask`), erklärt ein Fenster: Der Betreiber muss in BridgeControll
   einen Anmelde-Knoten festlegen. Die App bekommt sofort „nicht angemeldet“.

@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use crate::network::{META_URLS, WatchMemory, store_membership, stored_membership, watch_status_of};
+use crate::texts::{fill, t};
 use crate::{Clock as _, DB_FILE, keyfile};
 
 /// File of the delegated admin key inside the data folder.
@@ -148,14 +149,15 @@ pub fn create_network_with_options(
     words: &Mnemonic,
     options: &NetOptions,
 ) -> Result<Created, String> {
-    check_url(url).map_err(|_| "--url: eine Adresse wie https://pc.tail1234.ts.net:8443/knoten1".to_owned())?;
-    std::fs::create_dir_all(data_dir).map_err(|e| format!("Daten-Ordner: {e}"))?;
+    check_url(url).map_err(|_| t("admin.url_format").to_owned())?;
+    std::fs::create_dir_all(data_dir).map_err(|e| fill("admin.data_folder", &[("error", &e.to_string())]))?;
     if data_dir.join(ADMIN_KEY_FILE).exists() {
-        return Err(format!("In {} gibt es schon ein Netz ({ADMIN_KEY_FILE}).", data_dir.display()));
+        return Err(fill("admin.net_exists", &[("dir", &data_dir.display().to_string()), ("file", ADMIN_KEY_FILE)]));
     }
-    let store = Store::open(&data_dir.join(DB_FILE)).map_err(|e| format!("Datenbank: {e}"))?;
+    let store =
+        Store::open(&data_dir.join(DB_FILE)).map_err(|e| fill("admin.database", &[("error", &e.to_string())]))?;
     if stored_membership(&store)?.is_some() {
-        return Err(format!("Der Knoten in {} gehört schon zu einem Netz.", data_dir.display()));
+        return Err(fill("admin.node_has_net", &[("dir", &data_dir.display().to_string())]));
     }
     let node = keyfile::load_or_create(data_dir)?;
     let tls = keyfile::load_or_create_tls(data_dir)?.fingerprint();
@@ -165,21 +167,20 @@ pub fn create_network_with_options(
         node.key_card_with(Role::Node, None, &[url.to_owned()], Some(tls), now_ms).map_err(|e| e.to_string())?;
     let master_card = master.key_card(Role::Net, None, now_ms).map_err(|e| e.to_string())?;
     let mut manifest = Manifest::template(mode, name, master_card, node.id(), url)
-        .map_err(|e| format!("Name oder Adresse ungültig: {e}"))?;
+        .map_err(|e| fill("admin.name_or_address", &[("error", &e.to_string())]))?;
     manifest.gateways[0].card = Some(node_card.clone());
     let short = options.short.clone().unwrap_or_else(|| derive_short(name));
-    bridge_net::names::check_short(&short)
-        .map_err(|_| "--short: 2-24 Zeichen a-z 0-9 -, nicht mit - beginnend oder endend".to_owned())?;
+    bridge_net::names::check_short(&short).map_err(|_| t("admin.short_format").to_owned())?;
     manifest.short = Some(short);
     if let Some(contact) = &options.contact {
         let count = contact.chars().count();
         if count == 0 || count > bridge_net::names::MAX_CONTACT_CHARS || contact.chars().any(char::is_control) {
-            return Err("--contact: 1-200 Zeichen, z. B. eine E-Mail-Adresse".into());
+            return Err(t("admin.contact_format").into());
         }
         manifest.contact = Some(contact.clone());
     }
     manifest.adult = Some(if options.adult { AdultPolicy::Allowed } else { AdultPolicy::Forbidden });
-    manifest.to_body().map_err(|e| format!("Manifest ungültig: {e}"))?;
+    manifest.to_body().map_err(|e| fill("admin.manifest_invalid", &[("error", &e.to_string())]))?;
     let admin = Identity::generate(&mut OsRng);
     let delegation = Delegation {
         admin: admin.id().clone(),
@@ -206,7 +207,7 @@ pub fn create_network_with_options(
     if state.admin_rights(admin.id(), now_ms) != Rights::all()
         || !state.gateways(now_ms).iter().any(|(id, _)| id == node.id())
     {
-        return Err("interner Fehler: die Grundaussagen gelten nicht".into());
+        return Err(t("admin.internal").into());
     }
     let key = json!({
         "v": 4,
@@ -220,7 +221,7 @@ pub fn create_network_with_options(
     let key = Zeroizing::new(key.to_string());
     keyfile::write_new_secret(&data_dir.join(ADMIN_KEY_FILE), key.as_bytes())?;
     if !store.net_log_append(net.as_str(), 0, &entries).map_err(|e| e.to_string())? {
-        return Err("Datenbank: das Netz-Log ist nicht leer".into());
+        return Err(t("admin.log_not_empty").into());
     }
     store_membership(&store, &net, &[], None, None)?;
     store.meta_set(META_URLS, json!([url]).to_string().as_bytes()).map_err(|e| e.to_string())?;
@@ -278,15 +279,15 @@ impl AdminClient {
     /// Loads `admin-key.json` from `data_dir`. `node_url` overrides the stored address of the owner node.
     pub fn load(data_dir: &Path, node_url: Option<&str>) -> Result<Self, String> {
         let path = data_dir.join(ADMIN_KEY_FILE);
-        let bytes = Zeroizing::new(
-            std::fs::read(&path).map_err(|e| format!("{} nicht lesbar ({e}) - erst `net create`?", path.display()))?,
-        );
-        let damaged = |what: &str| format!("{} ist beschädigt ({what})", path.display());
-        let Value::Object(object) = parse_strict(&bytes, 2048).map_err(|_| damaged("kein JSON"))? else {
-            return Err(damaged("kein Objekt"));
+        let bytes = Zeroizing::new(std::fs::read(&path).map_err(|e| {
+            fill("admin.key_unreadable", &[("file", &path.display().to_string()), ("error", &e.to_string())])
+        })?);
+        let damaged = |what: &str| fill("admin.damaged", &[("file", &path.display().to_string()), ("what", what)]);
+        let Value::Object(object) = parse_strict(&bytes, 2048).map_err(|_| damaged(t("admin.damaged_json")))? else {
+            return Err(damaged(t("admin.damaged_object")));
         };
         if object.get("v") != Some(&json!(4)) || object.get("t") != Some(&json!("admin-key")) {
-            return Err(damaged("Version/Art"));
+            return Err(damaged(t("admin.damaged_kind")));
         }
         let text = |name: &str| object.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let sign = Zeroizing::new(b64_fixed::<32>(&text("sign"), "sign").map_err(|_| damaged("sign"))?);
@@ -294,14 +295,16 @@ impl AdminClient {
         let net = Id::parse(&text("net")).map_err(|_| damaged("net"))?;
         let node = Id::parse(&text("node")).map_err(|_| damaged("node"))?;
         let url = node_url.map_or_else(|| text("url"), str::to_owned);
-        let http = HttpClient::new(&url, Duration::from_secs(30)).map_err(|e| format!("Adresse {url}: {e}"))?;
+        let http = HttpClient::new(&url, Duration::from_secs(30))
+            .map_err(|e| fill("admin.address", &[("url", &url), ("error", &e.to_string())]))?;
         Ok(Self { identity: Identity::from_secret_bytes(&sign, &receive), net, node, url, http })
     }
 
     /// The log of `net` at `url` - checked (entry 0 = genesis of `net`) and replayed - without any key: reading the
     /// log needs none (docs/12 §10.4: a new PC with only the 24 words).
     pub async fn load_state_from(url: &str, net: &Id) -> Result<(Log, NetState), String> {
-        let http = HttpClient::new(url, Duration::from_secs(30)).map_err(|e| format!("Adresse {url}: {e}"))?;
+        let http = HttpClient::new(url, Duration::from_secs(30))
+            .map_err(|e| fill("admin.address", &[("url", url), ("error", &e.to_string())]))?;
         // Never signs anything: a throwaway key only fills the field.
         let reader = Self {
             identity: Identity::generate(&mut OsRng),
@@ -357,7 +360,7 @@ impl AdminClient {
     /// Returns (manifest version, log index).
     pub async fn set_blocklists(&self, publishers: Vec<Id>) -> Result<(u64, u64), String> {
         if publishers.len() > bridge_net::blocklist::MAX_PUBLISHERS {
-            return Err("höchstens 8 Herausgeber von Sperrlisten".into());
+            return Err(t("admin.publishers").into());
         }
         let (_, state) = self.load_state().await?;
         let mut manifest = state.manifest().next_version();
@@ -365,7 +368,7 @@ impl AdminClient {
         let statement = self.sign(&manifest, YEAR_MS)?;
         state
             .validate_candidate(&statement, Self::now())
-            .map_err(|e| format!("Der Log-Führer würde das neue Manifest ablehnen: {e}"))?;
+            .map_err(|e| fill("admin.leader_refuses_manifest", &[("error", &e.to_string())]))?;
         let submitted = self.submit(&statement).await?;
         Ok((manifest.version, submitted.index))
     }
@@ -387,15 +390,18 @@ impl AdminClient {
             .http
             .post(&path, None, request.to_bytes().map_err(|e| e.to_string())?)
             .await
-            .map_err(|e| format!("Knoten {} nicht erreichbar: {e}", self.url))?;
+            .map_err(|e| fill("admin.node_unreachable", &[("url", &self.url), ("error", &e.to_string())]))?;
         let Ok(Value::Object(object)) = parse_strict(&answer.body, 64 * 1024) else {
-            return Err(format!("Knoten {} antwortet unverständlich ({})", self.url, answer.status));
+            return Err(fill(
+                "admin.node_garbled_status",
+                &[("url", &self.url), ("status", &answer.status.to_string())],
+            ));
         };
         if answer.status != 200 {
             let text = |name: &str| object.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
-            return Err(format!("abgelehnt: {} ({})", text("error"), text("message")));
+            return Err(fill("admin.refused", &[("code", &text("error")), ("message", &text("message"))]));
         }
-        let index = object.get("index").and_then(Value::as_u64).ok_or("Antwort ohne index")?;
+        let index = object.get("index").and_then(Value::as_u64).ok_or(t("admin.no_index"))?;
         Ok(Submitted { index, hash: statement.hash() })
     }
 
@@ -405,16 +411,16 @@ impl AdminClient {
     pub async fn invite(&self, uses: u32, days: u32) -> Result<(String, String), String> {
         let card = self.fetch_node_card(&self.url).await?;
         if card.id() != &self.node {
-            return Err(format!(
-                "Der Knoten unter {} ist nicht der Owner-Knoten {} (er meldet {}) - keine Einladung erstellt.",
-                self.url,
-                self.node,
-                card.id()
+            return Err(fill(
+                "admin.invite_wrong_node",
+                &[("url", &self.url), ("owner", self.node.as_str()), ("node", card.id().as_str())],
             ));
         }
         let code = new_invite_code();
         let invite = Invite { code_hash: Invite::hash_code(&code), uses };
-        let statement = self.sign(&invite, i64::from(days.max(1)) * DAY_MS).map_err(|e| format!("Einladung: {e}"))?;
+        let statement = self
+            .sign(&invite, i64::from(days.max(1)) * DAY_MS)
+            .map_err(|e| fill("admin.invitation", &[("error", &e.to_string())]))?;
         self.submit(&statement).await?;
         let link = JoinLink {
             net: self.net.clone(),
@@ -458,10 +464,9 @@ impl AdminClient {
     ) -> Result<(Statement, Submitted), String> {
         let card = self.fetch_node_card(node_url).await?;
         if card.id() != node_id {
-            return Err(format!(
-                "Abgebrochen: Der Knoten unter {node_url} meldet die ID {}, erwartet war {node_id}. Falsche Adresse \
-                 oder jemand gibt sich als der Knoten aus - nichts wurde gesiegelt.",
-                card.id()
+            return Err(fill(
+                "admin.seal_wrong_id",
+                &[("url", node_url), ("answered", card.id().as_str()), ("expected", node_id.as_str())],
             ));
         }
         self.seal_card(card, node_id, level, services).await
@@ -479,41 +484,41 @@ impl AdminClient {
         services: Services,
     ) -> Result<(Statement, Submitted), String> {
         if card.id() != node_id {
-            return Err(format!(
-                "Abgebrochen: Die Karte gehört zu {}, bestätigt war {node_id} - nichts wurde gesiegelt.",
-                card.id()
-            ));
+            return Err(fill("admin.seal_wrong_card", &[("card", card.id().as_str()), ("node", node_id.as_str())]));
         }
         if card.role() != Role::Node || card.urls().is_empty() {
-            return Err("Das ist keine Knoten-Karte mit Adresse - nichts wurde gesiegelt.".into());
+            return Err(t("admin.seal_not_node").into());
         }
         if card.iat() > Self::now().saturating_add(5 * 60 * 1000) {
-            return Err("Die Karte ist in der Zukunft ausgestellt (Uhr falsch?) - nichts wurde gesiegelt.".into());
+            return Err(t("admin.seal_future").into());
         }
         let seal = Seal { subject: card.id().clone(), level, services, card: Some(card) };
-        let statement = self.sign(&seal, YEAR_MS).map_err(|e| format!("Siegel: {e}"))?;
+        let statement = self.sign(&seal, YEAR_MS).map_err(|e| fill("admin.seal", &[("error", &e.to_string())]))?;
         let submitted = self.submit(&statement).await?;
         Ok((statement, submitted))
     }
 
     /// The verified card of a node of this network.
     pub async fn fetch_node_card(&self, node_url: &str) -> Result<KeyCard, String> {
-        let http =
-            HttpClient::new(node_url, Duration::from_secs(15)).map_err(|e| format!("Adresse {node_url}: {e}"))?;
-        let answer = http.get("/v4/info").await.map_err(|e| format!("Knoten {node_url} nicht erreichbar: {e}"))?;
+        let http = HttpClient::new(node_url, Duration::from_secs(15))
+            .map_err(|e| fill("admin.address", &[("url", node_url), ("error", &e.to_string())]))?;
+        let answer = http
+            .get("/v4/info")
+            .await
+            .map_err(|e| fill("admin.node_unreachable", &[("url", node_url), ("error", &e.to_string())]))?;
         let Ok(Value::Object(info)) = parse_strict(&answer.body, 64 * 1024) else {
-            return Err(format!("Knoten {node_url} antwortet unverständlich"));
+            return Err(fill("admin.node_garbled", &[("url", node_url)]));
         };
         let card = KeyCard::from_value(info.get("card").cloned().unwrap_or(Value::Null))
-            .map_err(|e| format!("Karte des Knotens ungültig: {e}"))?;
+            .map_err(|e| fill("admin.card_invalid", &[("error", &e.to_string())]))?;
         let statement = Statement::from_value(info.get("info").cloned().unwrap_or(Value::Null))
-            .map_err(|e| format!("Info des Knotens ungültig: {e}"))?;
-        statement.verify(&[&card], 1).map_err(|_| "Info des Knotens ist nicht von ihm signiert".to_owned())?;
+            .map_err(|e| fill("admin.info_invalid", &[("error", &e.to_string())]))?;
+        statement.verify(&[&card], 1).map_err(|_| t("admin.info_unsigned").to_owned())?;
         if statement.kind() != "info" || card.role() != Role::Node {
-            return Err("das ist kein Bridge-Knoten".into());
+            return Err(t("admin.not_bridge").into());
         }
         if statement.net() != &self.net {
-            return Err("Der Knoten gehört nicht zu diesem Netz - erst mit --join-net beitreten lassen.".into());
+            return Err(t("admin.other_net").into());
         }
         Ok(card)
     }
@@ -529,28 +534,32 @@ impl AdminClient {
         days: u32,
     ) -> Result<(Statement, Submitted), String> {
         if master.id() != &self.net {
-            return Err("Das sind nicht die 24 Wörter dieses Netzes.".into());
+            return Err(t("admin.wrong_words").into());
         }
         if gateway_urls.is_empty() || gateway_urls.len() > bridge_net::federation::MAX_FEDERATION_GATEWAYS {
-            return Err("1 bis 8 Empfänger des anderen Netzes angeben (--gateway <adresse>)".into());
+            return Err(t("admin.federate_receivers").into());
         }
         let mut gateways = Vec::with_capacity(gateway_urls.len());
         for url in gateway_urls {
-            let http = HttpClient::new(url, Duration::from_secs(15)).map_err(|e| format!("Adresse {url}: {e}"))?;
-            let answer = http.get("/v4/info").await.map_err(|e| format!("Knoten {url} nicht erreichbar: {e}"))?;
+            let http = HttpClient::new(url, Duration::from_secs(15))
+                .map_err(|e| fill("admin.address", &[("url", url), ("error", &e.to_string())]))?;
+            let answer = http
+                .get("/v4/info")
+                .await
+                .map_err(|e| fill("admin.node_unreachable", &[("url", url), ("error", &e.to_string())]))?;
             let Ok(Value::Object(info)) = parse_strict(&answer.body, 64 * 1024) else {
-                return Err(format!("Knoten {url} antwortet unverständlich"));
+                return Err(fill("admin.node_garbled", &[("url", url)]));
             };
             let card = KeyCard::from_value(info.get("card").cloned().unwrap_or(Value::Null))
-                .map_err(|e| format!("Karte des Knotens ungültig: {e}"))?;
+                .map_err(|e| fill("admin.card_invalid", &[("error", &e.to_string())]))?;
             let statement = Statement::from_value(info.get("info").cloned().unwrap_or(Value::Null))
-                .map_err(|e| format!("Info des Knotens ungültig: {e}"))?;
-            statement.verify(&[&card], 1).map_err(|_| "Info des Knotens ist nicht von ihm signiert".to_owned())?;
+                .map_err(|e| fill("admin.info_invalid", &[("error", &e.to_string())]))?;
+            statement.verify(&[&card], 1).map_err(|_| t("admin.info_unsigned").to_owned())?;
             if statement.kind() != "info" || card.role() != Role::Node || statement.net() != peer {
-                return Err(format!("{url} ist kein Knoten des Netzes {peer}"));
+                return Err(fill("admin.not_peer_node", &[("url", url), ("peer", peer.as_str())]));
             }
             if card.urls().is_empty() {
-                return Err(format!("{url}: der Knoten nennt keine öffentliche Adresse auf seiner Karte"));
+                return Err(fill("admin.no_public_address", &[("url", url)]));
             }
             gateways.push(card);
         }
@@ -565,10 +574,10 @@ impl AdminClient {
     /// Disconnects network `peer` (net key only): revokes the `federation` statement in effect for it.
     pub async fn unfederate(&self, master: &Identity, peer: &Id) -> Result<(Statement, Submitted), String> {
         if master.id() != &self.net {
-            return Err("Das sind nicht die 24 Wörter dieses Netzes.".into());
+            return Err(t("admin.wrong_words").into());
         }
         let (_, state) = self.load_state().await?;
-        let info = state.federation(peer, Self::now()).ok_or("Dieses Netz ist nicht verbunden.")?;
+        let info = state.federation(peer, Self::now()).ok_or(t("admin.not_federated"))?;
         let statement = Statement::parse(&info.statement).map_err(|e| e.to_string())?;
         let revoke = Revoke { target: RevokeTarget::Statement(statement.hash_bytes()), reason: "getrennt".into() };
         let now = Self::now();
@@ -589,16 +598,16 @@ impl AdminClient {
             }
             let body = json!({"from": next, "max": bridge_net::log::MAX_PAGE_ENTRIES}).to_string().into_bytes();
             let page = self.answer(self.http.post(&path, None, body).await, &self.url)?;
-            let size = page.get("size").and_then(Value::as_u64).ok_or("Log: Antwort ohne size")?;
+            let size = page.get("size").and_then(Value::as_u64).ok_or(t("admin.log_no_size"))?;
             let target = *target.get_or_insert(size);
             if target > MAX_LOADED_ENTRIES || target > size {
-                return Err(format!("Log: {target} Einträge sind zu viele oder nicht da ({size})"));
+                return Err(fill("admin.log_entries", &[("target", &target.to_string()), ("size", &size.to_string())]));
             }
             if next >= target {
                 return Ok(entries);
             }
             let list = page.get("entries").and_then(Value::as_array).filter(|list| !list.is_empty());
-            for item in list.ok_or("Log: leere Seite")? {
+            for item in list.ok_or(t("admin.log_empty_page"))? {
                 if next >= target {
                     break;
                 }
@@ -607,10 +616,10 @@ impl AdminClient {
                     "entry",
                     bridge_net::log::MAX_ENTRY_BYTES,
                 )
-                .map_err(|e| format!("Log: {e}"))?;
+                .map_err(|e| fill("admin.log", &[("error", &e.to_string())]))?;
                 bytes = bytes.saturating_add(entry.len());
                 if bytes > MAX_LOADED_BYTES {
-                    return Err("Log: zu groß".into());
+                    return Err(t("admin.log_too_large").into());
                 }
                 entries.push(entry);
                 next += 1;
@@ -621,8 +630,10 @@ impl AdminClient {
     /// The whole log of the owner node, checked (entry 0 = genesis of this network) and replayed here.
     pub async fn load_state(&self) -> Result<(Log, NetState), String> {
         let entries = self.fetch_log(0, None).await?;
-        let log = Log::from_entries(self.net.clone(), &entries).map_err(|e| format!("Log ungültig: {e}"))?;
-        let state = NetState::replay(&self.net, &entries).map_err(|e| format!("Log ungültig: {e}"))?;
+        let log = Log::from_entries(self.net.clone(), &entries)
+            .map_err(|e| fill("admin.log_invalid", &[("error", &e.to_string())]))?;
+        let state = NetState::replay(&self.net, &entries)
+            .map_err(|e| fill("admin.log_invalid", &[("error", &e.to_string())]))?;
         Ok((log, state))
     }
 
@@ -639,11 +650,7 @@ impl AdminClient {
     /// signature of the log operator for that size, rescue applies) and cosigns it with the net key.
     pub async fn rescue(&self, master: &Identity, change: &RulesChange) -> Result<Rescued, String> {
         if master.id() != &self.net {
-            return Err(format!(
-                "Diese Wörter gehören nicht zu diesem Netz ({}), sondern zu {} - nichts wurde abgegeben.",
-                self.net,
-                master.id()
-            ));
+            return Err(fill("admin.rescue_words", &[("net", self.net.as_str()), ("other", master.id().as_str())]));
         }
         let (mut log, mut state) = self.load_state().await?;
         let witnessed = self.last_witnessed(&log, &state).await?;
@@ -651,36 +658,42 @@ impl AdminClient {
         let mut manifest = state.manifest().next_version();
         change.apply(&mut manifest)?;
         if manifest.log_rules() == state.manifest().log_rules() {
-            return Err("Das Manifest ändert Log-Führer, Zeugen und Schwelle nicht - nichts zu retten.".into());
+            return Err(t("admin.rescue_nothing").into());
         }
-        let statement =
-            manifest.sign(&self.net, now, now.saturating_add(YEAR_MS), master).map_err(|e| format!("Manifest: {e}"))?;
-        state.validate_candidate(&statement, now).map_err(|e| format!("Der Log-Führer würde ablehnen: {e}"))?;
+        let statement = manifest
+            .sign(&self.net, now, now.saturating_add(YEAR_MS), master)
+            .map_err(|e| fill("admin.manifest", &[("error", &e.to_string())]))?;
+        state
+            .validate_candidate(&statement, now)
+            .map_err(|e| fill("admin.leader_refuses", &[("error", &e.to_string())]))?;
         let submitted = self.submit_as(master, &statement).await?;
         let index = submitted.index;
         // Entries appended since the log was loaded, up to and including the rescue manifest.
         for entry in self.fetch_log(log.size(), Some(index.saturating_add(1))).await? {
-            log.append_bytes(&entry).map_err(|e| format!("Log: {e}"))?;
+            log.append_bytes(&entry).map_err(|e| fill("admin.log", &[("error", &e.to_string())]))?;
             state.apply(&entry);
         }
         if log.entry(index) != Some(statement.canonical_bytes()) || log.size() != index.saturating_add(1) {
-            return Err(format!("Eintrag {index} ist nicht das abgegebene Manifest - kein cosign."));
+            return Err(fill("admin.rescue_entry", &[("index", &index.to_string())]));
         }
         let size = log.size();
         if !state.rescue_head(size) {
-            return Err("Das Manifest gilt im Log nicht als Not-Wiederherstellung - kein cosign.".into());
+            return Err(t("admin.rescue_not_rescue").into());
         }
-        let rules = state.rules_for_head(size).ok_or("keine Log-Regeln für den Übergangs-Kopf")?;
-        let operator = rules.logs.first().cloned().ok_or("kein Log-Führer")?;
-        let card = state.card_of(&operator).cloned().ok_or("keine Karte des Log-Führers")?;
+        let rules = state.rules_for_head(size).ok_or(t("admin.rescue_no_rules"))?;
+        let operator = rules.logs.first().cloned().ok_or(t("admin.rescue_no_leader"))?;
+        let card = state.card_of(&operator).cloned().ok_or(t("admin.rescue_no_card"))?;
         let (head_statement, http) = self.transition_head(&operator, &card, size).await?;
-        let head = verify_head(&head_statement, &self.net, &card).map_err(|e| format!("Übergangs-Kopf: {e}"))?;
+        let head = verify_head(&head_statement, &self.net, &card)
+            .map_err(|e| fill("admin.transition_head", &[("error", &e.to_string())]))?;
         if head.size() != size || head.root() != &log.root() {
-            return Err("Der Übergangs-Kopf passt nicht zum geprüften Log - kein cosign.".into());
+            return Err(t("admin.rescue_head_mismatch").into());
         }
-        let cosign = issue_cosign(master, &head, Self::now()).map_err(|e| format!("cosign: {e}"))?;
+        let cosign =
+            issue_cosign(master, &head, Self::now()).map_err(|e| fill("admin.cosign", &[("error", &e.to_string())]))?;
         let path = format!("/v4/net/{}/cosign", self.net);
-        let answer = self.answer(http.post(&path, None, cosign.canonical_bytes().to_vec()).await, "Log-Führer")?;
+        let answer =
+            self.answer(http.post(&path, None, cosign.canonical_bytes().to_vec()).await, t("admin.log_leader"))?;
         let done = answer.get("witnessed").and_then(Value::as_bool).unwrap_or(false);
         Ok(Rescued { index, unwitnessed: size.saturating_sub(witnessed), witnessed: done })
     }
@@ -690,13 +703,14 @@ impl AdminClient {
     async fn last_witnessed(&self, log: &Log, state: &NetState) -> Result<u64, String> {
         let path = format!("/v4/net/{}/head", self.net);
         let answer = self.answer(self.http.get(&path).await, &self.url)?;
-        let witnessed = WitnessedHead::from_value(&Value::Object(answer)).map_err(|e| format!("Kopf: {e}"))?;
+        let witnessed = WitnessedHead::from_value(&Value::Object(answer))
+            .map_err(|e| fill("admin.head", &[("error", &e.to_string())]))?;
         let at = witnessed.cosigns.iter().map(|cosign| cosign.times().0).chain([witnessed.head.times().0]).max();
         let head = state
             .check_witnessed(&witnessed, state, at.unwrap_or(0))
-            .map_err(|e| format!("Der zuletzt bezeugte Kopf des Owner-Knotens passt nicht zum Log: {e}"))?;
+            .map_err(|e| fill("admin.witnessed_mismatch_error", &[("error", &e.to_string())]))?;
         if !log.matches(&head) {
-            return Err("Der zuletzt bezeugte Kopf des Owner-Knotens passt nicht zu seinem Log.".into());
+            return Err(t("admin.witnessed_mismatch").into());
         }
         Ok(head.size())
     }
@@ -736,7 +750,10 @@ impl AdminClient {
                 }
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(format!("Der Log-Führer {operator} zeigt keinen Übergangs-Kopf der Größe {size}."));
+                return Err(fill(
+                    "admin.no_transition_head",
+                    &[("operator", operator.as_str()), ("size", &size.to_string())],
+                ));
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
@@ -748,13 +765,13 @@ impl AdminClient {
         answer: bridge_transport::TransportResult<bridge_transport::ClientResponse>,
         who: &str,
     ) -> Result<serde_json::Map<String, Value>, String> {
-        let answer = answer.map_err(|e| format!("{who} nicht erreichbar: {e}"))?;
+        let answer = answer.map_err(|e| fill("admin.who_unreachable", &[("who", who), ("error", &e.to_string())]))?;
         let Ok(Value::Object(object)) = parse_strict(&answer.body, 4 * 1024 * 1024) else {
-            return Err(format!("{who} antwortet unverständlich ({})", answer.status));
+            return Err(fill("admin.who_garbled", &[("who", who), ("status", &answer.status.to_string())]));
         };
         if answer.status != 200 {
             let text = |name: &str| object.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
-            return Err(format!("abgelehnt: {} ({})", text("error"), text("message")));
+            return Err(fill("admin.refused", &[("code", &text("error")), ("message", &text("message"))]));
         }
         Ok(object)
     }
@@ -762,7 +779,8 @@ impl AdminClient {
     /// Revokes a statement or an identity (an admin can not cascade - that needs the master key).
     pub async fn revoke(&self, target: RevokeTarget, reason: &str) -> Result<(Statement, Submitted), String> {
         let revoke = Revoke { target, reason: reason.to_owned() };
-        let statement = self.sign(&revoke, YEAR_MS).map_err(|e| format!("Widerruf: {e}"))?;
+        let statement =
+            self.sign(&revoke, YEAR_MS).map_err(|e| fill("admin.revocation", &[("error", &e.to_string())]))?;
         let submitted = self.submit(&statement).await?;
         Ok((statement, submitted))
     }
@@ -770,7 +788,9 @@ impl AdminClient {
     /// Bans an identity for `days` days.
     pub async fn ban(&self, subject: Id, days: u32, reason: &str) -> Result<(Statement, Submitted), String> {
         let ban = Ban { subject, reason: reason.to_owned() };
-        let statement = self.sign(&ban, i64::from(days.max(1)) * DAY_MS).map_err(|e| format!("Sperre: {e}"))?;
+        let statement = self
+            .sign(&ban, i64::from(days.max(1)) * DAY_MS)
+            .map_err(|e| fill("admin.ban", &[("error", &e.to_string())]))?;
         let submitted = self.submit(&statement).await?;
         Ok((statement, submitted))
     }
@@ -784,8 +804,9 @@ impl AdminClient {
         reason: &str,
     ) -> Result<(Statement, Submitted), String> {
         let label = Label { target, category, reason: reason.to_owned() };
-        let statement =
-            self.sign(&label, i64::from(days.clamp(1, 730)) * DAY_MS).map_err(|e| format!("Kennzeichnung: {e}"))?;
+        let statement = self
+            .sign(&label, i64::from(days.clamp(1, 730)) * DAY_MS)
+            .map_err(|e| fill("admin.label", &[("error", &e.to_string())]))?;
         let submitted = self.submit(&statement).await?;
         Ok((statement, submitted))
     }
@@ -831,20 +852,19 @@ impl AdminClient {
 pub fn watch_status(data_dir: &Path, now_ms: i64) -> Result<crate::WatchStatus, String> {
     let (key, db) = (data_dir.join(keyfile::KEY_FILE), data_dir.join(DB_FILE));
     if !key.exists() || !db.exists() {
-        return Err(format!(
-            "{} ist kein Daten-Ordner eines Knotens (node-key.json/node.db fehlen)",
-            data_dir.display()
-        ));
+        return Err(fill("admin.not_node_folder", &[("dir", &data_dir.display().to_string())]));
     }
     let me = keyfile::load_or_create_at(&key)?.id().clone();
-    let store = Store::open(&db).map_err(|e| format!("Datenbank: {e}"))?;
-    let stored = stored_membership(&store)?.ok_or("Dieser Knoten gehört zu keinem Netz.")?;
-    let entries =
-        store.net_log_load(stored.net.as_str(), bridge_net::merkle::MAX_TREE_SIZE).map_err(|e| format!("Log: {e}"))?;
+    let store = Store::open(&db).map_err(|e| fill("admin.database", &[("error", &e.to_string())]))?;
+    let stored = stored_membership(&store)?.ok_or(t("admin.no_net"))?;
+    let entries = store
+        .net_log_load(stored.net.as_str(), bridge_net::merkle::MAX_TREE_SIZE)
+        .map_err(|e| fill("admin.log", &[("error", &e.to_string())]))?;
     if entries.is_empty() {
-        return Err("Der Knoten hat das Log seines Netzes noch nicht geladen.".into());
+        return Err(t("admin.log_not_loaded").into());
     }
-    let state = NetState::replay(&stored.net, &entries).map_err(|e| format!("Log ungültig: {e}"))?;
+    let state =
+        NetState::replay(&stored.net, &entries).map_err(|e| fill("admin.log_invalid", &[("error", &e.to_string())]))?;
     let memory = WatchMemory::load(&store, &stored.net)?;
     watch_status_of(&store, &state, &me, &memory, now_ms)
 }
@@ -855,9 +875,9 @@ pub fn watch_status(data_dir: &Path, now_ms: i64) -> Result<crate::WatchStatus, 
 pub fn watch_registered(data_dir: &Path, net: &Id, now_ms: i64) -> Result<usize, String> {
     let db = data_dir.join(DB_FILE);
     if !db.exists() {
-        return Err(format!("{} ist kein Daten-Ordner eines Knotens (node.db fehlt)", data_dir.display()));
+        return Err(fill("admin.not_node_folder_db", &[("dir", &data_dir.display().to_string())]));
     }
-    let store = Store::open(&db).map_err(|e| format!("Datenbank: {e}"))?;
+    let store = Store::open(&db).map_err(|e| fill("admin.database", &[("error", &e.to_string())]))?;
     let memory = WatchMemory::load(&store, net)?;
     Ok(memory.nodes.values().filter(|watched| watched.expires > now_ms).count())
 }
@@ -883,7 +903,7 @@ pub struct HostedApp {
 /// [`watch_status`]). Creates nothing.
 pub fn hosted_apps(data_dir: &Path, max: usize) -> Result<Vec<HostedApp>, String> {
     let store = open_existing(data_dir)?;
-    let rows = store.apps_active(max).map_err(|e| format!("Datenbank: {e}"))?;
+    let rows = store.apps_active(max).map_err(|e| fill("admin.database", &[("error", &e.to_string())]))?;
     let mut apps = Vec::with_capacity(rows.len());
     for row in rows {
         let (Ok(app), Ok(owner)) = (Id::parse(&row.app), Id::parse(&row.owner)) else { continue };
@@ -902,7 +922,8 @@ pub fn hosted_apps(data_dir: &Path, max: usize) -> Result<Vec<HostedApp>, String
 /// How many Bridge Login accounts the node in `data_dir` keeps for `net` (docs/11 §9; owner dashboard).
 pub fn login_accounts(data_dir: &Path, net: &Id) -> Result<u64, String> {
     let store = open_existing(data_dir)?;
-    let count = store.login_accounts_count(net.as_str()).map_err(|e| format!("Datenbank: {e}"))?;
+    let count =
+        store.login_accounts_count(net.as_str()).map_err(|e| fill("admin.database", &[("error", &e.to_string())]))?;
     Ok(u64::try_from(count).unwrap_or(0))
 }
 
@@ -910,7 +931,9 @@ pub fn login_accounts(data_dir: &Path, net: &Id) -> Result<u64, String> {
 /// not hold it (docs/11 §18: login node and storage nodes hold every account). Read while the node runs.
 pub fn login_credential_account(data_dir: &Path, net: &Id, credential: &[u8]) -> Result<Option<String>, String> {
     let store = open_existing(data_dir)?;
-    let state = store.login_account_by_credential(net.as_str(), credential).map_err(|e| format!("Datenbank: {e}"))?;
+    let state = store
+        .login_account_by_credential(net.as_str(), credential)
+        .map_err(|e| fill("admin.database", &[("error", &e.to_string())]))?;
     Ok(state.and_then(|state| {
         let value: Value = serde_json::from_str(&state).ok()?;
         value.get("account").and_then(Value::as_str).map(str::to_owned)
@@ -921,7 +944,8 @@ pub fn login_credential_account(data_dir: &Path, net: &Id, credential: &[u8]) ->
 /// `data_dir` - `None` if the node does not hold it. Read while the node runs.
 pub fn login_account_state(data_dir: &Path, net: &Id, account: &str) -> Result<Option<Value>, String> {
     let store = open_existing(data_dir)?;
-    let state = store.login_account(net.as_str(), account).map_err(|e| format!("Datenbank: {e}"))?;
+    let state =
+        store.login_account(net.as_str(), account).map_err(|e| fill("admin.database", &[("error", &e.to_string())]))?;
     Ok(state.and_then(|(state, _)| serde_json::from_str(&state).ok()))
 }
 
@@ -931,7 +955,9 @@ pub fn known_cards(data_dir: &Path, ids: &[Id]) -> Result<Vec<KeyCard>, String> 
     let store = open_existing(data_dir)?;
     let mut cards = Vec::new();
     for id in ids.iter().take(1024) {
-        if let Some(bytes) = store.get_card(id.as_str()).map_err(|e| format!("Datenbank: {e}"))? {
+        if let Some(bytes) =
+            store.get_card(id.as_str()).map_err(|e| fill("admin.database", &[("error", &e.to_string())]))?
+        {
             if let Ok(card) = KeyCard::parse(&bytes) {
                 if card.id() == id {
                     cards.push(card);
@@ -946,19 +972,18 @@ pub fn known_cards(data_dir: &Path, ids: &[Id]) -> Result<Vec<KeyCard>, String> 
 fn open_existing(data_dir: &Path) -> Result<Store, String> {
     let (key, db) = (data_dir.join(keyfile::KEY_FILE), data_dir.join(DB_FILE));
     if !key.exists() || !db.exists() {
-        return Err(format!(
-            "{} ist kein Daten-Ordner eines Knotens (node-key.json/node.db fehlen)",
-            data_dir.display()
-        ));
+        return Err(fill("admin.not_node_folder", &[("dir", &data_dir.display().to_string())]));
     }
-    Store::open(&db).map_err(|e| format!("Datenbank: {e}"))
+    Store::open(&db).map_err(|e| fill("admin.database", &[("error", &e.to_string())]))
 }
 
 /// Parses `gateway,log,...` into services.
 pub fn parse_services(text: &str) -> Result<Services, String> {
     let mut services = Vec::new();
     for name in text.split(',').map(str::trim).filter(|name| !name.is_empty()) {
-        services.push(Service::parse(name).ok_or_else(|| format!("unbekannter Dienst {name:?}"))?);
+        services.push(
+            Service::parse(name).ok_or_else(|| fill("admin.unknown_service", &[("name", &format!("{name:?}"))]))?,
+        );
     }
     Ok(Services::of(&services))
 }
@@ -969,7 +994,7 @@ pub fn parse_template(text: &str) -> Result<JoinMode, String> {
         "open" => Ok(JoinMode::Open),
         "invite" => Ok(JoinMode::Invite),
         "closed" => Ok(JoinMode::Closed),
-        _ => Err("--template: open, invite oder closed".into()),
+        _ => Err(t("admin.template").into()),
     }
 }
 
@@ -999,33 +1024,31 @@ impl RulesChange {
     /// From the JSON file of `net rescue --file`: an object with only `logs`, `witnesses` (lists of IDs) and
     /// `witness_threshold` (number), all optional; at most 16 KiB.
     pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
-        let Value::Object(object) = parse_strict(bytes, MAX_RESCUE_FILE_BYTES).map_err(|e| format!("Datei: {e}"))?
+        let Value::Object(object) =
+            parse_strict(bytes, MAX_RESCUE_FILE_BYTES).map_err(|e| fill("admin.file", &[("error", &e.to_string())]))?
         else {
-            return Err("Datei: ein JSON-Objekt erwartet".into());
+            return Err(t("admin.file_object").into());
         };
         if let Some(key) = object.keys().find(|key| !["logs", "witnesses", "witness_threshold"].contains(&key.as_str()))
         {
-            return Err(format!("Datei: unbekanntes Feld {key:?}"));
+            return Err(fill("admin.file_field", &[("key", &format!("{key:?}"))]));
         }
         let ids = |name: &str| -> Result<Option<Vec<Id>>, String> {
             let Some(value) = object.get(name) else { return Ok(None) };
-            let list =
-                value.as_array().filter(|list| list.len() <= 16).ok_or(format!("Datei: {name} ist keine Liste"))?;
+            let list = value
+                .as_array()
+                .filter(|list| list.len() <= 16)
+                .ok_or_else(|| fill("admin.file_list", &[("name", name)]))?;
             list.iter()
                 .map(|item| {
-                    Id::parse(item.as_str().unwrap_or_default()).map_err(|_| format!("Datei: {name}: keine ID"))
+                    Id::parse(item.as_str().unwrap_or_default()).map_err(|_| fill("admin.file_id", &[("name", name)]))
                 })
                 .collect::<Result<Vec<Id>, String>>()
                 .map(Some)
         };
         let witness_threshold = match object.get("witness_threshold") {
             None => None,
-            Some(value) => Some(
-                value
-                    .as_u64()
-                    .and_then(|n| usize::try_from(n).ok())
-                    .ok_or("Datei: witness_threshold ist keine Zahl")?,
-            ),
+            Some(value) => Some(value.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or(t("admin.file_threshold"))?),
         };
         Ok(Self { logs: ids("logs")?, witnesses: ids("witnesses")?, witness_threshold })
     }
@@ -1048,7 +1071,7 @@ impl RulesChange {
             Some(threshold) => threshold,
             None => manifest.witness_threshold.min(manifest.witnesses.len()).max(1),
         };
-        manifest.to_body().map(|_| ()).map_err(|e| format!("Manifest ungültig: {e}"))
+        manifest.to_body().map(|_| ()).map_err(|e| fill("admin.manifest_invalid", &[("error", &e.to_string())]))
     }
 }
 
@@ -1069,10 +1092,10 @@ pub fn parse_ids(text: &str) -> Result<Vec<Id>, String> {
         .split(',')
         .map(str::trim)
         .filter(|part| !part.is_empty())
-        .map(|part| Id::parse(part).map_err(|_| format!("keine gültige ID: {part:?}")))
+        .map(|part| Id::parse(part).map_err(|_| fill("admin.bad_id", &[("part", &format!("{part:?}"))])))
         .collect::<Result<Vec<Id>, String>>()?;
     if ids.is_empty() || ids.len() > 16 {
-        return Err("1 bis 16 IDs, durch Komma getrennt".into());
+        return Err(t("admin.ids").into());
     }
     Ok(ids)
 }
@@ -1080,6 +1103,21 @@ pub fn parse_ids(text: &str) -> Result<Vec<Id>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The messages come from the node's catalog (ADR 0034) - and what a user typed stays what it is: a value that
+    /// looks like a placeholder is never filled (attack: `{dir}` in an ID list).
+    #[test]
+    fn messages_come_from_the_catalog_and_values_stay_values() {
+        assert_eq!(parse_template("half").err().as_deref(), Some("--template: open, invite or closed"));
+        assert_eq!(parse_ids("{dir}").err().as_deref(), Some("Not a valid ID: \"{dir}\""));
+        assert_eq!(parse_services("web,{name}").err().as_deref(), Some("Unknown service \"{name}\""));
+        assert_eq!(parse_ids(" , ").err().as_deref(), Some("1 to 16 IDs, separated by commas"));
+        let dir = Path::new("no-node-{error}");
+        assert_eq!(
+            watch_status(dir, 0).err().as_deref(),
+            Some("no-node-{error} is not the data folder of a node (node-key.json/node.db missing)")
+        );
+    }
 
     /// Review 8, finding 10b: the dashboard's count of registrations comes from the database alone - no log is
     /// loaded or replayed for it (a folder without a log works, [`watch_status`] needs one).

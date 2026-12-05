@@ -187,7 +187,7 @@ impl App {
     /// Starts a node process (see [`ops::node_args`]); its join link goes into a file in its folder first.
     pub fn start_node(&self, entry: &NodeEntry) {
         if let Err(error) = ops::write_join_link(&self.node_dir(entry), entry.join_link.as_deref()) {
-            tracing::warn!(%error, node = %entry.id, "Einladungslink-Datei");
+            tracing::warn!(%error, node = %entry.id, "join link file");
         }
         self.supervisor.start(Launch {
             id: entry.id.clone(),

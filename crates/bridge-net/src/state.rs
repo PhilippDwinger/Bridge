@@ -1873,40 +1873,40 @@ impl NetState {
         vec![
             Ability {
                 key: "messages",
-                name: "Nachrichten",
-                needs: "Empfänger (gateway)",
+                name: "Messages",
+                needs: "Receivers (gateway)",
                 have: self.gateways(at).len(),
                 yellow: 1,
                 green: 2,
             },
             Ability {
                 key: "web",
-                name: "Websites und Apps",
-                needs: "Web-Hosts (web)",
+                name: "Websites and apps",
+                needs: "Web hosts (web)",
                 have: count(Service::Web, 1),
                 yellow: 1,
                 green: 2,
             },
             Ability {
                 key: "storage",
-                name: "Speicher",
-                needs: "Speicher-Knoten (storage, Stufe 2)",
+                name: "Storage",
+                needs: "Storage nodes (storage, level 2)",
                 have: count(Service::Storage, 2),
                 yellow: 1,
                 green: 10,
             },
             Ability {
                 key: "compute",
-                name: "Rechnen",
-                needs: "Rechen-Knoten (compute, Stufe 2)",
+                name: "Compute",
+                needs: "Compute nodes (compute, level 2)",
                 have: count(Service::Compute, 2),
                 yellow: 1,
                 green: 2,
             },
             Ability {
                 key: "login",
-                name: "Bridge Login (Konten)",
-                needs: "Anmelde-Knoten (Stufe 3) + eine Kopie (Speicher-Knoten)",
+                name: "Bridge Login (accounts)",
+                needs: "Login node (level 3) + one copy (storage node)",
                 // No login node: nothing works (red), however many copies there are (docs/11 §18).
                 have: if self.login_node(at).is_some() { self.account_holders(at).len() } else { 0 },
                 yellow: 1,
@@ -1914,8 +1914,8 @@ impl NetState {
             },
             Ability {
                 key: "watch",
-                name: "Wächter",
-                needs: "Wächter (watch, Stufe 2)",
+                name: "Watcher",
+                needs: "Watchers (watch, level 2)",
                 have: self.watchers(at).len(),
                 yellow: 1,
                 green: 1,
@@ -3016,9 +3016,9 @@ impl NameInfo {
 pub struct Ability {
     /// Key (`messages`, `web`, `storage`, `compute`, `login`, `watch`).
     pub key: &'static str,
-    /// Name for people (German).
+    /// Name for people (English; a program shows its own text for `key`, ADR 0034).
     pub name: &'static str,
-    /// What it needs (German).
+    /// What it needs (English, like `name`).
     pub needs: &'static str,
     /// How many it has.
     pub have: usize,
