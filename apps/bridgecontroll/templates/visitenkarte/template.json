@@ -1,12 +1,11 @@
 {
-  "name": "Visitenkarte",
-  "description": "Eine Seite über dich: Name, ein paar Sätze und deine Links.",
+  "name": "Business card",
+  "description": "A page about you: your name, a few sentences and your links.",
   "records": false,
   "fields": [
-    {"key": "name", "label": "Name", "type": "text", "max": 60, "required": true, "default": "Mein Name"},
-    {"key": "subtitle", "label": "Untertitel", "type": "text", "max": 100, "hint": "z. B. „Fotograf aus Köln“"},
-    {"key": "text", "label": "Über mich", "type": "area", "max": 2000},
-    {"key": "links", "label": "Links", "type": "list", "line": "link", "max": 12,
-     "hint": "Je Zeile ein Titel und eine Adresse, z. B. „Mein Blog https://example.org“."}
+    {"key": "name", "label": "Name", "type": "text", "max": 60, "required": true, "default": "My name"},
+    {"key": "subtitle", "label": "Subtitle", "type": "text", "max": 100, "hint": "e.g. “Photographer from Cologne”"},
+    {"key": "text", "label": "About me", "type": "area", "max": 2000},
+    {"key": "links", "label": "Links", "type": "list", "line": "link", "max": 12, "hint": "One title and one address per line, e.g. “My blog https://example.org”."}
   ]
 }

@@ -1,16 +1,13 @@
 {
-  "name": "Rezept",
-  "description": "Dein Lieblingsrezept zum Teilen: Zutaten und Schritte.",
+  "name": "Recipe",
+  "description": "Your favourite recipe to share: ingredients and steps.",
   "records": false,
   "fields": [
-    {"key": "title", "label": "Name des Rezepts", "type": "text", "max": 100, "required": true, "default": "Omas Apfelkuchen"},
-    {"key": "text", "label": "Ein paar Worte dazu", "type": "area", "max": 1000},
-    {"key": "portions", "label": "Menge", "type": "text", "max": 60, "default": "für 12 Stücke"},
-    {"key": "time", "label": "Dauer", "type": "text", "max": 60, "default": "1 Stunde"},
-    {"key": "ingredients", "label": "Zutaten", "type": "list", "max": 40, "line_max": 120, "required": true,
-     "default": ["200 g Mehl", "100 g Butter", "80 g Zucker", "4 Äpfel"], "hint": "Je Zeile eine Zutat."},
-    {"key": "steps", "label": "Schritte", "type": "list", "max": 30, "line_max": 400, "required": true,
-     "default": ["Mehl, Butter und Zucker verkneten.", "Äpfel schälen und in Spalten schneiden.", "Bei 180 °C 45 Minuten backen."],
-     "hint": "Je Zeile ein Schritt – sie werden durchnummeriert."}
+    {"key": "title", "label": "Name of the recipe", "type": "text", "max": 100, "required": true, "default": "Grandma’s apple cake"},
+    {"key": "text", "label": "A few words about it", "type": "area", "max": 1000},
+    {"key": "portions", "label": "Amount", "type": "text", "max": 60, "default": "for 12 pieces"},
+    {"key": "time", "label": "Time needed", "type": "text", "max": 60, "default": "1 hour"},
+    {"key": "ingredients", "label": "Ingredients", "type": "list", "max": 40, "line_max": 120, "required": true, "default": ["200 g flour", "100 g butter", "80 g sugar", "4 apples"], "hint": "One ingredient per line."},
+    {"key": "steps", "label": "Steps", "type": "list", "max": 30, "line_max": 400, "required": true, "default": ["Knead flour, butter and sugar.", "Peel the apples and cut them into slices.", "Bake at 180 °C for 45 minutes."], "hint": "One step per line – they are numbered."}
   ]
 }

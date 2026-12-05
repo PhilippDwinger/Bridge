@@ -1,9 +1,9 @@
-// Template „Termine“ (docs/13 §5): dates sorted, past ones faded; with `rsvp` one vote per Bridge user and date in
+// Template "Dates" (`termine`, docs/13 §5): dates sorted, past ones faded; with `rsvp` one vote per Bridge user and date in
 // `vote-t<date><time>` ("ja"/"nein", the newest counts) - fixing a title keeps the answers.
-import { connect, el, footer, loginHint, loginLine, page, problem, settings } from './bridge.js';
+import { connect, dayText, el, footer, loginHint, loginLine, page, problem, settings, t } from './bridge.js';
 
 const s = await settings();
-document.title = s.title || 'Termine';
+document.title = s.title || t('dates.title');
 const dates = (Array.isArray(s.dates) ? s.dates : []).slice().sort((a, b) =>
   (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 const seen = new Map();
@@ -30,8 +30,7 @@ const records = connect(async () => {
 
 function dateText(item) {
   const [y, m, d] = item.date.split('-').map(Number);
-  const text = new Date(y, m - 1, d).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  return item.time ? text + ', ' + item.time + ' Uhr' : text;
+  return dayText(new Date(y, m - 1, d), item.time);
 }
 
 async function draw() {
@@ -51,7 +50,7 @@ async function draw() {
     }
   }
   list.replaceChildren();
-  if (!dates.length) list.append(el('li', 'b-muted', 'Noch keine Termine.'));
+  if (!dates.length) list.append(el('li', 'b-muted', t('dates.empty')));
   for (const item of dates) {
     const count = counts[item.collection];
     list.append(row(item, count, me.user && count ? count.mine : null));
@@ -61,17 +60,17 @@ async function draw() {
 function row(item, count, own) {
   const past = item.date < todayText;
   const card = el('li', past ? 'b-card b-past' : 'b-card');
-  card.append(el('span', 'b-muted', dateText(item) + (past ? ' · vorbei' : '')), el('h2', '', item.title));
+  card.append(el('span', 'b-muted', past ? t('dates.past', { date: dateText(item) }) : dateText(item)), el('h2', '', item.title));
   if (!s.rsvp || past) return card;
   const yes = count && count.counts ? count.counts.ja || 0 : 0;
-  card.append(el('p', 'b-muted', yes === 1 ? '1 Person kommt' : yes + ' Personen kommen'));
+  card.append(el('p', 'b-muted', yes === 1 ? t('page.coming_one') : t('page.coming', { n: yes })));
   if (!me.user) {
-    card.append(el('p', 'b-muted', loginHint('Zusagen')));
+    card.append(el('p', 'b-muted', loginHint(t('dates.action'))));
     return card;
   }
   const error = el('span', 'b-error');
   const buttons = el('div', 'b-row');
-  for (const [answer, label] of [['ja', 'Ich komme'], ['nein', 'Ich komme nicht']]) {
+  for (const [answer, label] of [['ja', t('dates.yes')], ['nein', t('dates.no')]]) {
     const button = el('button', own === answer ? 'b-btn b-btn--small' : 'b-btn b-btn--small b-btn--quiet', label);
     button.type = 'button';
     button.setAttribute('aria-pressed', own === answer ? 'true' : 'false');

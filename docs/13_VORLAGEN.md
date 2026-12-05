@@ -34,6 +34,12 @@ die Website (wie jede Website, docs/07); Bridge Login und gespeicherte Einträge
   veröffentlicht (gleiche Prüfungen, gleicher Weg ins Netz) und der Ordner gelöscht. BridgeControll merkt sich Vorlage,
   Design und die Eingaben in `<Owner-Knoten>/templates/<app-id>.json` (für „Bearbeiten“; Löschen der Website löscht
   auch diese Datei).
+- **Texte** (ADR 0034): Name, Beschreibung, Feld-Namen, Hinweise und Standardwerte in `template.json` sind die Texte
+  der Vorlage selbst (Englisch). Was die Seiten der Vorlagen zeigen, steht im Katalog `templates/texts/en.json`;
+  BridgeControll legt ihn als `texts.js` (ES-Modul, eingefroren) in jede Vorlagen-Website, `bridge.js` gibt `t()`
+  weiter, `index.html` bekommt seine Texte beim Zusammensetzen (`{{schlüssel}}`). Die Namen der Sammlungen und
+  Felder der Einträge (`user-eintraege`, `kommt` …) und die IDs der Vorlagen und Designs bleiben, wie sie sind –
+  sie sind Daten, keine Texte.
 - **API von BridgeControll**: `GET /api/templates` → Vorlagen mit Feldern, Designs mit Vorschau-Farben.
   `POST /api/nodes/<id>/template-publish` `{"template","settings","design"?,"name"|"app","description"?,"address"?}`
   → wie `site-publish` (mit `app`: neue Version mit neuen Einstellungen). `POST /api/nodes/<id>/template-load`

@@ -1,13 +1,11 @@
 {
-  "name": "Fragen & Antworten",
-  "description": "Die häufigsten Fragen auf einer Seite – zum Aufklappen.",
+  "name": "Questions & answers",
+  "description": "The most frequent questions on one page – to fold open.",
   "records": false,
   "fields": [
-    {"key": "title", "label": "Titel", "type": "text", "max": 80, "required": true, "default": "Häufige Fragen"},
-    {"key": "text", "label": "Einleitung", "type": "area", "max": 1000},
-    {"key": "questions", "label": "Fragen", "type": "list", "line": "parts", "parts": 2, "max": 40, "line_max": 400,
-     "required": true, "hint": "Je Zeile: Frage | Antwort",
-     "default": ["Was kostet das? | Nichts – alles läuft auf unseren eigenen PCs.", "Wie mache ich mit? | Schreib uns einfach."]},
-    {"key": "contact", "label": "Link „Noch Fragen?“", "type": "link"}
+    {"key": "title", "label": "Title", "type": "text", "max": 80, "required": true, "default": "Frequent questions"},
+    {"key": "text", "label": "Introduction", "type": "area", "max": 1000},
+    {"key": "questions", "label": "Questions", "type": "list", "line": "parts", "parts": 2, "max": 40, "line_max": 400, "required": true, "hint": "One per line: question | answer", "default": ["What does it cost? | Nothing – everything runs on our own PCs.", "How do I join in? | Just write to us."]},
+    {"key": "contact", "label": "Link “More questions?”", "type": "link"}
   ]
 }

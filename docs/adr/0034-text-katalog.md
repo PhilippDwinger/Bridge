@@ -22,3 +22,9 @@
 - **Folgen**: Neue Texte gehen nur über den Katalog (der Test sieht vergessene oder übrige Schlüssel). Der Katalog ist
   öffentlich (auch ohne Sitzung abrufbar) – er enthält nichts Privates. Tests, die sichtbare Texte prüfen, prüfen
   englische.
+
+## Nachtrag (Teil 41): die übrigen Programme
+- Vorlagen: `template.json` ist der Text der Vorlage selbst (Englisch); die Seiten der Vorlagen haben den Katalog
+  `apps/bridgecontroll/templates/texts/en.json`, der als `texts.js` in jede Vorlagen-Website kommt (docs/13 §2).
+- Knoten und Tor bekommen je einen Katalog `texts/en.json` in ihrem Crate, mit demselben Test.
+- Daten bleiben Daten: Namen von Sammlungen und Feldern, IDs von Vorlagen und Designs ändern sich nicht.

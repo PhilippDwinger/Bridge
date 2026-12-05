@@ -1,14 +1,13 @@
 {
-  "name": "Anmeldung",
-  "description": "Wer kommt mit wie vielen Leuten? Eine Teilnehmerliste mit Bridge Login.",
+  "name": "Sign-up",
+  "description": "Who is coming, and with how many people? A list of guests with Bridge Login.",
   "records": true,
   "fields": [
-    {"key": "title", "label": "Titel", "type": "text", "max": 80, "required": true, "default": "Sommerfest"},
-    {"key": "date", "label": "Datum", "type": "date"},
-    {"key": "time", "label": "Uhrzeit", "type": "time"},
-    {"key": "place", "label": "Ort", "type": "text", "max": 120},
-    {"key": "text", "label": "Text", "type": "area", "max": 1500,
-     "default": "Melde dich an, damit wir wissen, wie viele kommen."},
-    {"key": "message", "label": "Nachricht bei der Anmeldung erlauben", "type": "switch", "default": true}
+    {"key": "title", "label": "Title", "type": "text", "max": 80, "required": true, "default": "Summer party"},
+    {"key": "date", "label": "Date", "type": "date"},
+    {"key": "time", "label": "Time", "type": "time"},
+    {"key": "place", "label": "Place", "type": "text", "max": 120},
+    {"key": "text", "label": "Text", "type": "area", "max": 1500, "default": "Sign up so we know how many are coming."},
+    {"key": "message", "label": "Allow a message with the sign-up", "type": "switch", "default": true}
   ]
 }

@@ -1,13 +1,10 @@
 {
-  "name": "Wunschliste",
-  "description": "Deine Wünsche – wer etwas schenkt, hakt es ab, damit nichts doppelt kommt.",
+  "name": "Wish list",
+  "description": "Your wishes – whoever gives something ticks it off, so nothing comes twice.",
   "records": true,
   "fields": [
-    {"key": "title", "label": "Titel", "type": "text", "max": 80, "required": true, "default": "Meine Wunschliste"},
-    {"key": "text", "label": "Text", "type": "area", "max": 1000,
-     "default": "Wenn du mir etwas schenken möchtest: Hak es hier ab, dann sehen die anderen, dass es schon vergeben ist."},
-    {"key": "wishes", "label": "Wünsche", "type": "list", "line": "parts", "parts": 2, "max": 30, "line_max": 400,
-     "required": true, "hint": "Je Zeile: Wunsch | Link (optional, https://…). Tipp: Schau danach selbst nicht mehr rein.",
-     "default": ["Ein gutes Buch", "Kinogutschein", "Kopfhörer | https://example.org/kopfhoerer"]}
+    {"key": "title", "label": "Title", "type": "text", "max": 80, "required": true, "default": "My wish list"},
+    {"key": "text", "label": "Text", "type": "area", "max": 1000, "default": "If you want to give me something: tick it off here, then the others see it is taken."},
+    {"key": "wishes", "label": "Wishes", "type": "list", "line": "parts", "parts": 2, "max": 30, "line_max": 400, "required": true, "hint": "One per line: wish | link (optional, https://…). Tip: don’t look at it yourself afterwards.", "default": ["A good book", "Cinema voucher", "Headphones | https://example.org/headphones"]}
   ]
 }

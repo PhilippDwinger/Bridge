@@ -1,10 +1,9 @@
 {
-  "name": "Ideen sammeln",
-  "description": "Alle schlagen Ideen vor und geben ihren Favoriten ein Herz – die besten stehen oben.",
+  "name": "Collect ideas",
+  "description": "Everyone suggests ideas and gives their favourites a heart – the best are at the top.",
   "records": true,
   "fields": [
-    {"key": "title", "label": "Titel", "type": "text", "max": 80, "required": true, "default": "Was machen wir am Wochenende?"},
-    {"key": "text", "label": "Erklärung", "type": "area", "max": 1000,
-     "default": "Schreib deine Idee auf und gib den anderen ein Herz, wenn sie dir gefallen."}
+    {"key": "title", "label": "Title", "type": "text", "max": 80, "required": true, "default": "What shall we do at the weekend?"},
+    {"key": "text", "label": "Explanation", "type": "area", "max": 1000, "default": "Write down your idea and give the others a heart if you like them."}
   ]
 }

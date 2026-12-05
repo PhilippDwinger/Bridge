@@ -1,11 +1,11 @@
-// Template „Pinnwand“ (docs/13 §5): notes (`text`, `farbe` 0-3) in `user-zettel` (only with Bridge Login) or
+// Template "Pin board" (`pinnwand`, docs/13 §5): notes (`text`, `farbe` 0-3) in `user-zettel` (only with Bridge Login) or
 // `pub-zettel`; the 60 newest.
-import { connect, el, footer, loginHint, loginLine, page, problem, settings, when } from './bridge.js';
+import { connect, el, footer, loginHint, loginLine, page, problem, settings, t, when } from './bridge.js';
 
 const COLORS = ['#fff3a3', '#ffd6e0', '#c9f2d9', '#cfe3ff'];
 const s = await settings();
 const collection = s.login_only ? 'user-zettel' : 'pub-zettel';
-document.title = s.title || 'Pinnwand';
+document.title = s.title || t('pinboard.title');
 const main = page();
 main.style.maxWidth = '980px';
 const status = el('div');
@@ -23,20 +23,20 @@ const records = connect(async () => {
 });
 
 function drawForm() {
-  form.replaceChildren(el('h2', '', 'Zettel anpinnen'));
+  form.replaceChildren(el('h2', '', t('pinboard.pin_title')));
   if (s.login_only && !me.user) {
-    form.append(el('p', 'b-muted', loginHint('Anpinnen')));
+    form.append(el('p', 'b-muted', loginHint(t('pinboard.action'))));
     return;
   }
   const text = el('textarea', 'b-input');
   text.maxLength = 300;
-  text.placeholder = 'Was willst du sagen?';
+  text.placeholder = t('pinboard.say');
   let color = 0;
   const colors = el('div', 'b-row');
   COLORS.forEach((value, index) => {
     const dot = el('button', 'b-btn b-btn--small b-btn--quiet');
     dot.type = 'button';
-    dot.title = 'Farbe ' + (index + 1);
+    dot.title = t('pinboard.colour', { n: index + 1 });
     dot.setAttribute('aria-pressed', index === 0 ? 'true' : 'false');
     dot.style.cssText = 'width: 34px; padding: 0; background: ' + value + ';';
     dot.addEventListener('click', () => {
@@ -48,12 +48,12 @@ function drawForm() {
     colors.append(dot);
   });
   const error = el('p', 'b-error');
-  const send = el('button', 'b-btn', 'Anpinnen');
+  const send = el('button', 'b-btn', t('pinboard.pin'));
   send.type = 'button';
   send.addEventListener('click', async () => {
     const words = text.value.trim();
     if (!words) {
-      error.textContent = 'Bitte etwas schreiben.';
+      error.textContent = t('page.write_something');
       return;
     }
     send.disabled = true;
@@ -76,12 +76,12 @@ function note(record) {
   const item = el('li', '', null, el('p', 'b-text', f.text || ''));
   item.style.cssText = 'background: ' + color + '; color: #1d1d1d; padding: 16px; border-radius: 4px; min-height: 120px;'
     + ' box-shadow: 0 6px 14px rgba(0,0,0,0.12); display: flex; flex-direction: column; gap: 10px; justify-content: space-between;';
-  const meta = el('div', 'b-row b-row--between', null, el('small', '', (record.n || 'Gast') + ' · ' + when(record.t)));
+  const meta = el('div', 'b-row b-row--between', null, el('small', '', (record.n || t('page.guest')) + ' · ' + when(record.t)));
   meta.style.opacity = '0.7';
   if (me.user && record.u === me.user) {
-    const remove = el('button', 'b-btn b-btn--small b-btn--quiet', 'Ab');
+    const remove = el('button', 'b-btn b-btn--small b-btn--quiet', t('pinboard.remove'));
     remove.type = 'button';
-    remove.title = 'Zettel abnehmen';
+    remove.title = t('pinboard.remove_title');
     remove.style.color = '#1d1d1d';
     remove.addEventListener('click', async () => {
       remove.disabled = true;
@@ -109,7 +109,7 @@ async function draw() {
   try {
     const notes = (await records.list(collection, { limit: 60 })).records || [];
     wall.replaceChildren(...notes.map(note));
-    if (!notes.length) wall.append(el('li', 'b-muted', 'Noch keine Zettel.'));
+    if (!notes.length) wall.append(el('li', 'b-muted', t('pinboard.empty')));
   } catch (e) {
     wall.replaceChildren(el('li', 'b-error', problem(e)));
   }

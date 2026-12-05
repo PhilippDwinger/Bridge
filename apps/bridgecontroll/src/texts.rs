@@ -1,7 +1,8 @@
 //! The visible texts of BridgeControll (docs/03 §7a, ADR 0034): one catalog, `texts/en.json`, built into the program.
 //! Rust takes them with [`t`] and [`fill`], the two HTML pages with `{{key}}` markers ([`html`]), the screens get the
 //! same catalog as `/ui/texts.js` (`t('key', {name: value})` in `app.js`). Keys are always written out in full, so the
-//! catalog test can find every one of them.
+//! catalog test can find every one of them. The template pages have their own catalog (`templates/texts/en.json`,
+//! docs/13 §2), see [`crate::templates`]; the same test checks it.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -21,7 +22,7 @@ fn catalog() -> &'static HashMap<String, String> {
     // Parsed once and never changed afterwards: a constant of the program (like the erasure tables of the core), not
     // state. A damaged catalog is empty - every text shows its key, and the catalog test fails.
     static PARSED: OnceLock<HashMap<String, String>> = OnceLock::new();
-    PARSED.get_or_init(|| serde_json::from_str(CATALOG).unwrap_or_default())
+    PARSED.get_or_init(|| parse(CATALOG))
 }
 
 /// The text of `key` - the key itself if the catalog lacks it.
@@ -61,9 +62,23 @@ fn substitute(text: &str, value: impl Fn(&str) -> Option<String>) -> String {
     out
 }
 
+/// A catalog parsed (a flat JSON object `key → text`); empty if it is damaged - every text then shows its key, and the
+/// catalog test fails.
+#[must_use]
+pub fn parse(catalog: &str) -> HashMap<String, String> {
+    serde_json::from_str(catalog).unwrap_or_default()
+}
+
 /// An HTML page with its `{{key}}` markers replaced by the texts (escaped as HTML text).
 #[must_use]
 pub fn html(page: &[u8]) -> Vec<u8> {
+    html_from(page, catalog())
+}
+
+/// An HTML page with its `{{key}}` markers replaced by the texts of `catalog` (escaped as HTML text); a key the
+/// catalog lacks shows itself.
+#[must_use]
+pub fn html_from(page: &[u8], catalog: &HashMap<String, String>) -> Vec<u8> {
     let page = String::from_utf8_lossy(page);
     let mut out = String::with_capacity(page.len());
     let mut rest: &str = &page;
@@ -72,7 +87,7 @@ pub fn html(page: &[u8]) -> Vec<u8> {
         let after = &rest[open + 2..];
         match after.find("}}").map(|close| &after[..close]).filter(|key| valid_key(key)) {
             Some(key) => {
-                let text = catalog().get(key).map_or(key, String::as_str);
+                let text = catalog.get(key).map_or(key, String::as_str);
                 out.push_str(&escape(text));
                 rest = &after[key.len() + 2..];
             }
@@ -131,44 +146,84 @@ mod tests {
         }
     }
 
-    /// Every key the program uses (`t("…")`, `fill("…"` in Rust, also after a line break, `t('…'` in the screens,
-    /// text markers in the pages).
-    fn used_keys() -> BTreeSet<String> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut used = BTreeSet::new();
-        let mut scan = |dir: &str, extension: &str, starts: &[&str], quote: &str, end: char| {
-            let Ok(entries) = std::fs::read_dir(root.join(dir)) else { return };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) != Some(extension) || path.ends_with("texts.rs") {
-                    continue;
+    /// The files with `extension` in `dir` and its folders (two levels; folders named `texts` skipped).
+    fn files(dir: &Path, extension: &str, depth: usize, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if depth > 0 && !path.ends_with("texts") {
+                    files(&path, extension, depth - 1, out);
                 }
-                let text = std::fs::read_to_string(&path).unwrap_or_default();
-                for start in starts {
-                    for (at, _) in text.match_indices(start) {
-                        let before = text[..at].chars().next_back();
-                        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
-                            continue; // part of a longer name (`.t(`, `alert(`)
-                        }
-                        let Some(rest) = text[at + start.len()..].trim_start().strip_prefix(quote) else { continue };
-                        if let Some(key) = rest.split(end).next().filter(|key| valid_key(key)) {
-                            used.insert(key.to_owned());
-                        }
+            } else if path.extension().and_then(|e| e.to_str()) == Some(extension) && !path.ends_with("texts.rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// The keys used in the files of `dir` with `extension`: after one of `starts` (and spaces or line breaks), from
+    /// `quote` to `end`.
+    fn scan(used: &mut BTreeSet<String>, dir: &str, extension: &str, starts: &[&str], quote: &str, end: char) {
+        let mut found = Vec::new();
+        files(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), extension, 2, &mut found);
+        for path in found {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            for start in starts {
+                for (at, _) in text.match_indices(start) {
+                    let before = text[..at].chars().next_back();
+                    if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+                        continue; // part of a longer name (`.t(`, `alert(`)
+                    }
+                    let Some(rest) = text[at + start.len()..].trim_start().strip_prefix(quote) else { continue };
+                    if let Some(key) = rest.split(end).next().filter(|key| valid_key(key)) {
+                        used.insert(key.to_owned());
                     }
                 }
             }
-        };
-        scan("src", "rs", &["t(", "fill("], "\"", '"');
-        scan("src", "rs", &["{{"], "", '}');
-        scan("ui", "js", &["t("], "'", '\'');
-        scan("ui", "html", &["{{"], "", '}');
+        }
+    }
+
+    /// Every key the program uses (`t("…")`, `fill("…"` in Rust, also after a line break, `t('…'` in the screens,
+    /// text markers in the pages).
+    fn used_keys() -> BTreeSet<String> {
+        let mut used = BTreeSet::new();
+        scan(&mut used, "src", "rs", &["t(", "fill("], "\"", '"');
+        scan(&mut used, "src", "rs", &["{{"], "", '}');
+        scan(&mut used, "ui", "js", &["t("], "'", '\'');
+        scan(&mut used, "ui", "html", &["{{"], "", '}');
+        used
+    }
+
+    /// Every key the template pages use (`t('…'` in their scripts, text markers in `index.html`).
+    fn used_page_keys() -> BTreeSet<String> {
+        let mut used = BTreeSet::new();
+        scan(&mut used, "templates", "js", &["t("], "'", '\'');
+        scan(&mut used, "templates", "html", &["{{"], "", '}');
         used
     }
 
     #[test]
     fn the_catalog_has_every_used_key_and_nothing_else() -> Result<(), String> {
+        catalog_problems("texts/en.json", CATALOG, &used_keys())?;
+        assert_eq!(catalog().len(), parse(CATALOG).len(), "the built-in catalog parses");
+        assert!(SCRIPT.starts_with("window.BridgeTexts = Object.freeze({") && SCRIPT.ends_with("}\n);\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_page_catalog_has_every_used_key_and_nothing_else() -> Result<(), String> {
+        catalog_problems("templates/texts/en.json", crate::templates::PAGE_TEXTS, &used_page_keys())?;
+        // `{{` in the scripts of the pages would not be filled - only index.html is.
+        let mut scripts = BTreeSet::new();
+        scan(&mut scripts, "templates", "js", &["{{"], "", '}');
+        assert!(scripts.is_empty(), "text markers in a page script: {scripts:?}");
+        Ok(())
+    }
+
+    /// A catalog is well-formed, English, and has exactly the `used` keys.
+    fn catalog_problems(name: &str, catalog: &str, used: &BTreeSet<String>) -> Result<(), String> {
         let entries: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(CATALOG).map_err(|error| format!("texts/en.json: {error}"))?;
+            serde_json::from_str(catalog).map_err(|error| format!("{name}: {error}"))?;
         let mut problems = Vec::new();
         for (key, value) in &entries {
             let Some(text) = value.as_str() else {
@@ -191,20 +246,17 @@ mod tests {
                 }
             }
         }
-        let used = used_keys();
-        for key in &used {
+        for key in used {
             if !entries.contains_key(key) {
-                problems.push(format!("{key}: used but not in texts/en.json"));
+                problems.push(format!("{key}: used but not in {name}"));
             }
         }
         for key in entries.keys() {
             if !used.contains(key) {
-                problems.push(format!("{key}: in texts/en.json but never used"));
+                problems.push(format!("{key}: in {name} but never used"));
             }
         }
         assert!(problems.is_empty(), "{}", problems.join("\n"));
-        assert_eq!(catalog().len(), entries.len(), "the built-in catalog parses");
-        assert!(SCRIPT.starts_with("window.BridgeTexts = Object.freeze({") && SCRIPT.ends_with("}\n);\n"));
         Ok(())
     }
 }

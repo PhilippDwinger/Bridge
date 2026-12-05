@@ -1,8 +1,8 @@
-// Template „Visitenkarte“ (docs/13 §5): name, subtitle, text and links - no entries.
-import { el, footer, link, page, settings } from './bridge.js';
+// Template "Business card" (`visitenkarte`, docs/13 §5): name, subtitle, text and links - no entries.
+import { el, footer, link, page, settings, t } from './bridge.js';
 
 const s = await settings();
-document.title = s.name || 'Visitenkarte';
+document.title = s.name || t('card.title');
 const main = page(true);
 const card = el('section', 'b-card b-center');
 card.append(el('div', 'b-avatar', [...(s.name || '?').trim()][0] || '?'), el('h1', '', s.name));

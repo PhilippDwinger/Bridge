@@ -1,8 +1,8 @@
-// Template „Rezept“ (docs/13 §5): ingredients with check boxes for shopping, numbered steps.
-import { el, footer, page, settings } from './bridge.js';
+// Template "Recipe" (`rezept`, docs/13 §5): ingredients with check boxes for shopping, numbered steps.
+import { el, footer, page, settings, t } from './bridge.js';
 
 const s = await settings();
-document.title = s.title || 'Rezept';
+document.title = s.title || t('recipe.title');
 const main = page();
 const head = el('header', 'b-card', null, el('h1', '', s.title));
 const facts = [s.portions, s.time].filter(Boolean).join(' · ');
@@ -23,5 +23,5 @@ const steps = el('ol', 'b-list');
   row.lastChild.style.paddingTop = '6px';
   steps.append(row);
 });
-main.append(head, el('section', 'b-card', null, el('h2', '', 'Zutaten'), ingredients),
-  el('section', 'b-card', null, el('h2', '', 'So geht’s'), steps), footer());
+main.append(head, el('section', 'b-card', null, el('h2', '', t('recipe.ingredients')), ingredients),
+  el('section', 'b-card', null, el('h2', '', t('recipe.steps')), steps), footer());

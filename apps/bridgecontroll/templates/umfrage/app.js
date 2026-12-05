@@ -1,11 +1,11 @@
-// Template „Umfrage“ (docs/13 §5): one vote per Bridge user in `vote-s<tag>` (the newest counts); a new question or
+// Template "Poll" (`umfrage`, docs/13 §5): one vote per Bridge user in `vote-s<tag>` (the newest counts); a new question or
 // new answers make a new tag - the poll starts again.
-import { connect, el, footer, loginHint, loginLine, page, problem, settings, tag } from './bridge.js';
+import { connect, el, footer, loginHint, loginLine, page, problem, settings, t, tag } from './bridge.js';
 
 const s = await settings();
 const answers = Array.isArray(s.answers) ? s.answers : [];
 const collection = 'vote-s' + tag(JSON.stringify([s.question, answers]));
-document.title = s.question || 'Umfrage';
+document.title = s.question || t('poll.title');
 const main = page(true);
 const status = el('div');
 const card = el('section', 'b-card');
@@ -53,7 +53,7 @@ function render(counts) {
     radio.checked = mine === value;
     radio.disabled = !me.user;
     const body = el('div', '', null, el('div', 'b-row b-row--between', null, el('span', '', answer),
-      showResults ? el('span', 'b-muted', votes + (votes === 1 ? ' Stimme' : ' Stimmen')) : null));
+      showResults ? el('span', 'b-muted', votes === 1 ? t('poll.vote_one') : t('poll.votes', { n: votes })) : null));
     body.style.flex = '1';
     if (showResults) {
       const bar = el('div', 'b-bar', null, el('span'));
@@ -65,14 +65,14 @@ function render(counts) {
   });
   card.append(list);
   if (!me.user) {
-    card.append(el('p', 'b-muted', loginHint('Abstimmen')));
+    card.append(el('p', 'b-muted', loginHint(t('poll.action'))));
   } else {
-    const send = el('button', 'b-btn', mine === null ? 'Abstimmen' : 'Stimme ändern');
+    const send = el('button', 'b-btn', mine === null ? t('poll.vote') : t('poll.change'));
     send.type = 'button';
     send.addEventListener('click', async () => {
       const chosen = list.querySelector('input:checked');
       if (!chosen) {
-        error.textContent = 'Bitte eine Antwort wählen.';
+        error.textContent = t('poll.choose');
         return;
       }
       send.disabled = true;
@@ -86,7 +86,7 @@ function render(counts) {
     });
     card.append(error, el('div', 'b-row', null, send));
   }
-  card.append(el('p', 'b-muted', counts.total + (counts.total === 1 ? ' Person hat' : ' Personen haben') + ' abgestimmt.'));
+  card.append(el('p', 'b-muted', counts.total === 1 ? t('poll.voted_one') : t('poll.voted', { n: counts.total })));
 }
 
 await records.login.ready;

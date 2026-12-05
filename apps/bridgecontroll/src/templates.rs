@@ -1,8 +1,11 @@
 //! "Website aus Vorlage" (docs/13, ADR 0031): a template built into this program, a few settings, a design - and the
-//! owner node hosts it like any uploaded website ([`crate::sites`]). User-facing texts are German.
+//! owner node hosts it like any uploaded website ([`crate::sites`]). Messages come from the text catalog
+//! ([`crate::texts`]); the template pages have their own (`templates/texts/en.json`, docs/13 §2).
 //!
-//! - Every template is `template.json` (name, description, fields) and its `app.js`, plus the shared `index.html`,
-//!   `base.css`, `bridge.js`, the Bridge Login helper `login.js` and the page storage helper `store.js` (sdk/javascript). Nothing is read at runtime.
+//! - Every template is `template.json` (name, description, fields - its texts, in English) and its `app.js`, plus
+//!   the shared `index.html` (its text markers filled from the page catalog), `base.css`, `bridge.js`, the page
+//!   catalog as `texts.js`, the Bridge Login helper `login.js` and the page storage helper `store.js`
+//!   (sdk/javascript). Nothing is read at runtime.
 //! - Settings are checked against the fields (kind, length, lines, format) - unknown ones are refused. They go into the
 //!   site as `config.json`; the page only ever sets them as text.
 //! - A design is one CSS file that sets the variables `base.css` uses (`--bg`, `--fg`, `--muted`, `--accent`,
@@ -11,8 +14,9 @@
 //! - The site is put together in `<owner node>/templates/build-<random>/` and removed after the upload; the raw
 //!   settings stay in `<owner node>/templates/<app-id>.json` for "Bearbeiten".
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use bridge_core::Id;
 use bridge_core::json::parse_strict;
@@ -21,6 +25,7 @@ use serde_json::{Map, Value, json};
 
 use crate::App;
 use crate::ops::entry_of;
+use crate::texts;
 
 /// The folder below the owner node with the saved settings (and the short-lived build folders).
 pub const TEMPLATES_DIR: &str = "templates";
@@ -48,11 +53,31 @@ struct Embedded {
     files: &'static [(&'static str, &'static [u8])],
 }
 
-/// Files of every template.
+/// The catalog of the template pages (docs/13 §2, ADR 0034): a flat JSON object `key → text`.
+pub const PAGE_TEXTS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/templates/texts/en.json"));
+
+/// The page catalog parsed once - a constant of the program, like [`crate::texts`].
+fn page_texts() -> &'static HashMap<String, String> {
+    static PARSED: OnceLock<HashMap<String, String>> = OnceLock::new();
+    PARSED.get_or_init(|| texts::parse(PAGE_TEXTS))
+}
+
+/// The start file; its text markers are filled from the page catalog when a site is put together.
+const START_PAGE: &[u8] = bytes!("index.html");
+
+/// Files of every template (besides the start file).
 static SHARED: &[(&str, &[u8])] = &[
-    ("index.html", bytes!("index.html")),
     ("base.css", bytes!("base.css")),
     ("bridge.js", bytes!("bridge.js")),
+    (
+        "texts.js",
+        concat!(
+            "export default Object.freeze(",
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/templates/texts/en.json")),
+            ");\n"
+        )
+        .as_bytes(),
+    ),
     ("login.js", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sdk/javascript/src/login.js"))),
     ("store.js", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sdk/javascript/src/store.js"))),
 ];
@@ -130,33 +155,26 @@ static TEMPLATES: &[Embedded] = &[
 pub struct Design {
     /// Its id (the value of `design` in a request).
     pub id: &'static str,
-    /// Its name in the dialog.
-    pub name: &'static str,
     css: &'static [u8],
     preview: [&'static str; 4],
 }
 
 /// The built-in designs; the first is the default.
 pub static DESIGNS: &[Design] = &[
-    Design {
-        id: "hell",
-        name: "Hell",
-        css: bytes!("designs/hell.css"),
-        preview: ["#f4f6fa", "#ffffff", "#1a2233", "#2563eb"],
-    },
-    Design {
-        id: "dunkel",
-        name: "Dunkel",
-        css: bytes!("designs/dunkel.css"),
-        preview: ["#0f141d", "#18202c", "#e8edf5", "#5b9cff"],
-    },
-    Design {
-        id: "bunt",
-        name: "Bunt",
-        css: bytes!("designs/bunt.css"),
-        preview: ["#fff4e8", "#ffffff", "#2b1b3d", "#e4407b"],
-    },
+    Design { id: "hell", css: bytes!("designs/hell.css"), preview: ["#f4f6fa", "#ffffff", "#1a2233", "#2563eb"] },
+    Design { id: "dunkel", css: bytes!("designs/dunkel.css"), preview: ["#0f141d", "#18202c", "#e8edf5", "#5b9cff"] },
+    Design { id: "bunt", css: bytes!("designs/bunt.css"), preview: ["#fff4e8", "#ffffff", "#2b1b3d", "#e4407b"] },
 ];
+
+/// The name of a design in the dialog.
+fn design_name(id: &'static str) -> &'static str {
+    match id {
+        "hell" => texts::t("design.light"),
+        "dunkel" => texts::t("design.dark"),
+        "bunt" => texts::t("design.colourful"),
+        _ => id,
+    }
+}
 
 /// Settings by field key.
 pub type Settings = Map<String, Value>;
@@ -329,7 +347,7 @@ impl Spec {
     pub fn check(&self, input: &Map<String, Value>) -> Result<(Settings, Settings), String> {
         if let Some(unknown) = input.keys().find(|key| !self.fields.iter().any(|field| &field.key == *key)) {
             let shown: String = unknown.chars().filter(|c| !c.is_control()).take(32).collect();
-            return Err(format!("Unbekannte Einstellung: {shown}"));
+            return Err(texts::fill("template.unknown_setting", &[("shown", &shown.to_string())]));
         }
         let (mut raw, mut config) = (Map::new(), Map::new());
         for field in &self.fields {
@@ -431,17 +449,24 @@ impl Field {
             match value {
                 None => Ok(String::new()),
                 Some(Value::String(text)) => Ok(text.clone()),
-                Some(_) => Err(format!("{label}: ein Text")),
+                Some(_) => Err(texts::fill("template.need_text", &[("label", &label.to_string())])),
             }
         };
         let needed = |empty: bool| -> Result<(), String> {
-            if empty && self.required { Err(format!("{label}: bitte ausfüllen")) } else { Ok(()) }
+            if empty && self.required {
+                Err(texts::fill("template.required", &[("label", &label.to_string())]))
+            } else {
+                Ok(())
+            }
         };
         match &self.kind {
             Kind::Text { max } => {
                 let text = text_of(value)?.trim().to_owned();
                 if chars(&text) > *max || text.chars().any(char::is_control) {
-                    return Err(format!("{label}: höchstens {max} Zeichen, eine Zeile"));
+                    return Err(texts::fill(
+                        "template.text_size",
+                        &[("label", &label.to_string()), ("max", &max.to_string())],
+                    ));
                 }
                 needed(text.is_empty())?;
                 Ok((json!(text), json!(text)))
@@ -452,7 +477,14 @@ impl Field {
                     || text.lines().count() > MAX_AREA_LINES
                     || text.chars().any(|c| c.is_control() && c != '\n')
                 {
-                    return Err(format!("{label}: höchstens {max} Zeichen und {MAX_AREA_LINES} Zeilen"));
+                    return Err(texts::fill(
+                        "template.area_size",
+                        &[
+                            ("label", &label.to_string()),
+                            ("max", &max.to_string()),
+                            ("lines", &MAX_AREA_LINES.to_string()),
+                        ],
+                    ));
                 }
                 needed(text.is_empty())?;
                 Ok((json!(text), json!(text)))
@@ -462,35 +494,52 @@ impl Field {
                     None => Vec::new(),
                     Some(Value::String(text)) => {
                         if chars(text) > (line_max + 2) * max + 1000 {
-                            return Err(format!("{label}: zu lang"));
+                            return Err(texts::fill("template.too_long", &[("label", &label.to_string())]));
                         }
                         text.lines().map(|line| line.trim().to_owned()).filter(|line| !line.is_empty()).collect()
                     }
                     Some(Value::Array(items)) if items.len() <= *max * 2 => items
                         .iter()
-                        .map(|item| item.as_str().map(|line| line.trim().to_owned()).ok_or(format!("{label}: Zeilen")))
+                        .map(|item| {
+                            item.as_str()
+                                .map(|line| line.trim().to_owned())
+                                .ok_or(texts::fill("template.need_lines", &[("label", &label.to_string())]))
+                        })
                         .collect::<Result<Vec<_>, _>>()?
                         .into_iter()
                         .filter(|line| !line.is_empty())
                         .collect(),
-                    Some(_) => return Err(format!("{label}: Zeilen")),
+                    Some(_) => return Err(texts::fill("template.need_lines", &[("label", &label.to_string())])),
                 };
                 needed(lines.is_empty())?;
                 if lines.len() > *max || (!lines.is_empty() && lines.len() < *min) {
-                    return Err(format!("{label}: {min}-{max} Zeilen"));
+                    return Err(texts::fill(
+                        "template.line_count",
+                        &[("label", &label.to_string()), ("min", &min.to_string()), ("max", &max.to_string())],
+                    ));
                 }
                 let mut values = Vec::new();
                 for (index, text) in lines.iter().enumerate() {
                     let nr = index + 1;
                     if chars(text) > *line_max || text.chars().any(char::is_control) {
-                        return Err(format!("{label}, Zeile {nr}: höchstens {line_max} Zeichen"));
+                        return Err(texts::fill(
+                            "template.line_size",
+                            &[
+                                ("label", &label.to_string()),
+                                ("nr", &nr.to_string()),
+                                ("line_max", &line_max.to_string()),
+                            ],
+                        ));
                     }
                     values.push(match line {
                         Line::Text => json!(text),
                         Line::Link => {
                             let (title, url) = text.rsplit_once(char::is_whitespace).unwrap_or(("", text));
                             if !link_ok(url) {
-                                return Err(format!("{label}, Zeile {nr}: am Ende eine Adresse mit https://"));
+                                return Err(texts::fill(
+                                    "template.line_link",
+                                    &[("label", &label.to_string()), ("nr", &nr.to_string())],
+                                ));
                             }
                             json!({"title": title.trim(), "url": url})
                         }
@@ -504,8 +553,9 @@ impl Field {
                                 _ => (None, rest),
                             };
                             if !date_ok(date) || title.is_empty() {
-                                return Err(format!(
-                                    "{label}, Zeile {nr}: „JJJJ-MM-TT Titel“ (Uhrzeit HH:MM optional)"
+                                return Err(texts::fill(
+                                    "template.line_date",
+                                    &[("label", &label.to_string()), ("nr", &nr.to_string())],
                                 ));
                             }
                             json!({"date": date, "time": time, "title": title})
@@ -514,7 +564,10 @@ impl Field {
                             let mut parts: Vec<String> =
                                 text.splitn(*count, '|').map(|part| part.trim().to_owned()).collect();
                             if parts.first().is_none_or(String::is_empty) {
-                                return Err(format!("{label}, Zeile {nr}: vorne etwas vor dem ersten „|“"));
+                                return Err(texts::fill(
+                                    "template.line_parts",
+                                    &[("label", &label.to_string()), ("nr", &nr.to_string())],
+                                ));
                             }
                             parts.resize(*count, String::new());
                             json!(parts)
@@ -530,19 +583,19 @@ impl Field {
                     return Ok((json!(""), json!("")));
                 }
                 if !options.iter().any(|(option, _)| *option == text) {
-                    return Err(format!("{label}: eine der Möglichkeiten"));
+                    return Err(texts::fill("template.choice", &[("label", &label.to_string())]));
                 }
                 Ok((json!(text), json!(text)))
             }
             Kind::Switch => match value {
                 None => Ok((json!(false), json!(false))),
                 Some(Value::Bool(on)) => Ok((json!(on), json!(on))),
-                Some(_) => Err(format!("{label}: an oder aus")),
+                Some(_) => Err(texts::fill("template.switch", &[("label", &label.to_string())])),
             },
             Kind::Date => {
                 let text = text_of(value)?.trim().to_owned();
                 if !text.is_empty() && !date_ok(&text) {
-                    return Err(format!("{label}: ein Datum JJJJ-MM-TT"));
+                    return Err(texts::fill("template.date", &[("label", &label.to_string())]));
                 }
                 needed(text.is_empty())?;
                 Ok((json!(text), json!(text)))
@@ -550,7 +603,7 @@ impl Field {
             Kind::Time => {
                 let text = text_of(value)?.trim().to_owned();
                 if !text.is_empty() && !time_ok(&text) {
-                    return Err(format!("{label}: eine Uhrzeit HH:MM"));
+                    return Err(texts::fill("template.time", &[("label", &label.to_string())]));
                 }
                 needed(text.is_empty())?;
                 Ok((json!(text), json!(text)))
@@ -558,7 +611,7 @@ impl Field {
             Kind::Link => {
                 let text = text_of(value)?.trim().to_owned();
                 if !text.is_empty() && !link_ok(&text) {
-                    return Err(format!("{label}: eine Adresse mit https://"));
+                    return Err(texts::fill("template.link", &[("label", &label.to_string())]));
                 }
                 needed(text.is_empty())?;
                 Ok((json!(text), json!(text)))
@@ -588,19 +641,21 @@ pub fn list() -> Value {
             }))
         })
         .collect();
-    let designs: Vec<Value> =
-        DESIGNS.iter().map(|design| json!({"id": design.id, "name": design.name, "preview": design.preview})).collect();
+    let designs: Vec<Value> = DESIGNS
+        .iter()
+        .map(|design| json!({"id": design.id, "name": design_name(design.id), "preview": design.preview}))
+        .collect();
     json!({"templates": templates, "designs": designs})
 }
 
 /// The files of a site from a template: shared files, the template's, `design.css`, `config.json`, maybe
 /// `server.records`.
 pub fn site_files(template: &str, design: &str, config: &Map<String, Value>) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let embedded = embedded(template).ok_or("Diese Vorlage gibt es nicht.")?;
+    let embedded = embedded(template).ok_or(texts::t("template.unknown"))?;
     let spec = Spec::parse(embedded.spec)?;
-    let design = DESIGNS.iter().find(|candidate| candidate.id == design).ok_or("Dieses Design gibt es nicht.")?;
-    let mut files: Vec<(String, Vec<u8>)> =
-        SHARED.iter().chain(embedded.files.iter()).map(|(path, bytes)| ((*path).to_owned(), bytes.to_vec())).collect();
+    let design = DESIGNS.iter().find(|candidate| candidate.id == design).ok_or(texts::t("template.unknown_design"))?;
+    let mut files: Vec<(String, Vec<u8>)> = vec![(START.to_owned(), texts::html_from(START_PAGE, page_texts()))];
+    files.extend(SHARED.iter().chain(embedded.files.iter()).map(|(path, bytes)| ((*path).to_owned(), bytes.to_vec())));
     files.push(("design.css".into(), design.css.to_vec()));
     let config = json!({"template": template, "settings": config});
     files.push(("config.json".into(), serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?));
@@ -699,11 +754,11 @@ fn sweep_builds(dir: &Path, min_age: std::time::Duration) {
 fn build(dir: &Path, files: &[(String, Vec<u8>)]) -> Result<PathBuf, String> {
     sweep_builds(dir, LEFTOVER_AGE);
     let folder = dir.join(TEMPLATES_DIR).join(format!("build-{}", random_hex()));
-    std::fs::create_dir_all(&folder).map_err(|e| format!("Ordner für die Vorlage: {e}"))?;
+    std::fs::create_dir_all(&folder).map_err(|e| texts::fill("template.folder", &[("error", &e.to_string())]))?;
     for (path, bytes) in files {
         if let Err(error) = std::fs::write(folder.join(path), bytes) {
             let _ = std::fs::remove_dir_all(&folder);
-            return Err(format!("Vorlage schreiben: {error}"));
+            return Err(texts::fill("template.write", &[("error", &error.to_string())]));
         }
     }
     Ok(folder)
@@ -725,16 +780,18 @@ fn text<'a>(body: &'a Map<String, Value>, name: &str) -> &'a str {
 /// "address"?}`: a new website from a template - or, with `app`, a new version with new settings ("Bearbeiten").
 pub async fn publish(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let template = text(body, "template").trim();
-    let spec = spec(template).ok_or("Diese Vorlage gibt es nicht.")?;
+    let spec = spec(template).ok_or(texts::t("template.unknown"))?;
     let input = match body.get("settings") {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(settings)) => settings.clone(),
-        Some(_) => return Err("Einstellungen: ein Objekt".into()),
+        Some(_) => return Err(texts::t("template.settings_object").into()),
     };
     let (raw, config) = spec.check(&input)?;
     let design = match text(body, "design").trim() {
         "" => DESIGNS[0].id,
-        design => DESIGNS.iter().find(|candidate| candidate.id == design).ok_or("Dieses Design gibt es nicht.")?.id,
+        design => {
+            DESIGNS.iter().find(|candidate| candidate.id == design).ok_or(texts::t("template.unknown_design"))?.id
+        }
     };
     let mut request = body.clone();
     if text(body, "app").trim().is_empty() && text(body, "name").trim().is_empty() {
@@ -765,7 +822,7 @@ pub async fn publish(app: &App, id: &str, body: &Map<String, Value>) -> Result<V
     let cleanup = folder.clone();
     let _ = tokio::task::spawn_blocking(move || remove_build(&cleanup)).await;
     let mut done = result?;
-    let app_id = done["app"].as_str().and_then(|raw| Id::parse(raw).ok()).ok_or("keine App-ID")?;
+    let app_id = done["app"].as_str().and_then(|raw| Id::parse(raw).ok()).ok_or(texts::t("site.no_app_id"))?;
     let saved = json!({
         "template": template, "design": design, "settings": raw, "name": request.get("name"),
         "saved": crate::now_ms(),
@@ -781,20 +838,16 @@ pub async fn publish(app: &App, id: &str, body: &Map<String, Value>) -> Result<V
 pub async fn load(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     let dir = app.node_dir(&entry);
-    let app_id = Id::parse(text(body, "app").trim()).map_err(|_| "keine App-ID".to_owned())?;
+    let app_id = Id::parse(text(body, "app").trim()).map_err(|_| texts::t("site.no_app_id").to_owned())?;
     tokio::task::spawn_blocking(move || saved(&dir, &app_id))
         .await
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "Für diese App ist keine Vorlage gespeichert.".to_owned())
+        .ok_or_else(|| texts::t("template.not_saved").to_owned())
 }
 
-/// An error of the node's moderation path in German.
+/// An error of the node's moderation path, in words.
 fn moderation_error(error: String) -> String {
-    if error.contains("NOT_FOUND") {
-        "Diese Website hat auf deinem Owner-Knoten keine Einträge (sie läuft dort nicht oder ohne Einträge).".into()
-    } else {
-        error
-    }
+    if error.contains("NOT_FOUND") { texts::t("template.no_entries").into() } else { error }
 }
 
 /// `POST /api/nodes/<id>/site-entries` `{"app","before"?}`: the newest entries of a website with entries hosted by
@@ -802,10 +855,10 @@ fn moderation_error(error: String) -> String {
 pub async fn entries(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     let admin = crate::ops::admin_client(app, &entry)?;
-    let app_id = Id::parse(text(body, "app").trim()).map_err(|_| "keine App-ID".to_owned())?;
+    let app_id = Id::parse(text(body, "app").trim()).map_err(|_| texts::t("site.no_app_id").to_owned())?;
     let before = match body.get("before") {
         None | Some(Value::Null) => None,
-        Some(value) => Some(value.as_i64().ok_or("before: eine Zeit")?),
+        Some(value) => Some(value.as_i64().ok_or(texts::t("template.before"))?),
     };
     crate::ops::patient(|| admin.app_entries(&app_id, before)).await.map_err(moderation_error)
 }
@@ -814,7 +867,7 @@ pub async fn entries(app: &App, id: &str, body: &Map<String, Value>) -> Result<V
 pub async fn remove_entry(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     let admin = crate::ops::admin_client(app, &entry)?;
-    let app_id = Id::parse(text(body, "app").trim()).map_err(|_| "keine App-ID".to_owned())?;
+    let app_id = Id::parse(text(body, "app").trim()).map_err(|_| texts::t("site.no_app_id").to_owned())?;
     let (collection, entry_id) = (text(body, "c"), text(body, "id"));
     crate::ops::patient(|| admin.app_entry_remove(&app_id, collection, entry_id)).await.map_err(moderation_error)?;
     Ok(json!({"ok": true}))
@@ -846,6 +899,7 @@ mod tests {
                     "bridge.js",
                     "login.js",
                     "store.js",
+                    "texts.js",
                     "base.css",
                     "design.css",
                     "config.json",
@@ -853,6 +907,20 @@ mod tests {
                     assert!(names.contains(&needed), "{}: {needed}", template.id);
                 }
                 assert_eq!(names.contains(&"server.records"), spec.records, "{}", template.id);
+                // Every module a script imports is in the site; the start page has its texts filled in.
+                for (name, bytes) in &files {
+                    let code = String::from_utf8_lossy(bytes);
+                    for (at, _) in code.match_indices("from './") {
+                        let module = code[at + 8..].split('\'').next().unwrap_or_default();
+                        assert!(names.contains(&module), "{}/{name}: imports {module}", template.id);
+                    }
+                    if name == START {
+                        assert!(
+                            !code.contains("{{") && code.contains("lang=\"en\"") && code.contains("Loading"),
+                            "{code}"
+                        );
+                    }
+                }
                 for name in &names {
                     bridge_core::app::check_path(name).map_err(|e| format!("{name}: {e}"))?;
                 }
@@ -933,30 +1001,30 @@ mod tests {
         let countdown = spec("countdown").ok_or("no countdown")?;
         let faq = spec("faq").ok_or("no faq")?;
         let cases = [
-            (&card, json!({"name": "x", "admin": true}), "Unbekannte Einstellung"),
-            (&card, json!({"name": ""}), "bitte ausfüllen"),
-            (&card, json!({"name": 5}), "ein Text"),
-            (&card, json!({"name": "x".repeat(61)}), "höchstens 60"),
-            (&card, json!({"name": "a\nb"}), "eine Zeile"),
-            (&card, json!({"text": "a\u{0}b"}), "höchstens"),
+            (&card, json!({"name": "x", "admin": true}), "Unknown setting"),
+            (&card, json!({"name": ""}), "please fill in"),
+            (&card, json!({"name": 5}), "a text"),
+            (&card, json!({"name": "x".repeat(61)}), "at most 60"),
+            (&card, json!({"name": "a\nb"}), "one line"),
+            (&card, json!({"text": "a\u{0}b"}), "at most"),
             (&card, json!({"links": "Böse javascript:alert(1)"}), "https://"),
             (&card, json!({"links": "Böse http://example.org"}), "https://"),
             (&card, json!({"links": "x https://a\"onmouseover=alert(1)"}), "https://"),
             (&card, json!({"links": "x https:///pfad"}), "https://"),
-            (&card, json!({"links": {"a": 1}}), "Zeilen"),
-            (&card, json!({"links": [1, 2]}), "Zeilen"),
-            (&card, json!({"links": "x https://a.b\n".repeat(13)}), "Zeilen"),
-            (&poll, json!({"answers": "Nur eine"}), "2-8 Zeilen"),
-            (&poll, json!({"answers": ""}), "bitte ausfüllen"),
-            (&poll, json!({"answers": "x".repeat(101) + "\nb"}), "höchstens 100"),
-            (&dates, json!({"dates": "2026-02-30 Gibt es nicht"}), "JJJJ-MM-TT"),
-            (&dates, json!({"dates": "2026-12-24"}), "JJJJ-MM-TT"),
-            (&dates, json!({"dates": "24.12.2026 Weihnachten"}), "JJJJ-MM-TT"),
-            (&dates, json!({"dates": "2026-12-24 18:00"}), "JJJJ-MM-TT"),
-            (&book, json!({"login_only": "ja"}), "an oder aus"),
+            (&card, json!({"links": {"a": 1}}), "lines"),
+            (&card, json!({"links": [1, 2]}), "lines"),
+            (&card, json!({"links": "x https://a.b\n".repeat(13)}), "lines"),
+            (&poll, json!({"answers": "Nur eine"}), "2-8 lines"),
+            (&poll, json!({"answers": ""}), "please fill in"),
+            (&poll, json!({"answers": "x".repeat(101) + "\nb"}), "at most 100"),
+            (&dates, json!({"dates": "2026-02-30 Gibt es nicht"}), "YYYY-MM-DD"),
+            (&dates, json!({"dates": "2026-12-24"}), "YYYY-MM-DD"),
+            (&dates, json!({"dates": "24.12.2026 Weihnachten"}), "YYYY-MM-DD"),
+            (&dates, json!({"dates": "2026-12-24 18:00"}), "YYYY-MM-DD"),
+            (&book, json!({"login_only": "ja"}), "on or off"),
             (&countdown, json!({"time": "25:00"}), "HH:MM"),
-            (&faq, json!({"questions": "| Antwort ohne Frage"}), "vor dem ersten"),
-            (&countdown, json!({"date": ""}), "bitte ausfüllen"),
+            (&faq, json!({"questions": "| Antwort ohne Frage"}), "before the first"),
+            (&countdown, json!({"date": ""}), "please fill in"),
         ];
         for (spec, input, expected) in cases {
             let error = spec.check(&object(input.clone())).err().ok_or(format!("accepted: {input}"))?;
@@ -1063,7 +1131,7 @@ mod tests {
         let written: Value =
             serde_json::from_slice(&std::fs::read(folder.join("config.json")).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
-        assert_eq!(written["settings"]["answers"], json!(["Freitag", "Samstag", "Sonntag"]));
+        assert_eq!(written["settings"]["answers"], json!(["Friday", "Saturday", "Sunday"]));
         assert!(site_files("gibtsnicht", "hell", &config).is_err());
         assert!(site_files("umfrage", "neon", &config).is_err());
         Ok(())

@@ -1,11 +1,10 @@
 {
-  "name": "Pinnwand",
-  "description": "Kurze Zettel an einer bunten Wand – für Grüße, Tipps und Ankündigungen.",
+  "name": "Pin board",
+  "description": "Short notes on a colourful wall – for greetings, tips and announcements.",
   "records": true,
   "fields": [
-    {"key": "title", "label": "Titel", "type": "text", "max": 80, "required": true, "default": "Unsere Pinnwand"},
+    {"key": "title", "label": "Title", "type": "text", "max": 80, "required": true, "default": "Our pin board"},
     {"key": "text", "label": "Text", "type": "area", "max": 1000},
-    {"key": "login_only", "label": "Nur mit Bridge Login anpinnen", "type": "switch", "default": true,
-     "hint": "Aus: jeder kann Zettel anpinnen – auch Fremde, wenn die Website öffentlich ist."}
+    {"key": "login_only", "label": "Pin notes only with Bridge Login", "type": "switch", "default": true, "hint": "Off: anyone can pin notes – also strangers if the website is public."}
   ]
 }

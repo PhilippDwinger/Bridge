@@ -8,7 +8,7 @@ dashboard, searched in the browser and opened as shop.<short name> (in an iframe
 the own node), reported - and the report is done in the owner dashboard. Names, descriptions and report texts with
 HTML in them must show as text. On the way: screenshots (deviceScaleFactor 1) and checks that the design takes hold
 (fonts loaded, colors from the tokens, no buttons without a design class, no errors in the console). The texts of
-BridgeControll are English (ADR 0034); template pages, gate pages and Bridge 3 still speak German.
+BridgeControll and of the template pages are English (ADR 0034); gate pages and Bridge 3 still speak German.
 
 Call:  python3 apps/bridgecontroll/tests/ui/smoke.py [--exe target/debug/bridgecontroll]
                [--node-exe target/debug/bridge-node] [--shots <folder>]
@@ -473,7 +473,7 @@ def main():
             other.wait_for_selector("h1:has-text('Hallo von der Testseite')", timeout=30000)
             other.close()
 
-            # "Website aus Vorlage" (docs/13): a guest book from a few fields and a design - no folder, no code.
+            # "Website from a template" (docs/13): a guest book from a few fields and a design - no folder, no code.
             def from_template(template, fill):
                 page.goto(base + "/" + owner_hash)
                 page.wait_for_selector("button:has-text('Website from a template')")
@@ -494,7 +494,7 @@ def main():
                 page.fill("#tpl-title", "Gästebuch der Testseite")
                 page.fill("#tpl-welcome", "Schön, dass ihr da seid!\nSchreibt uns einen Gruß.")
                 page.click("label.b-switch:has(#tpl-login_only)")
-                page.click("label.bc-design:has-text('Bunt')")
+                page.click("label.bc-design:has-text('Colourful')")
                 page.fill("#tpl-name", "Unser Gästebuch")
                 assert page.input_value("#tpl-address") == "unser-gastebuch", page.input_value("#tpl-address")
                 shot("43-vorlage-einstellen", dialog=True)
@@ -504,21 +504,21 @@ def main():
 
             def site_page(url):
                 view_page = browser.new_page(viewport={"width": 900, "height": 760})
-                view_page.on("pageerror", lambda e: console.append(f"pageerror (Vorlage): {e}"))
+                view_page.on("pageerror", lambda e: console.append(f"pageerror (template): {e}"))
                 view_page.goto(url)
                 return view_page
 
             guest = site_page(book)
             guest.wait_for_selector("h1:has-text('Gästebuch der Testseite')", timeout=30000)
-            guest.wait_for_selector("input[placeholder='Dein Name']", timeout=15000)
-            guest.fill("input[placeholder='Dein Name']", "Ben")
+            guest.wait_for_selector("input[placeholder='Your name']", timeout=15000)
+            guest.fill("input[placeholder='Your name']", "Ben")
             guest.fill("textarea", "Hallo aus dem Rauchtest!")
-            guest.click("button:has-text('Eintragen')")
+            guest.click("button:has-text('Post')")
             guest.wait_for_selector("li:has-text('Hallo aus dem Rauchtest!')", timeout=15000)
             guest.wait_for_timeout(300)
             guest.screenshot(path=os.path.join(args.shots, "44-vorlage-gaestebuch.png"), full_page=True)
             guest.close()
-            # Bearbeiten: the saved settings come back; a new version keeps the entries.
+            # Edit: the saved settings come back; a new version keeps the entries.
             page.click(".srv:has-text('Unser Gästebuch') button:has-text('Edit')")
             page.wait_for_selector(".b-form #tpl-title")
             assert page.input_value("#tpl-title") == "Gästebuch der Testseite", page.input_value("#tpl-title")
@@ -532,7 +532,7 @@ def main():
             deadline = time.time() + 30
             while not guest.locator("h1:has-text('Version 2')").count():
                 if time.time() > deadline:
-                    raise AssertionError("Version 2 der Vorlage nicht da")
+                    raise AssertionError("version 2 of the template is not there")
                 guest.wait_for_timeout(500)
                 guest.reload()
             guest.wait_for_selector("li:has-text('Hallo aus dem Rauchtest!')", timeout=15000)
@@ -547,11 +547,11 @@ def main():
             page.click(".b-dialog button:has-text('Done')")
             # A poll and dates: without a login the page says how to log in.
             def fill_poll():
-                page.click("label.bc-design:has-text('Dunkel')")
+                page.click("label.bc-design:has-text('Dark')")
                 page.fill("#tpl-name", "Unsere Umfrage")
 
             poll = site_page(from_template("umfrage", fill_poll))
-            poll.wait_for_selector("text=Zum Abstimmen bitte mit Bridge anmelden – öffne die Seite", timeout=30000)
+            poll.wait_for_selector("text=To vote, please log in with Bridge – open the page", timeout=30000)
             poll.screenshot(path=os.path.join(args.shots, "46-vorlage-umfrage.png"), full_page=True)
             poll.close()
 
@@ -559,20 +559,20 @@ def main():
                 page.fill("#tpl-name", "Unsere Termine")
 
             dates = site_page(from_template("termine", fill_dates))
-            dates.wait_for_selector("h2:has-text('Spieleabend')", timeout=30000)
+            dates.wait_for_selector("h2:has-text('Games night')", timeout=30000)
             dates.screenshot(path=os.path.join(args.shots, "47-vorlage-termine.png"), full_page=True)
             dates.close()
             # The other templates render without script errors (defaults only).
             for number, template, name, ready in (
-                    (48, "anmeldung", "Sommerfest", "text=Noch niemand angemeldet"),
-                    (49, "ideen", "Ideen", "text=Noch keine Ideen"),
-                    (50, "countdown", "Countdown", "text=Sekunden"),
-                    (51, "rezept", "Apfelkuchen", "text=Bei 180 °C 45 Minuten backen."),
-                    (52, "wunschliste", "Wunschliste", "text=Ein gutes Buch"),
-                    (53, "pinnwand", "Pinnwand", "text=Noch keine Zettel."),
-                    (54, "faq", "Fragen", "summary:has-text('Was kostet das?')"),
-                    (55, "speisekarte", "Karte", "text=Apfelkuchen"),
-                    (56, "infoseite", "Verein", "text=Wann wir uns treffen")):
+                    (48, "anmeldung", "Sommerfest", "text=Nobody has signed up yet"),
+                    (49, "ideen", "Ideen", "text=No ideas yet"),
+                    (50, "countdown", "Countdown", "text=Seconds"),
+                    (51, "rezept", "Apfelkuchen", "text=Bake at 180 °C for 45 minutes."),
+                    (52, "wunschliste", "Wunschliste", "text=A good book"),
+                    (53, "pinnwand", "Pinnwand", "text=No notes yet."),
+                    (54, "faq", "Fragen", "summary:has-text('What does it cost?')"),
+                    (55, "speisekarte", "Karte", "text=Apple cake"),
+                    (56, "infoseite", "Verein", "text=When we meet")):
                 def fill_name(name=name):
                     page.fill("#tpl-name", name)
                 other = site_page(from_template(template, fill_name))

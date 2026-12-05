@@ -1,6 +1,6 @@
 //! "Website aus Vorlage" end to end (docs/13, ADR 0031) - the owner node a real process of this program: the list of
 //! templates → a guest book with settings and a design, served with `config.json` and the built-in `records` → an
-//! entry → "Bearbeiten" (new settings, version 2, same app) → Löschen forgets the settings. And the refusals: bad
+//! entry → "Edit" (new settings, version 2, same app) → "Delete" forgets the settings. And the refusals: bad
 //! settings, unknown templates and designs change nothing in the network.
 
 mod common;
@@ -61,6 +61,7 @@ async fn a_guest_book_from_a_template() -> TestResult {
     assert_eq!(book["records"], true);
     assert_eq!(book["fields"][0]["key"], "title");
     assert_eq!(listed["designs"].as_array().map(Vec::len), Some(3));
+    assert_eq!((book["name"].clone(), listed["designs"][2]["name"].clone()), (json!("Guest book"), json!("Colourful")));
 
     // Publish: settings checked, a design, an address.
     let publish = format!("/api/nodes/{owner}/template-publish");
@@ -84,12 +85,16 @@ async fn a_guest_book_from_a_template() -> TestResult {
     })
     .await?;
     assert!(page.contains("app.js") && page.contains("design.css"), "{page}");
+    // English texts (ADR 0034): the start page filled in, the page catalog as a module.
+    assert!(page.contains("lang=\"en\"") && page.contains("Loading") && !page.contains("{{"), "{page}");
+    let (_, texts) = get_page(&format!("{view}texts.js")).await?;
+    assert!(texts.starts_with("export default Object.freeze({") && texts.contains("\"Made with Bridge\""), "{texts}");
     let (_, config) = get_page(&format!("{view}config.json")).await?;
     let config: Value = serde_json::from_str(&config).map_err(|e| e.to_string())?;
     assert_eq!(config["settings"]["title"], "Hallo Freunde");
     assert_eq!(config["settings"]["login_only"], false);
     let (_, css) = get_page(&format!("{view}design.css")).await?;
-    assert!(css.contains("#e4407b"), "the design „Bunt“");
+    assert!(css.contains("#e4407b"), "the design \"bunt\"");
     let (_, login) = get_page(&format!("{view}login.js")).await?;
     assert!(login.contains("export function bridgeLogin"));
     let (_, store) = get_page(&format!("{view}store.js")).await?;
@@ -153,7 +158,7 @@ async fn a_guest_book_from_a_template() -> TestResult {
     let (_, dash) = app.get(&format!("/api/nodes/{owner}/dashboard")).await?;
     assert_eq!(dash["app_keys"][0]["records"], true);
 
-    // Löschen forgets the settings.
+    // "Delete" forgets the settings.
     app.ok(&format!("/api/nodes/{owner}/site-delete"), &json!({"app": app_id})).await?;
     assert!(!owner_dir.join("templates").join(format!("{app_id}.json")).exists());
     let (status, _) = app.post(&format!("/api/nodes/{owner}/template-load"), &json!({"app": app_id})).await?;
@@ -174,14 +179,14 @@ async fn bad_template_requests_change_nothing() -> TestResult {
     .await?;
     let publish = format!("/api/nodes/{owner}/template-publish");
     for (body, why) in [
-        (json!({"template": "gibtsnicht"}), "Vorlage"),
-        (json!({"template": "../gaestebuch"}), "Vorlage"),
-        (json!({"template": "gaestebuch", "design": "neon"}), "Design"),
-        (json!({"template": "gaestebuch", "settings": {"script": "<b>"}}), "Unbekannte Einstellung"),
-        (json!({"template": "gaestebuch", "settings": "title"}), "Einstellungen"),
-        (json!({"template": "gaestebuch", "settings": {"title": ""}}), "bitte ausfüllen"),
+        (json!({"template": "gibtsnicht"}), "template"),
+        (json!({"template": "../gaestebuch"}), "template"),
+        (json!({"template": "gaestebuch", "design": "neon"}), "design"),
+        (json!({"template": "gaestebuch", "settings": {"script": "<b>"}}), "Unknown setting"),
+        (json!({"template": "gaestebuch", "settings": "title"}), "Settings"),
+        (json!({"template": "gaestebuch", "settings": {"title": ""}}), "please fill in"),
         (json!({"template": "visitenkarte", "settings": {"links": "x javascript:alert(1)"}}), "https://"),
-        (json!({"template": "umfrage", "settings": {"answers": "nur eine"}}), "Zeilen"),
+        (json!({"template": "umfrage", "settings": {"answers": "nur eine"}}), "lines"),
         (json!({"template": "gaestebuch", "address": "Buch!"}), "Address"),
         (json!({"template": "gaestebuch", "app": "kaputt"}), "app ID"),
     ] {

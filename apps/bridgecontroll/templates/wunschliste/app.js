@@ -1,9 +1,9 @@
-// Template „Wunschliste“ (docs/13 §5): one vote per Bridge user and wish in `vote-w<tag of the wish>`
+// Template "Wish list" (`wunschliste`, docs/13 §5): one vote per Bridge user and wish in `vote-w<tag of the wish>`
 // ("ja" = I give it, "nein" = taken back; the newest counts). A wish is taken when somebody says "ja".
-import { connect, el, footer, link, loginHint, loginLine, page, problem, settings, tag } from './bridge.js';
+import { connect, el, footer, link, loginHint, loginLine, page, problem, settings, t, tag } from './bridge.js';
 
 const s = await settings();
-document.title = s.title || 'Wunschliste';
+document.title = s.title || t('wishlist.title');
 const wishes = (Array.isArray(s.wishes) ? s.wishes : []).map(([wish, url]) => ({ wish, url, c: 'vote-w' + tag(wish) }));
 const main = page();
 const status = el('div');
@@ -24,17 +24,17 @@ function row(item, count) {
   const card = el('li', taken && !mine ? 'b-card b-past' : 'b-card');
   const top = el('div', 'b-row b-row--between', null, el('h2', '', item.wish));
   card.append(top);
-  if (item.url && /^https:\/\//.test(item.url)) card.append(link(item.url, 'Ansehen'));
+  if (item.url && /^https:\/\//.test(item.url)) card.append(link(item.url, t('wishlist.view')));
   else if (item.url) card.append(el('p', 'b-muted', item.url));
   const error = el('span', 'b-error');
   if (mine) {
-    top.append(el('span', 'b-muted', 'Du schenkst das'));
+    top.append(el('span', 'b-muted', t('wishlist.yours')));
   } else if (taken) {
-    top.append(el('span', 'b-muted', 'Schon vergeben'));
+    top.append(el('span', 'b-muted', t('wishlist.taken')));
     return card;
   }
   if (!me.user) return card;
-  const button = el('button', mine ? 'b-btn b-btn--small b-btn--quiet' : 'b-btn b-btn--small', mine ? 'Doch nicht' : 'Ich schenke das');
+  const button = el('button', mine ? 'b-btn b-btn--small b-btn--quiet' : 'b-btn b-btn--small', mine ? t('page.not_after_all') : t('wishlist.give'));
   button.type = 'button';
   button.addEventListener('click', async () => {
     button.disabled = true;
@@ -66,7 +66,7 @@ async function draw() {
     }
   }
   list.replaceChildren(...wishes.map((item) => row(item, counts[item.c])));
-  if (!me.user) list.append(el('li', 'b-muted', loginHint('Abhaken')));
+  if (!me.user) list.append(el('li', 'b-muted', loginHint(t('wishlist.action'))));
 }
 
 await records.login.ready;

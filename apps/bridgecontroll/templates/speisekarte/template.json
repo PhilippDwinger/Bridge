@@ -1,13 +1,11 @@
 {
-  "name": "Speisekarte & Preise",
-  "description": "Eine Karte mit Preisen – fürs Café, den Flohmarkt oder deine Dienste.",
+  "name": "Menu & prices",
+  "description": "A menu with prices – for the café, the flea market or your services.",
   "records": false,
   "fields": [
-    {"key": "title", "label": "Titel", "type": "text", "max": 80, "required": true, "default": "Unsere Karte"},
+    {"key": "title", "label": "Title", "type": "text", "max": 80, "required": true, "default": "Our menu"},
     {"key": "text", "label": "Text", "type": "area", "max": 1000},
-    {"key": "items", "label": "Einträge", "type": "list", "line": "parts", "parts": 3, "max": 50, "line_max": 300,
-     "required": true, "hint": "Je Zeile: Name | Preis | Beschreibung. Eine Zeile ohne „|“ ist eine Überschrift.",
-     "default": ["Getränke", "Kaffee | 2,50 € | frisch gemahlen", "Kakao | 3,00 €", "Kuchen", "Apfelkuchen | 3,50 € | nach Omas Rezept"]},
-    {"key": "note", "label": "Hinweis unten", "type": "text", "max": 200, "default": "Alle Preise inklusive Mehrwertsteuer."}
+    {"key": "items", "label": "Items", "type": "list", "line": "parts", "parts": 3, "max": 50, "line_max": 300, "required": true, "hint": "One per line: name | price | description. A line without “|” is a heading.", "default": ["Drinks", "Coffee | €2.50 | freshly ground", "Cocoa | €3.00", "Cake", "Apple cake | €3.50 | from grandma’s recipe"]},
+    {"key": "note", "label": "Note at the bottom", "type": "text", "max": 200, "default": "All prices include VAT."}
   ]
 }

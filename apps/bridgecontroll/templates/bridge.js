@@ -1,13 +1,36 @@
 // Helpers shared by every template (docs/13 §2). Settings come from config.json and are only ever set as text
 // (`textContent`), never as HTML - a setting cannot change the page's code. Entries go through the built-in
-// `records` of the hosts (docs/13 §4) with the Bridge Login app token.
+// `records` of the hosts (docs/13 §4) with the Bridge Login app token. Every visible text comes from the template
+// catalog `texts.js` (templates/texts/en.json, ADR 0034) through `t()`.
 
 import { bridgeLogin, carryPass } from './login.js';
 import { pageStore } from './store.js';
+import TEXTS from './texts.js';
 
 // Links and forms to other pages of THIS site take Bridge's pass along (`#bridge=…`, docs/07 §5a), so a second page
 // still has its login and storage; links to other sites or addresses never get it.
 carryPass();
+
+/**
+ * The text of `key` from the catalog, its placeholders `{name}` filled in once (a value is never read again); the
+ * key itself if the catalog lacks it.
+ */
+export function t(key, values) {
+  if (!Object.prototype.hasOwnProperty.call(TEXTS, key)) {
+    console.error('missing text: ' + key);
+    return key;
+  }
+  const text = TEXTS[key];
+  if (!values) return text;
+  return text.replace(/\{([a-z_]{1,32})\}/g, (whole, name) =>
+    Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : whole);
+}
+
+/** A day in words (`date`: a Date), with the time when there is one (`HH:MM`). */
+export function dayText(date, time) {
+  const day = date.toLocaleDateString(t('page.locale'), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  return time ? t('page.date_time', { date: day, time }) : day;
+}
 
 /**
  * The page's own small storage (text values, per key) - the replacement for localStorage and cookies, which an app in
@@ -58,10 +81,10 @@ export function page(narrow) {
 export function when(t) {
   const date = new Date(t);
   const minutes = Math.round((Date.now() - t) / 60000);
-  if (minutes < 1) return 'gerade eben';
-  if (minutes < 60) return 'vor ' + minutes + ' Min.';
-  if (minutes < 24 * 60) return 'vor ' + Math.round(minutes / 60) + ' Std.';
-  return date.toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
+  if (minutes < 1) return t('page.just_now');
+  if (minutes < 60) return t('page.minutes_ago', { n: minutes });
+  if (minutes < 24 * 60) return t('page.hours_ago', { n: Math.round(minutes / 60) });
+  return date.toLocaleDateString(t('page.locale'), { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 /** Inside Bridge's frame (only there is a login possible). */
@@ -91,35 +114,35 @@ export function connect(onChange) {
 export function loginLine(login, user) {
   const line = el('div', 'b-login');
   if (user) {
-    line.append(el('span', '', 'Angemeldet als ' + (user.name || 'Bridge-Nutzer')));
+    line.append(el('span', '', t('page.logged_in_as', { name: user.name || t('page.bridge_user') })));
   } else if (inBridge()) {
-    const button = el('button', 'b-btn b-btn--small b-btn--quiet', 'Mit Bridge anmelden');
+    const button = el('button', 'b-btn b-btn--small b-btn--quiet', t('page.log_in'));
     button.type = 'button';
     button.addEventListener('click', () => login.ask());
     line.append(button);
   } else {
-    line.append(el('span', '', 'Anmelden geht, wenn du die Seite über ihre Bridge-Adresse öffnest.'));
+    line.append(el('span', '', t('page.login_outside')));
   }
   return line;
 }
 
-/** "Please log in to …" - with where the button is when there is one. */
+/** "To <what>, please log in …" - with where the button is when there is one (`what`: a text of the catalog). */
 export function loginHint(what) {
-  return 'Zum ' + what + ' bitte mit Bridge anmelden' + (inBridge() ? ' (oben rechts).' : ' – öffne die Seite dafür über ihre Bridge-Adresse.');
+  return inBridge() ? t('page.login_to', { what }) : t('page.login_to_outside', { what });
 }
 
-/** A short German message for an error of the hosts. */
+/** A short message for an error of the hosts. */
 export function problem(error) {
   const text = error && error.message ? error.message : String(error);
-  if (/log in/.test(text)) return 'Bitte zuerst mit Bridge anmelden.';
-  if (/too many|RATE/i.test(text)) return 'Gerade zu viel los – bitte gleich noch einmal.';
-  if (/no room/.test(text)) return 'Hier ist kein Platz mehr für neue Einträge.';
-  return 'Das hat nicht geklappt (' + text + ').';
+  if (/log in/.test(text)) return t('page.log_in_first');
+  if (/too many|RATE/i.test(text)) return t('page.busy');
+  if (/no room/.test(text)) return t('page.no_room');
+  return t('page.failed', { error: text });
 }
 
 /** The footer every template shows. */
 export function footer() {
-  return el('p', 'b-foot', 'Mit Bridge gemacht');
+  return el('p', 'b-foot', t('page.made_with'));
 }
 
 /** A short tag (8 hex characters, FNV-1a - only to tell things apart, not for security) for a collection name. */

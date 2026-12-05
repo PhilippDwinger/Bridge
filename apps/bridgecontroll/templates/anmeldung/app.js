@@ -1,17 +1,16 @@
-// Template „Anmeldung“ (docs/13 §5): one sign-up per Bridge user in `vote-anmeldung` (the newest counts, so it can be
+// Template "Sign-up" (`anmeldung`, docs/13 §5): one sign-up per Bridge user in `vote-anmeldung` (the newest counts, so it can be
 // changed or taken back): `kommt` "ja"/"nein", `personen` 1-10, `nachricht`. Everybody sees the list.
-import { connect, el, footer, loginHint, loginLine, page, problem, settings, when } from './bridge.js';
+import { connect, dayText, el, footer, loginHint, loginLine, page, problem, settings, t, when } from './bridge.js';
 
 const COLLECTION = 'vote-anmeldung';
 const s = await settings();
-document.title = s.title || 'Anmeldung';
+document.title = s.title || t('signup.title');
 const main = page();
 const status = el('div');
 const head = el('header', 'b-card', null, el('h1', '', s.title));
 if (s.date) {
   const [y, m, d] = s.date.split('-').map(Number);
-  const day = new Date(y, m - 1, d).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  head.append(el('p', 'b-muted', day + (s.time ? ', ' + s.time + ' Uhr' : '') + (s.place ? ' · ' + s.place : '')));
+  head.append(el('p', 'b-muted', dayText(new Date(y, m - 1, d), s.time) + (s.place ? ' · ' + s.place : '')));
 } else if (s.place) {
   head.append(el('p', 'b-muted', s.place));
 }
@@ -28,24 +27,24 @@ const records = connect(async () => {
 });
 
 function drawForm(mine) {
-  form.replaceChildren(el('h2', '', mine && mine.kommt === 'ja' ? 'Du bist angemeldet' : 'Anmelden'));
+  form.replaceChildren(el('h2', '', mine && mine.kommt === 'ja' ? t('signup.signed_up') : t('signup.sign_up')));
   if (!me.user) {
-    form.append(el('p', 'b-muted', loginHint('Anmelden')));
+    form.append(el('p', 'b-muted', loginHint(t('signup.action'))));
     return;
   }
   const people = el('select', 'b-input');
   for (let n = 1; n <= 10; n += 1) {
-    const option = el('option', '', n === 1 ? '1 Person' : n + ' Personen');
+    const option = el('option', '', n === 1 ? t('signup.person_one') : t('signup.persons', { n }));
     option.value = String(n);
     people.append(option);
   }
   people.value = String(mine && mine.personen ? mine.personen : 1);
   const message = el('input', 'b-input');
   message.maxLength = 300;
-  message.placeholder = 'Nachricht (optional)';
+  message.placeholder = t('signup.message_optional');
   message.value = mine && mine.nachricht ? mine.nachricht : '';
   const error = el('p', 'b-error');
-  const save = el('button', 'b-btn', mine && mine.kommt === 'ja' ? 'Ändern' : 'Ich komme');
+  const save = el('button', 'b-btn', mine && mine.kommt === 'ja' ? t('signup.change') : t('signup.coming'));
   save.type = 'button';
   const send = async (fields) => {
     save.disabled = true;
@@ -64,13 +63,13 @@ function drawForm(mine) {
   });
   const row = el('div', 'b-row', null, save);
   if (mine && mine.kommt === 'ja') {
-    const cancel = el('button', 'b-btn b-btn--quiet', 'Doch nicht');
+    const cancel = el('button', 'b-btn b-btn--quiet', t('page.not_after_all'));
     cancel.type = 'button';
     cancel.addEventListener('click', () => send({ kommt: 'nein' }));
     row.append(cancel);
   }
-  form.append(el('label', 'b-label', 'Wie viele seid ihr?'), people);
-  if (s.message) form.append(el('label', 'b-label', 'Nachricht'), message);
+  form.append(el('label', 'b-label', t('signup.how_many')), people);
+  if (s.message) form.append(el('label', 'b-label', t('signup.message')), message);
   form.append(error, row);
 }
 
@@ -92,11 +91,11 @@ async function draw() {
   const mine = me.user ? rows.find((r) => r.u === me.user) : null;
   drawForm(mine ? mine.f : null);
   const people = rows.reduce((sum, r) => sum + (Number.isInteger(r.f.personen) && r.f.personen > 0 && r.f.personen <= 10 ? r.f.personen : 1), 0);
-  summary.textContent = rows.length ? people + (people === 1 ? ' Person kommt' : ' Personen kommen') : 'Noch niemand angemeldet';
+  summary.textContent = !rows.length ? t('signup.nobody') : people === 1 ? t('page.coming_one') : t('page.coming', { n: people });
   list.replaceChildren(...rows.map((r) => {
     const n = Number.isInteger(r.f.personen) && r.f.personen > 1 ? ' (' + r.f.personen + ')' : '';
     const item = el('li', 'b-card', null,
-      el('div', 'b-row b-row--between', null, el('b', '', (r.n || 'Jemand') + n), el('span', 'b-muted', when(r.t))));
+      el('div', 'b-row b-row--between', null, el('b', '', (r.n || t('page.someone')) + n), el('span', 'b-muted', when(r.t))));
     if (s.message && r.f.nachricht) item.append(el('p', 'b-text', r.f.nachricht));
     return item;
   }));
