@@ -1,0 +1,40 @@
+/* Bridge's own safeguards (docs/14 §5.5, §6.2). The loader imports this file into the cascade layer "bridge-lock", the
+   first layer: for !important the first layer wins, so no design package can undo these rules. Only !important rules
+   belong here (a normal rule in the first layer would lose against everything). */
+
+/* The page stays visible: a hidden html or body would also hide the top layer, where the system dialogs live. */
+html, body, bc-system {
+  display: block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+  clip-path: none !important;
+  mask: none !important;
+  zoom: 1 !important;
+  position: static !important;
+  inset: auto !important;
+  pointer-events: auto !important;
+  content-visibility: visible !important;
+  contain: none !important;
+}
+
+/* Motion "Off" (docs/14 §5.5): no animation, no transition - forced. "auto" stands there only until Bridge's script
+   has set the effective value; while Windows asks for reduced motion it counts as Off. */
+:root[data-motion="off"], :root[data-motion="off"] *, :root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion="auto"], :root[data-motion="auto"] *, :root[data-motion="auto"] *::before,
+  :root[data-motion="auto"] *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Window or tab not visible (docs/14 §5.5): every animation pauses where it stands. */
+:root[data-paused], :root[data-paused] *, :root[data-paused] *::before, :root[data-paused] *::after {
+  animation-play-state: paused !important;
+}

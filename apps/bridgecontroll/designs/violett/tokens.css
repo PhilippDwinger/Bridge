@@ -1,0 +1,19 @@
+/* Violet: light, violet accent. */
+:root {
+  --bg: #F7F6FC;
+  --line: #DDD7EE;
+  --text: #1C1433;
+  --text-2: #3F355C;
+  --muted: #5F567D;
+  --accent: #6E44F0;
+  --accent-text: #5732D6;
+  --bridge-blue-50: #F0EBFE;
+  --bridge-blue-100: #E1D7FD;
+  --bridge-blue-200: #C6B4FB;
+  --bridge-blue-300: #A285F6;
+  --bridge-blue-600: #5732D6;
+  --bridge-blue-700: #4527A8;
+  --field-bg: #F3F0FC;
+  --neutral-bg: #EEEAF8;
+  --track: #E5E0F3;
+}

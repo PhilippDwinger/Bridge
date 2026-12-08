@@ -16,13 +16,13 @@
 //! `bridge-core`, `bridge-transport` (HTTP client to the local nodes) and the node program's library.
 
 pub mod api;
-pub mod appearance;
 pub mod assets;
 pub mod autostart;
 pub mod backup;
 pub mod bridge3;
 pub mod browser;
 pub mod config;
+pub mod designs;
 pub mod http;
 pub mod logfile;
 pub mod moderation;
@@ -118,6 +118,8 @@ pub struct Options {
     pub program: Option<PathBuf>,
     /// Where updates come from.
     pub update: update::Source,
+    /// Start with the standard design (`--standard`, docs/14 §7).
+    pub standard: bool,
 }
 
 impl Options {
@@ -137,6 +139,7 @@ impl Options {
             tailscale: Arc::new(public::SystemTailscale::find()),
             program: None,
             update: update::Source::standard(),
+            standard: false,
         }
     }
 }
@@ -169,6 +172,8 @@ pub struct App {
     pub updater: update::Updater,
     /// The last error of the owner backup per node (docs/12 §10).
     pub backup_errors: backup::Errors,
+    /// The design packages, the chosen design and motion (docs/14).
+    pub designs: designs::Designs,
 }
 
 impl App {
@@ -318,9 +323,10 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         bridge3: bridge3::Checks::default(),
         updater: update::Updater::new(options.update.clone(), &options.app_dir),
         backup_errors: backup::Errors::default(),
+        designs: designs::Designs::load(&options.app_dir, options.standard),
         options,
     });
-    // The first start makes the start menu entry if there is none (nothing on the desktop is touched then).
+    // The first start makes the start menu entries if one is missing (nothing on the desktop is touched then).
     if let Some(menu) = app.options.menu_dir.clone().filter(|menu| !startmenu::exists(menu)) {
         let app_dir = app.options.app_dir.clone();
         tokio::task::spawn_blocking(move || {
@@ -353,9 +359,20 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         tokio::spawn(status_rounds(Arc::clone(&app))),
         tokio::spawn(update::background(Arc::clone(&app))),
         tokio::spawn(backup::rounds(Arc::clone(&app))),
+        tokio::spawn(design_rounds(Arc::clone(&app))),
     ];
     tracing::info!(port = addr.port(), "BridgeControll ready");
     Ok(Running { app, addr, tasks, _lock: lock })
+}
+
+/// The server's own count of "Keep this design?" (docs/14 §7 no. 5): once a second, cheap (memory only).
+async fn design_rounds(app: Arc<App>) {
+    let mut ticker = tokio::time::interval(Duration::from_secs(1));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        app.designs.tick(now_ms());
+    }
 }
 
 /// The UI's listener: the given port (0 = any), or - if taken - the next nine.
@@ -398,10 +415,20 @@ async fn status_rounds(app: Arc<App>) {
     }
 }
 
+/// What a second start asks the running app for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Want {
+    /// A new login link.
+    Login,
+    /// Back to the standard design, then a new login link (start menu "BridgeControll (standard design)",
+    /// `--standard`; docs/14 §7 no. 2).
+    Standard,
+}
+
 /// A second start of the app: if one runs already (instance file, launch key), ask it for a new login link - and
 /// take the link only if the answer proves the launch key (review 8: a stale instance file may name a port another
 /// program listens on now).
-pub async fn running_instance(app_dir: &Path) -> Option<String> {
+pub async fn running_instance(app_dir: &Path, want: Want) -> Option<String> {
     let bytes = std::fs::read(app_dir.join(INSTANCE_FILE)).ok()?;
     let value = bridge_core::json::parse_strict(&bytes, 4096).ok()?;
     if value.get("v") != Some(&serde_json::json!(2)) {
@@ -409,15 +436,22 @@ pub async fn running_instance(app_dir: &Path) -> Option<String> {
     }
     let port = value.get("port").and_then(serde_json::Value::as_u64).and_then(|port| u16::try_from(port).ok())?;
     let key = zeroize::Zeroizing::new(value.get("key").and_then(serde_json::Value::as_str)?.to_owned());
-    ask_for_login(port, &key).await
+    ask_for_login(port, &key, want).await
 }
 
 /// Like [`running_instance`], tried for a few seconds: the app that holds the lock may still be starting (its instance
-/// file not written yet, or a stale one from before a crash still there).
-pub async fn delegate(app_dir: &Path) -> Option<String> {
+/// file not written yet, or a stale one from before a crash still there). [`Want::Standard`] that the running app does
+/// not understand (an older version) still gets a login link.
+pub async fn delegate(app_dir: &Path, want: Want) -> Option<String> {
     for _ in 0..20 {
-        if let Some(login) = running_instance(app_dir).await {
+        if let Some(login) = running_instance(app_dir, want).await {
             return Some(login);
+        }
+        if want == Want::Standard {
+            if let Some(login) = running_instance(app_dir, Want::Login).await {
+                tracing::warn!("the running app did not switch to the standard design (older version?)");
+                return Some(login);
+            }
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -425,17 +459,21 @@ pub async fn delegate(app_dir: &Path) -> Option<String> {
 }
 
 /// `POST /api/launch` to the running instance (a plain HTTP/1.1 request over TCP to 127.0.0.1; bounded): a fresh nonce
-/// and the proof `mac(launch key, nonce)` - the key itself never travels. The answer's login path counts only with
+/// and the proof `mac(launch key, nonce)` - the key itself never travels; for [`Want::Standard`] the proof is made
+/// under its own domain and the header `X-Launch-Want: standard` says so. The answer's login path counts only with
 /// its code `mac(launch key, nonce, path)`. Returns the login link.
-async fn ask_for_login(port: u16, key: &str) -> Option<String> {
+async fn ask_for_login(port: u16, key: &str, want: Want) -> Option<String> {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let nonce = http::random_token();
-    let proof = http::launch_proof(key, &nonce)?;
+    let (proof, want_header) = match want {
+        Want::Login => (http::launch_proof(key, &nonce)?, ""),
+        Want::Standard => (http::launch_proof_standard(key, &nonce)?, "X-Launch-Want: standard\r\n"),
+    };
     let connect = tokio::net::TcpStream::connect(("127.0.0.1", port));
     let mut stream = tokio::time::timeout(Duration::from_secs(3), connect).await.ok()?.ok()?;
     let request = format!(
         "POST /api/launch HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Launch-Nonce: {}\r\nX-Launch-Proof: {proof}\r\n\
-         Content-Length: 0\r\nConnection: close\r\n\r\n",
+         {want_header}Content-Length: 0\r\nConnection: close\r\n\r\n",
         nonce.as_str()
     );
     stream.write_all(request.as_bytes()).await.ok()?;

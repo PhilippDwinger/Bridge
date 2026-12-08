@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "nacht",
+  "name": "Night",
+  "version": "1.0.0",
+  "author": "Bridge",
+  "description": "Dark blue, easy on the eyes at night.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "dark",
+  "preview": {
+    "bg": "#0E1626",
+    "surface": "#172238",
+    "text": "#E8EEF9",
+    "accent": "#4C7DFF"
+  }
+}

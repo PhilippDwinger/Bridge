@@ -4,6 +4,7 @@
 
 mod common;
 
+use bridgecontroll::Want;
 use common::{TestResult, raw, start, status_of};
 use serde_json::{Value, json};
 
@@ -246,8 +247,9 @@ async fn second_start_needs_the_launch_key() -> TestResult {
     assert_eq!(status_of(&raw(app.port, &launch(&nonce, &proof)).await?), 200);
     assert_eq!(status_of(&raw(app.port, &launch(&nonce, &proof)).await?), 401, "a nonce works once");
     // The real key (what a second start reads from the instance file) gives a working login link.
-    let url =
-        bridgecontroll::running_instance(&app.dir.path().join("app")).await.ok_or("no login from the instance")?;
+    let url = bridgecontroll::running_instance(&app.dir.path().join("app"), Want::Login)
+        .await
+        .ok_or("no login from the instance")?;
     let login = app.http.get(&url).send().await.map_err(|e| e.to_string())?;
     assert_eq!(login.status().as_u16(), 200);
     app.shutdown().await;
@@ -266,7 +268,10 @@ async fn one_app_per_folder_and_answers_are_proven() -> TestResult {
     options.port = 0;
     let second = bridgecontroll::start(options.clone()).await;
     assert!(second.is_err_and(|error| error.contains("running already")), "a second app for the same folder");
-    assert!(bridgecontroll::delegate(&folder).await.is_some(), "the second start gets a proven login link");
+    assert!(
+        bridgecontroll::delegate(&folder, Want::Login).await.is_some(),
+        "the second start gets a proven login link"
+    );
     let common::TestApp { running, dir: _dir, .. } = app;
     running.shutdown().await;
 
@@ -289,12 +294,12 @@ async fn one_app_per_folder_and_answers_are_proven() -> TestResult {
             let _ = stream.write_all(reply.as_bytes()).await;
         }
     });
-    assert_eq!(bridgecontroll::running_instance(&folder).await, None, "an unproven answer is not opened");
+    assert_eq!(bridgecontroll::running_instance(&folder, Want::Login).await, None, "an unproven answer is not opened");
     // The folder is free: a new app starts and replaces the stale file.
     let running = bridgecontroll::start(options).await?;
     let fresh = std::fs::read_to_string(folder.join(bridgecontroll::INSTANCE_FILE)).map_err(|e| e.to_string())?;
     assert!(fresh.contains(&format!("\"port\":{}", running.addr().port())), "{fresh}");
-    let login = bridgecontroll::running_instance(&folder).await.ok_or("no login from the new app")?;
+    let login = bridgecontroll::running_instance(&folder, Want::Login).await.ok_or("no login from the new app")?;
     assert!(login.starts_with(&format!("http://127.0.0.1:{}/login/", running.addr().port())));
     running.shutdown().await;
     answering.abort();

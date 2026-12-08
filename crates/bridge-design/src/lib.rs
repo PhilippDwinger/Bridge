@@ -1,0 +1,45 @@
+//! Design packages (docs/14, ADR 0035): everything one sees in Bridge can change - nothing that happens. A package
+//! brings only data (`design.json`, CSS, declarative layouts, images, fonts, texts), never code.
+//!
+//! This compartment holds the package format and its checks as pure functions: no I/O, no clock, no randomness
+//! (like the core). Stage 2 of Teil 46 starts it with `design.json` ([`manifest`]); the reader of whole packages,
+//! the CSS/SVG/layout checks, the rewriting and the interface tables follow in stages 3 and 4 (docs/14 §15).
+//!
+//! Zero Trust (Z3, Z5): every field is checked, unknown fields are refused (fail closed), every input has a limit.
+
+#![forbid(unsafe_code)]
+
+pub mod manifest;
+
+pub use manifest::{Base, ColorScheme, Interface, Manifest, ManifestError, Preview, Target, Version};
+
+/// The interface version of this Bridge (docs/14 §5.6): a package built for another major version is not loaded.
+pub const INTERFACE: Interface = Interface { major: 1, minor: 0 };
+
+/// The ids of the built-in packages (docs/14 §4.3) - reserved, no imported package may use them.
+pub const BUILT_IN: [&str; 8] = ["standard", "signature", "system", "nacht", "wald", "abendrot", "violett", "grove"];
+
+/// The built-in package that is always there and always the way back.
+pub const STANDARD: &str = "standard";
+
+/// Whether `id` is reserved for Bridge: a built-in id or anything that starts with `bridge` (docs/14 §4.2).
+#[must_use]
+pub fn reserved(id: &str) -> bool {
+    BUILT_IN.contains(&id) || id.starts_with("bridge")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_ids_are_reserved_and_valid() {
+        for id in BUILT_IN {
+            assert!(reserved(id), "{id}");
+            assert!(manifest::id_ok(id), "{id}");
+        }
+        assert!(reserved("bridge") && reserved("bridge-dark") && reserved("bridgex"));
+        assert!(!reserved("grove2") && !reserved("my-design"));
+        assert!(BUILT_IN.contains(&STANDARD));
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "violett",
+  "name": "Violet",
+  "version": "1.0.0",
+  "author": "Bridge",
+  "description": "Light, with violet.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "light",
+  "preview": {
+    "bg": "#F7F6FC",
+    "surface": "#FFFFFF",
+    "text": "#1C1433",
+    "accent": "#6E44F0"
+  }
+}

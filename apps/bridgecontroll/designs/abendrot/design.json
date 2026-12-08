@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "abendrot",
+  "name": "Sunset",
+  "version": "1.0.0",
+  "author": "Bridge",
+  "description": "Light, with warm orange.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "light",
+  "preview": {
+    "bg": "#FBF6F3",
+    "surface": "#FFFFFF",
+    "text": "#2A1610",
+    "accent": "#C2551A"
+  }
+}

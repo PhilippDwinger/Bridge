@@ -1,0 +1,10 @@
+/* The fonts of the system layer (docs/14 §6.2): reserved names, declared outside every cascade layer (Chrome does not
+   read @font-face inside a shadow root). No design package may use these names (refused at import, docs/14 §8.2). */
+@font-face { font-family: "Bridge System Sans"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("/design/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Bridge System Sans"; font-style: normal; font-weight: 600; font-display: swap;
+  src: url("/design/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Bridge System Display"; font-style: normal; font-weight: 600; font-display: swap;
+  src: url("/design/fonts/sora-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Bridge System Mono"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("/design/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }

@@ -10,6 +10,7 @@ members = [
     "crates/bridge-wasm",
     "crates/bridge-node",
     "crates/bridge-gate",
+    "crates/bridge-design",
     "services/ai",
     "bin/bridge-node",
     "apps/bridgecontroll",
@@ -47,6 +48,7 @@ bridge-plugin-api = { path = "crates/bridge-plugin-api" }
 bridge-wasm = { path = "crates/bridge-wasm" }
 bridge-node = { path = "crates/bridge-node" }
 bridge-gate = { path = "crates/bridge-gate" }
+bridge-design = { path = "crates/bridge-design" }
 bridge-sdk = { path = "sdk/rust" }
 bridge-ai = { path = "services/ai" }
 # The node program as a library (its node runner and commands), for BridgeControll (ADR 0017).

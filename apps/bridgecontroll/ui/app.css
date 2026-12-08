@@ -138,135 +138,31 @@
 .bc-design input:checked ~ .bc-design__name { color: var(--text); font-weight: 600; }
 .bc-design input:focus-visible + .bc-design__swatch { box-shadow: var(--focus-ring); }
 
-/* Aussehen (ADR 0017 Nachtrag 6): color presets on <html data-theme>. Only the design tokens of design/tokens.css
-   are set anew (and, for the dark ones, the few components with fixed light colors) - design/ stays untouched. */
-:root[data-theme="nacht"] {
-  --bg: #0E1626;
-  --surface: #172238;
-  --line: #2A3A57;
-  --text: #E8EEF9;
-  --text-2: #B9C5DB;
-  --muted: #8D9BB6;
-  --accent: #4C7DFF;
-  --accent-text: #8DACFF;
-  --on-accent: #FFFFFF;
-  --bridge-blue-50: #1A2950;
-  --bridge-blue-100: #213563;
-  --bridge-blue-200: #2C4683;
-  --bridge-blue-300: #3D5DAD;
-  --bridge-blue-600: #6E95FF;
-  --bridge-blue-700: #8DACFF;
-  --ok: #4FD6A0;
-  --ok-bg: #12392B;
-  --warn: #F5B544;
-  --warn-bg: #3B2D12;
-  --err: #FF8A93;
-  --err-bg: #42202A;
-  --neutral-bg: #22304B;
-  --track: #26354F;
-  --field-bg: #121C2E;
-  --ink: #050B18;
+/* Tokens for the fixed values of design/components.css (docs/14 §5.1): the design system keeps its literal colours,
+   these rules (same layer "standard", loaded after it) put them on tokens - a design package then only sets tokens,
+   also for a dark look. design/ stays untouched (it belongs to the Design-Claude, design/FRAGEN.md). */
+:root {
+  --control-track: #C3CDDD;
+  --control-border: #AEB9CC;
+  --seg-bg: #EBEFF6;
+  --placeholder: #66748C;
+  --shimmer-a: #E9EDF4;
+  --shimmer-b: #F4F6FA;
+  --danger-border: #EDC3C7;
+  --warn-text: #5C3700;
+  --info-text: #16306F;
+  --backdrop: rgba(14, 26, 51, .45);
 }
-:root[data-theme="nacht"] .b-switch__track { background: #3A4A68; }
-:root[data-theme="nacht"] .b-check__box, :root[data-theme="nacht"] .b-radio__dot { border-color: #4A5B7A; }
-:root[data-theme="nacht"] .b-seg { background: #121C2E; }
-:root[data-theme="nacht"] .b-input::placeholder, :root[data-theme="nacht"] .b-wrap > input::placeholder { color: #7F8DA8; }
-:root[data-theme="nacht"] .b-sh { background-image: linear-gradient(90deg, #1C2840 0%, #26354F 40%, #1C2840 80%); }
-:root[data-theme="nacht"] .b-btn--danger { border-color: #6A2A33; }
-:root[data-theme="nacht"] .b-banner--warn { color: #F5D49A; }
-:root[data-theme="nacht"] .b-banner--info { color: #C9D8FF; }
-:root[data-theme="nacht"] .b-backdrop { background: rgba(0, 0, 0, .6); }
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="system"] {
-    --bg: #0E1626;
-    --surface: #172238;
-    --line: #2A3A57;
-    --text: #E8EEF9;
-    --text-2: #B9C5DB;
-    --muted: #8D9BB6;
-    --accent: #4C7DFF;
-    --accent-text: #8DACFF;
-    --on-accent: #FFFFFF;
-    --bridge-blue-50: #1A2950;
-    --bridge-blue-100: #213563;
-    --bridge-blue-200: #2C4683;
-    --bridge-blue-300: #3D5DAD;
-    --bridge-blue-600: #6E95FF;
-    --bridge-blue-700: #8DACFF;
-    --ok: #4FD6A0;
-    --ok-bg: #12392B;
-    --warn: #F5B544;
-    --warn-bg: #3B2D12;
-    --err: #FF8A93;
-    --err-bg: #42202A;
-    --neutral-bg: #22304B;
-    --track: #26354F;
-    --field-bg: #121C2E;
-    --ink: #050B18;
-  }
-  :root[data-theme="system"] .b-switch__track { background: #3A4A68; }
-  :root[data-theme="system"] .b-check__box, :root[data-theme="system"] .b-radio__dot { border-color: #4A5B7A; }
-  :root[data-theme="system"] .b-seg { background: #121C2E; }
-  :root[data-theme="system"] .b-input::placeholder, :root[data-theme="system"] .b-wrap > input::placeholder { color: #7F8DA8; }
-  :root[data-theme="system"] .b-sh { background-image: linear-gradient(90deg, #1C2840 0%, #26354F 40%, #1C2840 80%); }
-  :root[data-theme="system"] .b-btn--danger { border-color: #6A2A33; }
-  :root[data-theme="system"] .b-banner--warn { color: #F5D49A; }
-  :root[data-theme="system"] .b-banner--info { color: #C9D8FF; }
-  :root[data-theme="system"] .b-backdrop { background: rgba(0, 0, 0, .6); }
-}
-:root[data-theme="wald"] {
-  --bg: #F4F8F5;
-  --line: #D3E1D8;
-  --text: #10261B;
-  --text-2: #2F4A3C;
-  --muted: #4E6A5B;
-  --accent: #1F7A50;
-  --accent-text: #17633F;
-  --bridge-blue-50: #E6F3EC;
-  --bridge-blue-100: #CDE8D9;
-  --bridge-blue-200: #A3D4B9;
-  --bridge-blue-300: #6FBA92;
-  --bridge-blue-600: #17633F;
-  --bridge-blue-700: #124F32;
-  --field-bg: #F0F6F2;
-  --neutral-bg: #EAF1EC;
-  --track: #DDE9E1;
-}
-:root[data-theme="abendrot"] {
-  --bg: #FBF6F3;
-  --line: #ECDCD3;
-  --text: #2A1610;
-  --text-2: #55372C;
-  --muted: #7A5A4E;
-  --accent: #C2551A;
-  --accent-text: #9E4314;
-  --bridge-blue-50: #FCEEE4;
-  --bridge-blue-100: #F8DCC8;
-  --bridge-blue-200: #F0BA94;
-  --bridge-blue-300: #E3925E;
-  --bridge-blue-600: #9E4314;
-  --bridge-blue-700: #7F3510;
-  --field-bg: #FAF1EC;
-  --neutral-bg: #F4EAE5;
-  --track: #EFE1D9;
-}
-:root[data-theme="violett"] {
-  --bg: #F7F6FC;
-  --line: #DDD7EE;
-  --text: #1C1433;
-  --text-2: #3F355C;
-  --muted: #5F567D;
-  --accent: #6E44F0;
-  --accent-text: #5732D6;
-  --bridge-blue-50: #F0EBFE;
-  --bridge-blue-100: #E1D7FD;
-  --bridge-blue-200: #C6B4FB;
-  --bridge-blue-300: #A285F6;
-  --bridge-blue-600: #5732D6;
-  --bridge-blue-700: #4527A8;
-  --field-bg: #F3F0FC;
-  --neutral-bg: #EEEAF8;
-  --track: #E5E0F3;
-}
-:root[data-theme="nacht"] { color-scheme: dark; }
-@media (prefers-color-scheme: dark) { :root[data-theme="system"] { color-scheme: dark; } }
+.b-switch__track { background: var(--control-track); }
+.b-check__box, .b-radio__dot { border-color: var(--control-border); }
+.b-seg { background: var(--seg-bg); }
+.b-input::placeholder, .b-wrap > input::placeholder { color: var(--placeholder); }
+.b-sh { background-image: linear-gradient(90deg, var(--shimmer-a) 0%, var(--shimmer-b) 40%, var(--shimmer-a) 80%); }
+.b-btn--danger { border-color: var(--danger-border); }
+.b-banner--warn { color: var(--warn-text); }
+.b-banner--info { color: var(--info-text); }
+.b-backdrop { background: var(--backdrop); }
+
+/* Settings: the choice of designs and motion. */
+.bc-design__note { font-size: 12px; color: var(--muted); }
+.bc-motion { display: flex; flex-direction: column; gap: var(--space-2); }

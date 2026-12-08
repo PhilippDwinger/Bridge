@@ -19,7 +19,10 @@
 //! - `POST /api/launch` is how a second start of the app asks for a new login link: it proves the launch key from the
 //!   owner-only instance file without sending it (`X-Launch-Nonce`, `X-Launch-Proof` = MAC of the nonce under the key;
 //!   each nonce once), and the answer carries a MAC of nonce and login path, so the second start opens nothing a
-//!   stranger on a stale port says (review 8). No cookie; it passes the Host check like everything else.
+//!   stranger on a stale port says (review 8). No cookie; it passes the Host check like everything else. With
+//!   `X-Launch-Want: standard` (start menu "BridgeControll (standard design)", docs/14 §7) the proof is a MAC under
+//!   its own domain - a proof for a plain login link does not switch the design.
+//! - `GET /designs/…` are the design files (docs/14 §9, [`crate::designs`]), with session, exact paths only.
 
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -60,6 +63,7 @@ const MAX_LOGIN_CODES: usize = 8;
 const MAX_LAUNCH_NONCES: usize = 64;
 /// MAC domains of the launch protocol (`bridge_core::crypto::mac`).
 const LAUNCH_REQUEST: &str = "bridgecontroll/launch-request";
+const LAUNCH_STANDARD: &str = "bridgecontroll/launch-standard";
 const LAUNCH_ANSWER: &str = "bridgecontroll/launch-answer";
 /// The Content-Security-Policy of every answer (the page `/` gets [`page_csp`]).
 pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; \
@@ -155,7 +159,16 @@ impl Auth {
 
     /// Checks a second start's proof of the launch key for `nonce` (each nonce works once; the last 64 are kept).
     pub fn check_launch(&self, nonce: &str, proof: &str) -> bool {
-        if !nonce_ok(nonce) || !launch_answer_ok_parts(&self.launch, LAUNCH_REQUEST, nonce.as_bytes(), proof) {
+        self.check_launch_in(LAUNCH_REQUEST, nonce, proof)
+    }
+
+    /// Like [`Auth::check_launch`], for the wish "back to the standard design" (its own MAC domain).
+    pub fn check_launch_standard(&self, nonce: &str, proof: &str) -> bool {
+        self.check_launch_in(LAUNCH_STANDARD, nonce, proof)
+    }
+
+    fn check_launch_in(&self, domain: &str, nonce: &str, proof: &str) -> bool {
+        if !nonce_ok(nonce) || !launch_answer_ok_parts(&self.launch, domain, nonce.as_bytes(), proof) {
             return false;
         }
         let seen = sha256(nonce.as_bytes());
@@ -220,6 +233,12 @@ fn launch_answer_ok_parts(key: &str, domain: &str, message: &[u8], given: &str) 
 #[must_use]
 pub fn launch_proof(key: &str, nonce: &str) -> Option<String> {
     launch_mac(key, LAUNCH_REQUEST, nonce.as_bytes())
+}
+
+/// The second start's proof for `nonce` with the wish "back to the standard design".
+#[must_use]
+pub fn launch_proof_standard(key: &str, nonce: &str) -> Option<String> {
+    launch_mac(key, LAUNCH_STANDARD, nonce.as_bytes())
 }
 
 /// Whether `mac` proves that the holder of the launch key answered `path` to `nonce`.
@@ -400,11 +419,22 @@ async fn checked(app: &App, request: Request<Incoming>) -> Answer {
         }
     }
     if method == Method::POST && path == "/api/launch" {
+        let standard = match header(&request, "x-launch-want") {
+            None => false,
+            Some("standard") => true,
+            Some(_) => return Answer::error(400, texts::t("http.launch_want")),
+        };
         let proven = match (header(&request, "x-launch-nonce"), header(&request, "x-launch-proof")) {
-            (Some(nonce), Some(proof)) if app.auth.check_launch(nonce, proof) => Some(nonce.to_owned()),
+            (Some(nonce), Some(proof)) if standard && app.auth.check_launch_standard(nonce, proof) => {
+                Some(nonce.to_owned())
+            }
+            (Some(nonce), Some(proof)) if !standard && app.auth.check_launch(nonce, proof) => Some(nonce.to_owned()),
             _ => None,
         };
         let Some(nonce) = proven else { return Answer::error(401, texts::t("page.not_logged_in")) };
+        if standard {
+            let _ = app.designs.standard(crate::designs::Reason::Menu, now);
+        }
         let login = format!("/login/{}", app.auth.new_login_code(now));
         return match app.auth.launch_answer(&nonce, &login) {
             Some(mac) => Answer::json(200, &json!({"login": login, "mac": mac})),
@@ -441,11 +471,13 @@ async fn checked(app: &App, request: Request<Incoming>) -> Answer {
     if path.starts_with("/api/") {
         return api::route(app, &Call { method: &method, path: &path, query: &query, body: &body }).await;
     }
+    if method == Method::GET && path.starts_with("/designs/") {
+        return app.designs.serve(&path).unwrap_or_else(|| Answer::error(404, texts::t("common.not_found")));
+    }
     match assets::get(&path) {
         Some(asset) if method == Method::GET && path == "/" => {
-            // The start page carries the chosen colors (ADR 0017 Nachtrag 6) - no flash of the default ones.
-            let theme = crate::appearance::load(&app.options.app_dir);
-            let body = Bytes::from(crate::appearance::page(&crate::texts::html(asset.bytes), theme));
+            // The start page carries the chosen design and motion (docs/14 §9) - no flash of other colours.
+            let body = Bytes::from(app.designs.page(&crate::texts::html(asset.bytes)));
             Answer { page: true, body, ..Answer::asset(asset) }
         }
         Some(asset) if method == Method::GET => Answer::asset(asset),
@@ -598,5 +630,15 @@ mod tests {
         assert!(!launch_answer_ok(&key, &random_token(), "/login/abc", &mac), "another nonce");
         assert!(!launch_answer_ok("anderer schluessel", &nonce, "/login/abc", &mac), "another key");
         assert!(!launch_answer_ok(&key, &nonce, "/login/abc", "kaputt"));
+        // The wish "standard" has its own domain: a plain proof does not count for it, and the other way round.
+        let nonce = random_token();
+        let plain = launch_proof(&key, &nonce).unwrap_or_default();
+        let standard = launch_proof_standard(&key, &nonce).unwrap_or_default();
+        assert_ne!(plain, standard);
+        assert!(!auth.check_launch_standard(&nonce, &plain), "a login proof does not switch the design");
+        assert!(!auth.check_launch(&nonce, &standard));
+        assert!(auth.check_launch_standard(&nonce, &standard));
+        assert!(!auth.check_launch_standard(&nonce, &standard), "a nonce works once");
+        assert!(!auth.check_launch_standard(&random_token(), &launch_proof_standard("x", "y").unwrap_or_default()));
     }
 }

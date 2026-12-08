@@ -1,0 +1,19 @@
+/* Sunset: light, warm orange accent. */
+:root {
+  --bg: #FBF6F3;
+  --line: #ECDCD3;
+  --text: #2A1610;
+  --text-2: #55372C;
+  --muted: #7A5A4E;
+  --accent: #C2551A;
+  --accent-text: #9E4314;
+  --bridge-blue-50: #FCEEE4;
+  --bridge-blue-100: #F8DCC8;
+  --bridge-blue-200: #F0BA94;
+  --bridge-blue-300: #E3925E;
+  --bridge-blue-600: #9E4314;
+  --bridge-blue-700: #7F3510;
+  --field-bg: #FAF1EC;
+  --neutral-bg: #F4EAE5;
+  --track: #EFE1D9;
+}

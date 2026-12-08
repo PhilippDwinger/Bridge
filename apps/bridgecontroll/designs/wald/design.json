@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "wald",
+  "name": "Forest",
+  "version": "1.0.0",
+  "author": "Bridge",
+  "description": "Light, with green.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "light",
+  "preview": {
+    "bg": "#F4F8F5",
+    "surface": "#FFFFFF",
+    "text": "#10261B",
+    "accent": "#1F7A50"
+  }
+}

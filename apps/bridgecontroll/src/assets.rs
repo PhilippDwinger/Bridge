@@ -26,19 +26,30 @@ macro_rules! asset {
 }
 
 const CSS: &str = "text/css; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
 const SVG: &str = "image/svg+xml";
 const WOFF2: &str = "font/woff2";
+
+/// Which `POST` routes are dangerous (docs/14 §6.3) - for the system layer as `/ui/danger.js`.
+pub const DANGER: &str = include_str!("../ui/danger.json");
+/// `/ui/danger.js`.
+pub const DANGER_SCRIPT: &str =
+    concat!("window.BridgeDanger = Object.freeze(", include_str!("../ui/danger.json"), ");\n");
 
 /// All built-in files by URL path.
 static ASSETS: &[(&str, Asset)] = &[
     asset!("/", "ui/index.html", "text/html; charset=utf-8", false),
-    asset!("/ui/app.js", "ui/app.js", "text/javascript; charset=utf-8", false),
+    asset!("/ui/app.js", "ui/app.js", JS, false),
     asset!("/ui/app.css", "ui/app.css", CSS, true),
+    // Design packages (docs/14): Bridge's safeguards, the system layer, the motion guard, the dangerous routes.
+    asset!("/ui/lock.css", "ui/lock.css", CSS, true),
+    asset!("/ui/system.css", "ui/system.css", CSS, true),
+    asset!("/ui/system-fonts.css", "ui/system-fonts.css", CSS, true),
+    asset!("/ui/system.js", "ui/system.js", JS, false),
+    asset!("/ui/motion.js", "ui/motion.js", JS, false),
+    ("/ui/danger.js", Asset { content_type: JS, bytes: DANGER_SCRIPT.as_bytes(), public: false }),
     // The text catalog (docs/03 §7a) - nothing private, also for the "not logged in" page.
-    (
-        "/ui/texts.js",
-        Asset { content_type: "text/javascript; charset=utf-8", bytes: crate::texts::SCRIPT.as_bytes(), public: true },
-    ),
+    ("/ui/texts.js", Asset { content_type: JS, bytes: crate::texts::SCRIPT.as_bytes(), public: true }),
     asset!("/ui/login.html", "ui/login.html", "text/html; charset=utf-8", true),
     asset!("/ui/logo/bridge4-bildmarke.svg", "ui/logo/bridge4-bildmarke.svg", SVG, true),
     asset!("/ui/logo/bridge4-wortmarke.svg", "ui/logo/bridge4-wortmarke.svg", SVG, true),

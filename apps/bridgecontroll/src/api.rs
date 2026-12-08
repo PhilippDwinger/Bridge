@@ -20,6 +20,10 @@
 //! | `POST /api/wizard/start` · `short` · `confirm` · `check` · `create` · `cancel` | assistant "Neues BridgeNet" |
 //! | `POST /api/join/check` · `/api/join` | "Netz beitreten" |
 //! | `POST /api/qr` · `/api/settings` · `/api/quit` | QR code, start with the system, end the app |
+//! | `GET /api/designs` · `/api/designs/state`, `POST /api/designs/use` · `keep` · `revert` · `standard` · `motion` | design packages and motion (docs/14 §9) |
+//!
+//! Which `POST` routes are dangerous (the screens send them only after the system layer's confirmation, docs/14
+//! §6.3) says `ui/danger.json`; a test here sorts every route into it.
 
 use bridge_core::json::parse_strict;
 use bridge_net::JoinMode;
@@ -43,6 +47,8 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
         return match parts.as_slice() {
             ["overview"] => Answer::json(200, &ops::overview(app).await),
             ["update"] => Answer::json(200, &app.updater.status()),
+            ["designs"] => Answer::json(200, &app.designs.view(now_ms())),
+            ["designs", "state"] => Answer::json(200, &app.designs.state_view(now_ms())),
             ["templates"] => Answer::json(200, &crate::templates::list()),
             ["browser"] => Answer::json(200, &browser::nodes(app).await),
             ["nodes", id, "dashboard"] => result(ops::dashboard(app, id, call.query).await),
@@ -80,13 +86,13 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
             Ok(svg) => Answer::json(200, &json!({"svg": svg})),
             Err(error) => Answer::error(400, &error),
         },
-        ["settings"] => match (body.get("login_autostart").and_then(Value::as_bool), body.get("theme")) {
-            (Some(enabled), None) => result(ops::set_login_autostart(app, enabled).map(|()| json!({"ok": true}))),
-            (None, Some(theme)) => {
-                result(crate::appearance::save(&app.options.app_dir, theme.as_str().unwrap_or_default()))
+        ["settings"] => match body.get("login_autostart").and_then(Value::as_bool) {
+            Some(enabled) if body.len() == 1 => {
+                result(ops::set_login_autostart(app, enabled).map(|()| json!({"ok": true})))
             }
             _ => Answer::error(400, texts::t("api.settings_fields")),
         },
+        ["designs", action] => designs(app, action, &body),
         ["startmenu"] => result(ops::set_startmenu(app).await),
         ["restore"] => result(crate::backup::restore(app, &body).await),
         ["update", "check"] => result(crate::update::check(app).await),
@@ -210,6 +216,23 @@ async fn node_action(app: &App, id: &str, action: &str, body: &Map<String, Value
         "template-load" => result(crate::templates::load(app, id, body).await),
         "site-entries" => result(crate::templates::entries(app, id, body).await),
         "site-entry-remove" => result(crate::templates::remove_entry(app, id, body).await),
+        _ => Answer::error(404, texts::t("common.not_found")),
+    }
+}
+
+/// The design calls (docs/14 §9): choose, keep, go back, back to Standard, motion.
+fn designs(app: &App, action: &str, body: &Map<String, Value>) -> Answer {
+    let now = now_ms();
+    let designs = &app.designs;
+    match action {
+        "use" => result(designs.use_design(text(body, "design"), now)),
+        "keep" => result(designs.keep(now)),
+        "revert" => Answer::json(200, &designs.revert(now)),
+        "standard" => match crate::designs::Reason::from_page(text(body, "reason")) {
+            Some(reason) => Answer::json(200, &designs.standard(reason, now)),
+            None => Answer::error(400, texts::t("design.bad_reason")),
+        },
+        "motion" => result(designs.set_motion(text(body, "motion"), now)),
         _ => Answer::error(404, texts::t("common.not_found")),
     }
 }
@@ -387,6 +410,7 @@ fn words_answer(id: &str, words: &str, quiz: [usize; 3]) -> Result<Zeroizing<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn words_answer_is_valid_json() -> Result<(), String> {
@@ -411,5 +435,115 @@ mod tests {
         assert_eq!(number(&map, "uses", 1), Ok(3));
         assert_eq!(number(&map, "missing", 7), Ok(7));
         assert!(number(&map, "bad", 1).is_err());
+    }
+
+    /// The part of `source` from `start` up to the next `end` after it.
+    fn section<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
+        let from = source.find(start).unwrap_or(source.len());
+        let rest = &source[from..];
+        &rest[..rest.find(end).unwrap_or(rest.len())]
+    }
+
+    /// The names of the `"name" =>` arms indented by exactly `indent` spaces.
+    fn arms(source: &str, indent: usize) -> Vec<String> {
+        let pad = " ".repeat(indent);
+        source
+            .lines()
+            .filter_map(|line| line.strip_prefix(pad.as_str())?.strip_prefix('"')?.split_once("\" =>"))
+            .map(|(name, _)| name.to_owned())
+            .collect()
+    }
+
+    /// Every `POST` route of this file as a pattern of `ui/danger.json` (`*` for a part that varies).
+    fn post_routes() -> BTreeSet<String> {
+        let source = include_str!("api.rs");
+        let post = section(source, "let body = match body(call.body)", "\nfn result");
+        let mut routes = BTreeSet::new();
+        for line in post.lines().map(str::trim_start).filter(|line| line.contains("=>")) {
+            let Some((pattern, _)) = line.strip_prefix('[').and_then(|rest| rest.split_once(']')) else { continue };
+            let parts: Vec<&str> = pattern
+                .split(", ")
+                .map(|part| part.strip_prefix('"').and_then(|part| part.strip_suffix('"')).unwrap_or("*"))
+                .collect();
+            match parts.join("/").as_str() {
+                "nodes/*/*" => routes.extend(
+                    arms(section(source, "async fn node_action(", "\n}\n"), 8).iter().map(|a| format!("nodes/*/{a}")),
+                ),
+                "bridge3/*/*" => routes.extend(
+                    arms(section(post, "[\"bridge3\", id, action]", "_ =>"), 12)
+                        .iter()
+                        .map(|a| format!("bridge3/*/{a}")),
+                ),
+                "designs/*" => routes
+                    .extend(arms(section(source, "fn designs(app", "\n}\n"), 8).iter().map(|a| format!("designs/{a}"))),
+                other => {
+                    routes.insert(other.to_owned());
+                }
+            }
+        }
+        routes
+    }
+
+    fn danger_lists() -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
+        let lists: Value = serde_json::from_str(crate::assets::DANGER).map_err(|e| e.to_string())?;
+        let list = |name: &str| -> Result<BTreeSet<String>, String> {
+            let items = lists[name].as_array().ok_or(format!("danger.json: {name} is not a list"))?;
+            items.iter().map(|item| item.as_str().map(str::to_owned).ok_or(format!("{name}: not a text"))).collect()
+        };
+        Ok((list("danger")?, list("safe")?))
+    }
+
+    #[test]
+    fn every_post_route_is_sorted_into_danger_or_safe() -> Result<(), String> {
+        let routes = post_routes();
+        // The parser found the routes at all (else the comparison below would prove nothing).
+        for route in
+            ["quit", "restore", "nodes/*/delete", "nodes/*/start", "bridge3/*/delete", "designs/use", "wizard/*"]
+        {
+            assert!(routes.contains(route), "{route} not found in api.rs: {routes:?}");
+        }
+        let (danger, safe) = danger_lists()?;
+        let both: Vec<_> = danger.intersection(&safe).collect();
+        assert!(both.is_empty(), "danger and safe at once: {both:?}");
+        let listed: BTreeSet<String> = danger.union(&safe).cloned().collect();
+        let unsorted: Vec<_> = routes.difference(&listed).collect();
+        assert!(unsorted.is_empty(), "POST routes missing in ui/danger.json (danger or safe?): {unsorted:?}");
+        let stale: Vec<_> = listed.difference(&routes).collect();
+        assert!(stale.is_empty(), "ui/danger.json lists routes api.rs does not have: {stale:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn what_destroys_or_exposes_stays_dangerous() -> Result<(), String> {
+        let (danger, _) = danger_lists()?;
+        // Attack: a changed list would let a design's button run these without the system confirmation.
+        for route in [
+            "quit",
+            "restore",
+            "update/install",
+            "nodes/*/stop",
+            "nodes/*/delete",
+            "nodes/*/seal",
+            "nodes/*/unseal",
+            "nodes/*/ban",
+            "nodes/*/login-node",
+            "nodes/*/public",
+            "nodes/*/public-web",
+            "nodes/*/site-delete",
+            "bridge3/*/delete",
+        ] {
+            assert!(danger.contains(route), "{route} must stay dangerous");
+        }
+        for pattern in &danger {
+            assert!(
+                !pattern.is_empty()
+                    && pattern.split('/').all(|part| part == "*"
+                        || (!part.is_empty()
+                            && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))),
+                "bad pattern {pattern}"
+            );
+        }
+        assert!(crate::assets::DANGER_SCRIPT.starts_with("window.BridgeDanger = Object.freeze({"));
+        Ok(())
     }
 }

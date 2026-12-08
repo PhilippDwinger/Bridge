@@ -167,6 +167,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bridge-design"
+version = "0.1.0"
+dependencies = [
+ "bridge-core",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "bridge-gate"
 version = "0.1.0"
 dependencies = [
@@ -336,6 +345,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bridge-core",
+ "bridge-design",
  "bridge-gate",
  "bridge-net",
  "bridge-node",

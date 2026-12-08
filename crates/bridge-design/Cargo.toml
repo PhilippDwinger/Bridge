@@ -1,0 +1,17 @@
+[package]
+name = "bridge-design"
+description = "Bridge 4 design packages: the package format, its checks and the interface for designs (docs/14, ADR 0035)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bridge-core.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

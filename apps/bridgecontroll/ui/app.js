@@ -3,13 +3,16 @@
 // the answer of a POST and only while step 2 of the wizard is open; afterwards they are removed from the DOM and from
 // memory. The Bridge Browser shows apps only in an iframe with sandbox="allow-scripts allow-forms allow-popups
 // allow-downloads" (never allow-same-origin), loaded from the reader of the own node (docs/08 §8, §12). Every visible
-// text comes from the catalog (t(), ADR 0034).
+// text comes from the catalog (t(), ADR 0034). Dangerous actions (docs/14 §6.3) go only through the system layer
+// (ui/system.js): it shows the real action from the built-in catalog (sys() passes only keys) and hands out the
+// one-time pass without which api() refuses the call.
 'use strict';
 
 (() => {
   const app = document.getElementById('app');
   const dialogs = document.getElementById('dialogs');
   const toasts = document.getElementById('toasts');
+  const SYS = window.BridgeSystem;
   let timer = null;
   let lastRoute = '';
   // Counts the screens shown: an answer that arrives after the screen changed is dropped (it would cover the new one).
@@ -199,7 +202,17 @@
     return t('time.days', { count: Math.round(s / 86400) });
   }
 
-  async function api(method, path, body) {
+  // A text of the system layer: only its key and values - the system layer takes the text from the built-in catalog
+  // itself (docs/14 §5.7), never one a design could have changed.
+  function sys(key, values) { return { key, values: values || {} }; }
+
+  async function api(method, path, body, pass) {
+    // A dangerous route only with the pass of the system layer's confirmation (docs/14 §6.3); without the system
+    // layer nothing is changed at all (fail closed).
+    if (method !== 'GET' && (!SYS || (SYS.dangerous(path) && !SYS.allows(pass, path)))) {
+      console.error('refused without the system confirmation: ' + path);
+      throw new Error(t('system.blocked'));
+    }
     const options = { method, credentials: 'same-origin', cache: 'no-store', headers: {} };
     if (method !== 'GET') {
       options.headers['Content-Type'] = 'application/json';
@@ -487,42 +500,21 @@
     });
   }
 
-  // ---------- Settings (ADR 0017 Nachtrag 6) ----------
+  // ---------- Settings (docs/14: designs and motion) ----------
 
-  function applyTheme(id) {
-    if (!id || id === 'standard') delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = id;
-  }
-
-  async function settingsScreen() {
-    const main = h('main', { class: 'bc-dash b-page-in' });
-    app.replaceChildren(main);
-    let data;
-    try {
-      data = await api('GET', '/api/overview');
-    } catch (error) {
-      toast('err', t('settings.load_failed'), error.message);
-      return;
-    }
-    const look = data.appearance;
-    let current = look.theme;
-    const presets = h('div', { class: 'bc-designs', role: 'radiogroup', 'aria-labelledby': 'set-theme-label' }, look.themes.map((theme) => {
-      const radio = h('input', { type: 'radio', name: 'set-theme', value: theme.id, checked: theme.id === current });
+  // The cards of the designs: colours of the preview set by CSSOM (the CSP forbids style attributes).
+  function designCards(look) {
+    const cards = h('div', { class: 'bc-designs', role: 'radiogroup', 'aria-labelledby': 'set-theme-label' }, look.designs.map((design) => {
+      const radio = h('input', { type: 'radio', name: 'set-design', value: design.id, checked: design.id === look.design });
       radio.addEventListener('change', async () => {
-        const before = current;
-        current = theme.id;
-        applyTheme(theme.id);
         try {
-          await api('POST', '/api/settings', { theme: theme.id });
-          toast('ok', t('settings.theme_set', { name: theme.name }));
+          await SYS.look.use(design.id);
         } catch (error) {
-          current = before;
-          applyTheme(before);
-          presets.querySelector('input[value="' + before + '"]').checked = true;
           toast('err', t('common.failed'), error.message);
         }
+        markDesign(cards, SYS.look.design());
       });
-      const [bg, card, fg, accent] = theme.preview;
+      const [bg, card, fg, accent] = design.preview;
       const swatch = h('span', { class: 'bc-design__swatch', 'aria-hidden': 'true' });
       swatch.style.background = bg;
       const inner = h('span', { class: 'bc-design__card' });
@@ -534,8 +526,49 @@
       dot.style.background = accent;
       inner.append(line, dot);
       swatch.append(inner);
-      return h('label', { class: 'bc-design', 'data-theme-id': theme.id }, radio, swatch, h('span', { class: 'bc-design__name', text: theme.name }));
+      return h('label', { class: 'bc-design', 'data-design-id': design.id, title: design.description }, radio, swatch, h('span', { class: 'bc-design__name', text: design.name }));
     }));
+    return cards;
+  }
+
+  function markDesign(cards, id) {
+    cards.querySelectorAll('input[name="set-design"]').forEach((input) => { input.checked = input.value === id; });
+  }
+
+  function motionChoice(look) {
+    const options = [['auto', t('motion.auto')], ['full', t('motion.full')], ['subtle', t('motion.subtle')], ['off', t('motion.off')]];
+    const seg = h('div', { class: 'b-seg', role: 'radiogroup', 'aria-labelledby': 'set-motion-label' }, options.map(([value, label]) =>
+      h('label', { 'data-motion-id': value }, h('input', { type: 'radio', name: 'set-motion', value, checked: value === look.motion,
+        onchange: async () => {
+          try {
+            await SYS.look.motion(value);
+          } catch (error) {
+            toast('err', t('common.failed'), error.message);
+          }
+        } }), h('span', { text: label }))));
+    return h('div', { class: 'bc-motion' }, seg, h('p', { class: 'bc-muted bc-p0', text: t('motion.hint') }));
+  }
+
+  async function settingsScreen() {
+    const main = h('main', { class: 'bc-dash b-page-in' });
+    app.replaceChildren(main);
+    let data;
+    let look;
+    try {
+      [data, look] = await Promise.all([api('GET', '/api/overview'), api('GET', '/api/designs')]);
+    } catch (error) {
+      toast('err', t('settings.load_failed'), error.message);
+      return;
+    }
+    const cards = designCards(look);
+    const motion = motionChoice(look);
+    // A switch from elsewhere (hotkey, start menu, the countdown ran out, another tab) shows here at once.
+    const follow = (state) => {
+      if (!main.isConnected) { SYS.look.offChange(follow); return; }
+      markDesign(cards, state.design);
+      motion.querySelectorAll('input[name="set-motion"]').forEach((input) => { input.checked = input.value === state.motion; });
+    };
+    SYS.look.onChange(follow);
     const u = data.update;
     const updates = u && u.enabled ? updateRow(u)
       : h('p', { class: 'bc-muted bc-p0', text: t('settings.update_off') });
@@ -548,7 +581,11 @@
       h('section', { class: 'bc-card', 'aria-labelledby': 'set-theme-label' },
         h('h2', { class: 'bc-card__title', id: 'set-theme-label', text: t('settings.look') }),
         h('p', { class: 'bc-muted bc-p0', text: t('settings.look_hint') }),
-        presets),
+        cards,
+        h('p', { class: 'bc-muted bc-p0', text: t('settings.look_way_back') })),
+      h('section', { class: 'bc-card', 'aria-labelledby': 'set-motion-label' },
+        h('h2', { class: 'bc-card__title', id: 'set-motion-label', text: t('motion.title') }),
+        motion),
       h('section', { class: 'bc-card' },
         h('h2', { class: 'bc-card__title', text: t('settings.startup') }),
         h('div', { class: 'bc-foot__row' }, autostartSwitch(data),
@@ -593,11 +630,9 @@
   function refresh() { lastKey = ''; route(); }
 
   function stopDialog(node) {
-    const owner = node.role === 'owner';
-    confirmDialog(t('node.stop_title', { name: node.name }),
-      owner ? t('node.stop_owner')
-        : t('node.stop_other'),
-      t('node.stop'), () => api('POST', '/api/nodes/' + node.id + '/stop').then(refresh));
+    const path = '/api/nodes/' + node.id + '/stop';
+    SYS.confirm({ title: sys('node.stop_title', { name: node.name }), text: node.role === 'owner' ? sys('node.stop_owner') : sys('node.stop_other'),
+      ok: sys('node.stop'), path, run: (pass) => api('POST', path, {}, pass).then(refresh) });
   }
 
   // Self-update (docs/12): banners above the networks, the switch and "Nach Updates suchen" in the footer.
@@ -644,23 +679,25 @@
 
   function updateDialog(u) {
     const size = u.available.size >= 1048576 ? ' ' + t('update.size', { mb: Math.round(u.available.size / 1048576) }) : '';
-    confirmDialog(t('update.confirm_title', { version: u.available.version }),
-      t('update.confirm', { size }),
-      t('update.button'), async () => {
-        await api('POST', '/api/update/install', {});
+    const path = '/api/update/install';
+    SYS.confirm({ title: sys('update.confirm_title', { version: u.available.version }), text: sys('update.confirm', { size }),
+      ok: sys('update.button'), danger: false, path,
+      run: async (pass) => {
+        await api('POST', path, {}, pass);
         stopTimer();
         app.replaceChildren(h('main', { class: 'bc-login' }, h('div', { class: 'b-empty' }, h('h3', { text: t('update.restarting') }),
           h('p', { text: t('update.restarting_text') }))));
-      }, false);
+      } });
   }
 
   function quitDialog() {
-    confirmDialog(t('quit.title'), t('quit.text'),
-      t('home.quit'), async () => {
-        await api('POST', '/api/quit');
+    const path = '/api/quit';
+    SYS.confirm({ title: sys('quit.title'), text: sys('quit.text'), ok: sys('home.quit'), path,
+      run: async (pass) => {
+        await api('POST', path, {}, pass);
         stopTimer();
         app.replaceChildren(h('main', { class: 'bc-login' }, h('div', { class: 'b-empty' }, h('h3', { text: t('quit.done') }), h('p', { text: t('quit.done_text') }))));
-      });
+      } });
   }
 
   function nodeMenu(node) {
@@ -908,20 +945,18 @@
   }
 
   function deleteDialog(node) {
-    const input = h('input', { class: 'b-input', autocomplete: 'off', spellcheck: 'false' });
-    const ok = h('button', { class: 'b-btn b-btn--danger-solid', type: 'button', text: t('common.delete'), disabled: true });
-    input.addEventListener('input', () => { ok.disabled = input.value.trim() !== node.name; });
-    const text = node.role === 'owner'
-      ? t('node.delete_owner')
-      : t('node.delete_other');
-    const close = openDialog(h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'del-title' },
-      h('h3', { id: 'del-title', text: t('node.delete_title', { name: node.name }) }), h('p', { text }),
-      h('label', { for: 'del-confirm', class: 'bc-muted' }, t('node.delete_type'), ' ', h('span', { class: 'bc-mono', text: node.name }), ' ', t('node.delete_confirm')),
-      Object.assign(input, { id: 'del-confirm' }),
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.cancel'), onclick: () => close() }), ok)));
-    ok.addEventListener('click', async () => {
-      const done = await act(ok, () => api('POST', '/api/nodes/' + node.id + '/delete', { confirm: input.value }), t('node.deleted'));
-      if (done) { close(); location.hash = '#/'; refresh(); }
+    const path = '/api/nodes/' + node.id + '/delete';
+    SYS.confirm({
+      title: sys('node.delete_title', { name: node.name }),
+      text: node.role === 'owner' ? sys('node.delete_owner') : sys('node.delete_other'),
+      fields: [{ name: 'confirm', label: sys('node.delete_type_name', { name: node.name }), expect: node.name }],
+      ok: sys('common.delete'), path,
+      run: async (pass, values) => {
+        await api('POST', path, { confirm: values.confirm }, pass);
+        toast('ok', t('node.deleted'));
+        location.hash = '#/';
+        refresh();
+      },
     });
   }
 
@@ -1435,7 +1470,8 @@
       h('span', { class: 'bc-member__name', title: m.id }, m.id === operatorId ? t('dash.you_operator') : (m.name || (m.node ? t('node.node') : t('dash.member'))), ' ', h('span', { class: 'bc-member__id', text: short(m.id) })),
       m.standing.banned ? pill('err', t('ban.banned')) : pill(m.standing.level >= 1 ? 'info' : 'neutral', t('dash.level', { level: m.standing.level === null ? '–' : m.standing.level })),
       m.id === operatorId ? null : m.standing.banned
-        ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('ban.unban'), onclick: () => confirmDialog(t('ban.lift_title'), t('ban.lift_text', { name: m.name || short(m.id) }), t('ban.lift'), () => api('POST', '/api/nodes/' + id + '/unban', { subject: m.id }).then(refresh), false) })
+        ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('ban.unban'), onclick: () => SYS.confirm({ title: sys('ban.lift_title'), text: sys('ban.lift_text', { name: m.name || short(m.id) }), ok: sys('ban.lift'), danger: false,
+          path: '/api/nodes/' + id + '/unban', run: (pass) => api('POST', '/api/nodes/' + id + '/unban', { subject: m.id }, pass).then(refresh) }) })
         : h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('ban.button'), onclick: () => banDialog(id, m.id, m.name || short(m.id), false) })))
       : [h('p', { class: 'bc-empty-line', text: search ? t('dash.nobody') : t('dash.no_members') })];
     if (data.members.more && !search) members.push(h('p', { class: 'bc-muted bc-p0', text: t('dash.members_shown', { shown: data.members.list.length, total: net.members }) }));
@@ -1514,10 +1550,12 @@
     }
     const infra = n.standing.roles.includes(t('role.log_leader')) || n.standing.roles.includes(t('role.witness'));
     if (!n.self && !infra && level !== null && level >= 1) {
-      actions.push(h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('seal.withdraw'), onclick: () => confirmDialog(
-        t('seal.withdraw_title', { name: n.name || short(n.id) }), t('seal.withdraw_text')
-          + (dashLogin.node === n.id ? ' ' + t('seal.withdraw_login') : ''),
-        t('seal.withdraw_button'), () => api('POST', '/api/nodes/' + ownerId + '/unseal', { node: n.id }).then(() => { toast('ok', t('seal.withdrawn')); refresh(); })) }));
+      const path = '/api/nodes/' + ownerId + '/unseal';
+      actions.push(h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('seal.withdraw'), onclick: () => SYS.confirm({
+        title: sys('seal.withdraw_title', { name: n.name || short(n.id) }), text: sys('seal.withdraw_text'),
+        warn: dashLogin.node === n.id ? sys('seal.withdraw_login') : null, details: [[sys('seal.confirm_node'), n.id]],
+        ok: sys('seal.withdraw_button'), path,
+        run: (pass) => api('POST', path, { node: n.id }, pass).then(() => { toast('ok', t('seal.withdrawn')); refresh(); }) }) }));
     }
     return h('div', { class: 'srv', 'data-id': n.id },
       h('span', { class: 'srv__nr', text: nr(index) }),
@@ -1576,7 +1614,9 @@
         h('div', { class: 'srv__actions' },
           running
             ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('node.stop'),
-              onclick: (event) => act(event.currentTarget, () => api('POST', '/api/bridge3/' + server.id + '/stop', {}), t('b3.stopped')).then(refresh) })
+              onclick: () => SYS.confirm({ title: sys('b3.stop_title', { name: server.name }), text: sys('b3.stop_text'), ok: sys('node.stop'),
+                path: '/api/bridge3/' + server.id + '/stop',
+                run: (pass) => api('POST', '/api/bridge3/' + server.id + '/stop', {}, pass).then(() => { toast('ok', t('b3.stopped')); refresh(); }) }) })
             : h('button', { class: 'b-btn b-btn--primary b-btn--sm', type: 'button', text: t('node.start'),
               onclick: (event) => act(event.currentTarget, () => api('POST', '/api/bridge3/' + server.id + '/start', {}), t('b3.starting')).then(refresh) }),
           h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('log.file'), onclick: () => logDialog({ name: server.name }, '/api/bridge3/' + server.id + '/log') }),
@@ -1626,17 +1666,15 @@
   }
 
   function bridge3DeleteDialog(server) {
-    const input = h('input', { class: 'b-input', autocomplete: 'off', spellcheck: 'false' });
-    const ok = h('button', { class: 'b-btn b-btn--danger-solid', type: 'button', text: t('common.delete'), disabled: true });
-    input.addEventListener('input', () => { ok.disabled = input.value.trim() !== server.id; });
-    const close = openDialog(h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'b3-del-title' },
-      h('h3', { id: 'b3-del-title', text: t('node.delete_title', { name: server.name }) }),
-      h('p', { text: t('b3.delete_text', { id: server.id }) }),
-      input,
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.cancel'), onclick: () => close() }), ok)));
-    ok.addEventListener('click', async () => {
-      const done = await act(ok, () => api('POST', '/api/bridge3/' + server.id + '/delete', { confirm: input.value }), t('common.deleted'));
-      if (done !== null) { close(); refresh(); }
+    const path = '/api/bridge3/' + server.id + '/delete';
+    SYS.confirm({
+      title: sys('node.delete_title', { name: server.name }), text: sys('b3.delete_text', { id: server.id }),
+      fields: [{ name: 'confirm', label: sys('b3.id'), expect: server.id }], ok: sys('common.delete'), path,
+      run: async (pass, values) => {
+        await api('POST', path, { confirm: values.confirm }, pass);
+        toast('ok', t('common.deleted'));
+        refresh();
+      },
     });
   }
 
@@ -1656,15 +1694,16 @@
           : h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: owner ? t('public.make') : t('public.make_member'), onclick: () => publicDialog(id, summary, owner) })));
     }
     const base = pub.url + '/';
-    const stop = (question, text) => confirmDialog(question, text, t('node.stop'),
-      () => api('POST', '/api/nodes/' + id + '/public-off', {}).then((r) => { if (r && r.warning) toast('warn', t('common.note'), r.warning); refresh(); }));
+    const offPath = '/api/nodes/' + id + '/public-off';
+    const stop = (title, text) => SYS.confirm({ title, text, ok: sys('node.stop'), path: offPath,
+      run: (pass) => api('POST', offPath, {}, pass).then((r) => { if (r && r.warning) toast('warn', t('common.note'), r.warning); refresh(); }) });
     if (!owner) {
       return h('div', { class: 'bc-stack--tight' }, title,
         h('div', { class: 'bc-row' }, pill('ok', t('public.reachable'), 'live')),
         copyField(base, t('public.address_label')),
         h('p', { class: 'bc-muted bc-p0', text: t('public.member_text') }),
         h('div', { class: 'bc-row' }, h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('public.off_member'),
-          onclick: () => stop(t('public.off_member_title'), t('public.off_member_text')) })));
+          onclick: () => stop(sys('public.off_member_title'), sys('public.off_member_text')) })));
     }
     const parts = [title,
       h('div', { class: 'bc-row' }, pub.web ? pill('ok', t('public.web_on'), 'live') : pill('warn', t('public.web_stopped'))),
@@ -1672,14 +1711,17 @@
       h('p', { class: 'bc-muted bc-p0' }, h('a', { href: base, target: '_blank', rel: 'noopener noreferrer', text: t('public.open_start') }), ' · ',
         h('a', { href: base.replace(/\/$/, '') + '/status', target: '_blank', rel: 'noopener noreferrer', text: t('public.status') }),
         summary.funnel_port && summary.funnel_port !== 443 ? ' · ' + t('chip.port', { port: summary.funnel_port }) : '')];
+    const webPath = '/api/nodes/' + id + '/public-web';
+    const web = (on) => SYS.confirm({
+      title: on ? sys('public.web_on_title') : sys('public.web_off_title'), text: on ? sys('public.web_on_text') : sys('public.web_off_text'),
+      ok: on ? sys('public.web_on_button') : sys('public.web_off'), danger: !on, path: webPath,
+      run: (pass) => api('POST', webPath, { on }, pass).then(() => { toast('ok', on ? t('public.web_on_done') : t('public.web_off_done')); refresh(); }) });
     parts.push(h('div', { class: 'bc-row' },
       pub.web
-        ? h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: t('public.web_off'),
-          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/public-web', { on: false }), t('public.web_off_done')).then(refresh) })
-        : h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('public.web_on_button'),
-          onclick: (event) => act(event.currentTarget, () => api('POST', '/api/nodes/' + id + '/public-web', { on: true }), t('public.web_on_done')).then(refresh) }),
+        ? h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: t('public.web_off'), onclick: () => web(false) })
+        : h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('public.web_on_button'), onclick: () => web(true) }),
       h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('public.off'),
-        onclick: () => stop(t('public.off_title'), t('public.off_text')) })));
+        onclick: () => stop(sys('public.off_title'), sys('public.off_text')) })));
     return h('div', { class: 'bc-stack--tight' }, parts);
   }
 
@@ -1688,8 +1730,11 @@
   function reachNowButton(localId, done) {
     const button = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('public.reach_now'), 'data-reach-now': localId });
     button.addEventListener('click', async () => {
-      const result = await act(button, () => api('POST', '/api/nodes/' + localId + '/public', {}));
-      if (!result) return;
+      const path = '/api/nodes/' + localId + '/public';
+      const confirmed = await SYS.confirm({ title: sys('public.reach_title'), text: sys('public.dialog_member'), warn: sys('public.needs'),
+        ok: sys('public.reach_now'), danger: false, wide: true, path, run: (pass) => api('POST', path, {}, pass) });
+      if (!confirmed) return;
+      const result = confirmed.value;
       toast('ok', t('public.reachable'), result.url + '/');
       button.remove();
       done(result.url);
@@ -1783,7 +1828,14 @@
     formDialog(current ? t('login.switch_title') : t('login.set_title'), null, body, current ? t('login.switch_button') : t('login.set_button'), async () => {
       if (!chosen) throw new Error(t('login.choose_missing'));
       if (current && !understood.querySelector('input').checked) throw new Error(t('login.confirm_missing'));
-      const result = await api('POST', '/api/nodes/' + ownerId + '/login-node', { node: chosen });
+      const path = '/api/nodes/' + ownerId + '/login-node';
+      const node = choices.find((n) => n.id === chosen) || { id: chosen };
+      const confirmed = await SYS.confirm({ title: current ? sys('login.switch_title') : sys('login.set_title'),
+        text: sys('login.confirm_text', { name: node.name || short(node.id) }), warn: current ? [sys('login.switch_warn'), sys('login.switch_warn_text')] : null,
+        details: [[sys('seal.confirm_node'), node.id]], ok: current ? sys('login.switch_button') : sys('login.set_button'), danger: Boolean(current), wide: true, path,
+        run: (pass) => api('POST', path, { node: chosen }, pass) });
+      if (!confirmed) return false;
+      const result = confirmed.value;
       toast('ok', t('login.set_done'), result.address);
       refresh();
       return true;
@@ -1843,30 +1895,30 @@
       h('div', { class: 'bc-row' }, now));
   }
 
+  // The 24 words are typed only into the system layer (docs/14 §6.1) - no design sees or styles that field.
   function restoreDialog() {
-    const words = h('textarea', { class: 'b-input b-input--mono', rows: '3', autocomplete: 'off', spellcheck: 'false', placeholder: t('restore.words_example') });
-    const address = h('input', { class: 'b-input b-input--mono', autocomplete: 'off', spellcheck: 'false', placeholder: t('restore.address_example') });
-    const body = [
-      field('restore-words', t('wizard.words_aria'), words, t('restore.words_hint')),
-      field('restore-address', t('restore.address'), address, t('restore.address_hint')),
-      h('div', { class: 'b-banner b-banner--warn', role: 'note' }, icon('warn'),
-        h('span', { class: 'b-banner__text' }, h('b', { text: t('restore.warn') }), ' ', t('restore.warn_text'))),
-    ];
-    formDialog(t('home.restore'), t('restore.lead'), body, t('restore.button'), async () => {
-      const result = await api('POST', '/api/restore', { words: words.value, address: address.value });
-      words.value = '';
-      toast('ok', t('restore.done'), t('restore.done_text'));
-      location.hash = '#/netz/' + result.node;
-      return true;
+    const path = '/api/restore';
+    SYS.confirm({
+      title: sys('home.restore'), text: sys('restore.lead'), warn: [sys('restore.warn'), sys('restore.warn_text')],
+      fields: [
+        { name: 'words', label: sys('wizard.words_aria'), hint: sys('restore.words_hint'), placeholder: sys('restore.words_example'), multiline: true },
+        { name: 'address', label: sys('restore.address'), hint: sys('restore.address_hint'), placeholder: sys('restore.address_example') }],
+      ok: sys('restore.button'), danger: false, wide: true, path,
+      run: async (pass, values) => {
+        const result = await api('POST', path, { words: values.words, address: values.address }, pass);
+        toast('ok', t('restore.done'), t('restore.done_text'));
+        location.hash = '#/netz/' + result.node;
+      },
     });
   }
 
   function deleteSiteDialog(ownerId, a) {
     const name = a.name || short(a.id);
-    confirmDialog(t('site.delete_title', { name }),
-      a.address ? t('site.delete_text_address', { address: a.address }) : t('site.delete_text'),
-      t('site.delete_button'),
-      () => api('POST', '/api/nodes/' + ownerId + '/site-delete', { app: a.id }).then(() => { toast('ok', t('common.deleted'), t('site.deleted', { name })); refresh(); }));
+    const path = '/api/nodes/' + ownerId + '/site-delete';
+    SYS.confirm({ title: sys('site.delete_title', { name }),
+      text: a.address ? sys('site.delete_text_address', { address: a.address }) : sys('site.delete_text'),
+      ok: sys('site.delete_button'), path,
+      run: (pass) => api('POST', path, { app: a.id }, pass).then(() => { toast('ok', t('common.deleted'), t('site.deleted', { name })); refresh(); }) });
   }
 
   // "Make public" (owner node) / "Make reachable" (a member's node): the address shown first (docs/11 §19.1); the port
@@ -1893,7 +1945,13 @@
     const label = owner ? t('public.make') : t('public.make_member');
     formDialog(label, null, body, label, async () => {
       const port = summary.funnel_on || !select.value ? null : Number(select.value);
-      const result = await api('POST', '/api/nodes/' + id + '/public', { funnel_port: port });
+      const path = '/api/nodes/' + id + '/public';
+      const confirmed = await SYS.confirm({ title: owner ? sys('public.confirm_owner') : sys('public.confirm_member'),
+        text: owner ? sys('public.dialog_owner') : sys('public.dialog_member'), details: [[sys('public.port'), port || t('public.port_auto')]],
+        ok: owner ? sys('public.make') : sys('public.make_member'), danger: false, wide: true, path,
+        run: (pass) => api('POST', path, { funnel_port: port }, pass) });
+      if (!confirmed) return false;
+      const result = confirmed.value;
       toast('ok', owner ? t('public.title') : t('public.reachable'), result.url + '/' + (result.sealed ? '' : ' ' + t('public.send_card')));
       refresh();
       return true;
@@ -1951,7 +2009,13 @@
       const request = { confirm: confirm.value.trim(), level, services };
       if (local) request.local = target.local; else request.ausweis = ausweis.value.trim();
       if (services.includes('login') && level !== 3) throw new Error(t('seal.login_level'));
-      await api('POST', '/api/nodes/' + ownerId + '/seal', request);
+      const path = '/api/nodes/' + ownerId + '/seal';
+      const confirmed = await SYS.confirm({ title: sys('seal.confirm_title'),
+        details: [[sys('seal.confirm_node'), (target && target.name) ? target.name + ' · ' + request.confirm : request.confirm],
+          [sys('seal.level'), String(level)],
+          [sys('seal.services'), services.map((value) => (serviceList.find(([id]) => id === value) || [value, value])[1]).join(', ') || '–']],
+        ok: sys('seal.button'), danger: false, path, run: (pass) => api('POST', path, request, pass) });
+      if (!confirmed) return false;
       toast('ok', t('seal.done'), t('dash.level', { level }) + (services.length ? ' · ' + services.join(', ') : ''));
       refresh();
       return true;
@@ -1964,7 +2028,12 @@
     const body = [h('p', { class: 'bc-text', text: isApp ? t('ban.app_text') : t('ban.member_text') }),
       h('div', { class: 'bc-fieldrow' }, field('ban-days', t('ban.days'), days), field('ban-reason', t('ban.reason'), reason))];
     const dlg = formDialog(t('ban.title', { name }), null, body, t('ban.button'), async () => {
-      await api('POST', '/api/nodes/' + ownerId + '/ban', { subject, days: Number(days.value.trim()), reason: reason.value.trim() });
+      const path = '/api/nodes/' + ownerId + '/ban';
+      const request = { subject, days: Number(days.value.trim()), reason: reason.value.trim() };
+      const confirmed = await SYS.confirm({ title: sys('ban.title', { name }), text: isApp ? sys('ban.app_text') : sys('ban.member_text'),
+        details: [[sys('seal.confirm_node'), subject], [sys('ban.confirm_days'), days.value.trim()], [sys('ban.reason'), request.reason]],
+        ok: sys('ban.button'), path, run: (pass) => api('POST', path, request, pass) });
+      if (!confirmed) return false;
       toast('ok', t('ban.banned'));
       refresh();
       return true;
@@ -2276,11 +2345,12 @@
           h('div', { class: 'srv__meta' }, chip(e.c), chip(e.n || (e.f && e.f.name ? t('entries.no_login', { name: e.f.name }) : (e.u ? t('entries.user', { id: short(e.u) }) : t('entries.guest')))),
             chip(new Date(e.t).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })))),
         h('div', { class: 'srv__actions' }, remove));
-      let armed = false;
       remove.addEventListener('click', async () => {
-        if (!armed) { armed = true; remove.textContent = t('entries.really'); return; }
-        const done = await act(remove, () => api('POST', '/api/nodes/' + ownerId + '/site-entry-remove', { app: appKey.id, c: e.c, id: e.id }), t('entries.deleted'));
-        if (done) { item.remove(); total = Math.max(0, total - 1); showCount(); }
+        const path = '/api/nodes/' + ownerId + '/site-entry-remove';
+        const done = await SYS.confirm({ title: sys('entries.delete_title'), text: sys('entries.delete_text'),
+          details: [[sys('entries.entry'), describe(e.f).slice(0, 120) || '–']], ok: sys('common.delete'), path,
+          run: (pass) => api('POST', path, { app: appKey.id, c: e.c, id: e.id }, pass) });
+        if (done) { toast('ok', t('entries.deleted')); item.remove(); total = Math.max(0, total - 1); showCount(); }
       });
       return item;
     };
@@ -2355,12 +2425,13 @@
   }
 
   function revokeNameDialog(ownerId, n) {
-    confirmDialog(t('names.revoke_title', { name: n.address }), t('names.revoke_text'),
-      t('names.revoke'), async () => {
-        await api('POST', '/api/nodes/' + ownerId + '/name-revoke', { name: n.name });
+    const path = '/api/nodes/' + ownerId + '/name-revoke';
+    SYS.confirm({ title: sys('names.revoke_title', { name: n.address }), text: sys('names.revoke_text'), ok: sys('names.revoke'), path,
+      run: async (pass) => {
+        await api('POST', path, { name: n.name }, pass);
         toast('ok', t('names.revoked'), n.address);
         refresh();
-      });
+      } });
   }
 
   function contactDialog(ownerId, current) {
@@ -2405,21 +2476,22 @@
     const when = t('time.ago', { age: age(Date.now() - report.received) });
     const about = report.about || { actions: {} };
     const done = report.status === 'done';
-    const quick = (label, action, title, text) => h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: label,
-      onclick: () => confirmDialog(title, text, label, async () => {
-        await api('POST', '/api/nodes/' + ownerId + '/report-action', { target: report.target, action, report: report.id, reason: t('reports.reason', { reason: report.reason_text }) });
-        toast('ok', t('reports.action_done', { action: label }), report.target);
-        await loadReports(ownerId, true);
-        refresh();
-      }) });
+    const quick = (label, okRef, action, title, text) => h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: label,
+      onclick: () => SYS.confirm({ title, text, ok: okRef, path: '/api/nodes/' + ownerId + '/report-action',
+        run: async (pass) => {
+          await api('POST', '/api/nodes/' + ownerId + '/report-action', { target: report.target, action, report: report.id, reason: t('reports.reason', { reason: report.reason_text }) }, pass);
+          toast('ok', t('reports.action_done', { action: label }), report.target);
+          await loadReports(ownerId, true);
+          refresh();
+        } }) });
     const actions = [];
     if (!done) {
-      if (about.actions.label) actions.push(quick(t('reports.label'), 'label_adult', t('reports.label_title', { target: report.target }),
-        about.app ? t('reports.label_text_app') : t('reports.label_text')));
-      if (about.actions.ban_app) actions.push(quick(t('reports.ban'), 'ban_app', t('reports.ban_title', { target: report.target }),
-        t('reports.ban_text', { id: short(about.app || ''), kind: about.id_kind_text || t('reports.an_app') })));
-      if (about.actions.revoke_name) actions.push(quick(t('reports.revoke'), 'revoke_name', t('names.revoke_title', { name: report.target }),
-        t('reports.revoke_text')));
+      if (about.actions.label) actions.push(quick(t('reports.label'), sys('reports.label'), 'label_adult', sys('reports.label_title', { target: report.target }),
+        about.app ? sys('reports.label_text_app') : sys('reports.label_text')));
+      if (about.actions.ban_app) actions.push(quick(t('reports.ban'), sys('reports.ban'), 'ban_app', sys('reports.ban_title', { target: report.target }),
+        sys('reports.ban_text', { id: short(about.app || ''), kind: about.id_kind_text || t('reports.an_app') })));
+      if (about.actions.revoke_name) actions.push(quick(t('reports.revoke'), sys('reports.revoke'), 'revoke_name', sys('names.revoke_title', { name: report.target }),
+        sys('reports.revoke_text')));
     }
     actions.push(h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: done ? t('reports.reopen') : t('reports.done'),
       onclick: (event) => act(event.currentTarget, async () => {

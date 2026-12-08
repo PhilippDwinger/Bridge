@@ -9,7 +9,9 @@
 //! - **"Übernehmen"** (the button) also renames a desktop shortcut `BridgeControll.lnk` that points to another program
 //!   (Bridge 3's `BUILD_EXE.bat` made one) to `BridgeControll 3.lnk` - it keeps working, the search finds both apart.
 //!   Never without the button, never if `BridgeControll 3.lnk` exists already.
-//! - At the first start the entry is made if there is none (nothing on the desktop is touched then).
+//! - A second entry **"BridgeControll (standard design)"** starts the program with `--standard` - the way back to the
+//!   standard design that no design can hide (docs/14 §7 no. 2); a running app switches too.
+//! - At a start both entries are made if one is missing (nothing on the desktop is touched then).
 //! - **Linux**: an XDG entry `bridgecontroll.desktop` in `~/.local/share/applications` (icon next to it in the app
 //!   folder). **macOS**: not offered.
 
@@ -21,6 +23,8 @@ use crate::texts;
 
 /// Name of the entry (what the search finds).
 pub const ENTRY_NAME: &str = "BridgeControll";
+/// Name of the entry that starts with the standard design (docs/14 §7).
+pub const STANDARD_NAME: &str = "BridgeControll (standard design)";
 /// The Bridge 3 desktop shortcut gets this name.
 pub const OLD_NAME: &str = "BridgeControll 3";
 /// The icon of the entry, built into the program.
@@ -30,8 +34,9 @@ pub const ICON_SVG: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "
 /// File name of the icon in the app folder.
 const ICON_FILE_WINDOWS: &str = "bridgecontroll4.ico";
 const ICON_FILE_XDG: &str = "bridgecontroll4.svg";
-/// File name of the XDG entry.
+/// File names of the XDG entries.
 const XDG_FILE: &str = "bridgecontroll.desktop";
+const XDG_STANDARD_FILE: &str = "bridgecontroll-standard.desktop";
 
 /// Where start menu entries of this user go (`None`: not offered here).
 #[must_use]
@@ -55,10 +60,15 @@ fn entry_path(dir: &Path) -> PathBuf {
     if cfg!(windows) { dir.join(format!("{ENTRY_NAME}.lnk")) } else { dir.join(XDG_FILE) }
 }
 
-/// Whether the entry exists in `dir`.
+/// The file of the entry "BridgeControll (standard design)" in `dir`.
+fn standard_path(dir: &Path) -> PathBuf {
+    if cfg!(windows) { dir.join(format!("{STANDARD_NAME}.lnk")) } else { dir.join(XDG_STANDARD_FILE) }
+}
+
+/// Whether both entries exist in `dir`.
 #[must_use]
 pub fn exists(dir: &Path) -> bool {
-    entry_path(dir).is_file()
+    entry_path(dir).is_file() && standard_path(dir).is_file()
 }
 
 /// A path as a single-quoted PowerShell string (`'` doubled); control characters are refused.
@@ -70,10 +80,12 @@ pub fn ps_quote(path: &Path) -> Result<String, String> {
     Ok(format!("'{}'", text.replace('\'', "''")))
 }
 
-/// The PowerShell script for Windows: the shortcut in `menu` to `exe` with `icon`; with `rename_old`, a desktop
-/// shortcut `BridgeControll.lnk` to another program becomes `BridgeControll 3.lnk`. Prints `renamed` if it did.
+/// The PowerShell script for Windows: the two shortcuts in `menu` to `exe` with `icon` (the second one with
+/// `--standard`); with `rename_old`, a desktop shortcut `BridgeControll.lnk` to another program becomes
+/// `BridgeControll 3.lnk`. Prints `renamed` if it did.
 pub fn windows_script(menu: &Path, exe: &Path, icon: &Path, rename_old: bool) -> Result<String, String> {
     let link = ps_quote(&entry_path(menu))?;
+    let standard = ps_quote(&standard_path(menu))?;
     let menu_dir = ps_quote(menu)?;
     let target = ps_quote(exe)?;
     let work = ps_quote(exe.parent().ok_or(texts::t("startmenu.no_folder"))?)?;
@@ -87,7 +99,14 @@ pub fn windows_script(menu: &Path, exe: &Path, icon: &Path, rename_old: bool) ->
          $l.WorkingDirectory = {work}\n\
          $l.IconLocation = {icon} + ',0'\n\
          $l.Description = 'BridgeControll - Bridge 4'\n\
-         $l.Save()\n"
+         $l.Save()\n\
+         $s = $W.CreateShortcut({standard})\n\
+         $s.TargetPath = {target}\n\
+         $s.Arguments = '--standard'\n\
+         $s.WorkingDirectory = {work}\n\
+         $s.IconLocation = {icon} + ',0'\n\
+         $s.Description = 'BridgeControll - back to the standard design'\n\
+         $s.Save()\n"
     );
     if rename_old {
         script.push_str(&format!(
@@ -110,8 +129,8 @@ pub fn encoded(script: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-/// The XDG entry for Linux desktops.
-pub fn xdg_entry(exe: &Path, icon: &Path) -> Result<String, String> {
+/// The XDG entry for Linux desktops (`standard`: the entry "BridgeControll (standard design)").
+pub fn xdg_entry(exe: &Path, icon: &Path, standard: bool) -> Result<String, String> {
     let text = |path: &Path| {
         let text = path.to_str().ok_or(texts::t("startmenu.path_text"))?.to_owned();
         let bad = |c: char| c == '"' || c == '`' || c == '$' || c == '\\' || c == '%' || c.is_control();
@@ -120,8 +139,9 @@ pub fn xdg_entry(exe: &Path, icon: &Path) -> Result<String, String> {
         }
         Ok::<_, String>(text)
     };
+    let (name, args) = if standard { (STANDARD_NAME, " --standard") } else { (ENTRY_NAME, "") };
     Ok(format!(
-        "[Desktop Entry]\nType=Application\nName={ENTRY_NAME}\nComment=Bridge 4 / BridgeNet\nExec=\"{}\"\nIcon={}\n\
+        "[Desktop Entry]\nType=Application\nName={name}\nComment=Bridge 4 / BridgeNet\nExec=\"{}\"{args}\nIcon={}\n\
          Terminal=false\nCategories=Network;\n",
         text(exe)?,
         text(icon)?
@@ -149,10 +169,10 @@ pub fn set(menu: &Path, app_dir: &Path, exe: &Path, rename_old: bool) -> Result<
     } else {
         let icon = app_dir.join(ICON_FILE_XDG);
         std::fs::write(&icon, ICON_SVG).map_err(|e| format!("{}: {e}", icon.display()))?;
-        let content = xdg_entry(exe, &icon)?;
         std::fs::create_dir_all(menu).map_err(|e| format!("{}: {e}", menu.display()))?;
         let path = entry_path(menu);
-        crate::config::write_private(&path, content.as_bytes())?;
+        crate::config::write_private(&path, xdg_entry(exe, &icon, false)?.as_bytes())?;
+        crate::config::write_private(&standard_path(menu), xdg_entry(exe, &icon, true)?.as_bytes())?;
         Ok(Done { entry: path, renamed_old: false })
     }
 }
@@ -204,6 +224,11 @@ mod tests {
             "renames only a shortcut to another program"
         );
         assert!(!windows_script(&abs("menu"), &abs("x.exe"), &abs("i.ico"), false)?.contains("Rename-Item"));
+        // The second entry: the same program with --standard (and nothing else on its command line).
+        assert!(
+            script.contains("BridgeControll (standard design).lnk") && script.contains("$s.Arguments = '--standard'")
+        );
+        assert_eq!(script.matches("Arguments").count(), 1, "the normal entry has no arguments");
         Ok(())
     }
 
@@ -217,10 +242,13 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn xdg_entry_refuses_shell_specials() -> Result<(), String> {
-        let entry = xdg_entry(&abs("opt/bc/bridgecontroll"), &abs("data/icon.svg"))?;
+        let entry = xdg_entry(&abs("opt/bc/bridgecontroll"), &abs("data/icon.svg"), false)?;
         assert!(entry.contains("Name=BridgeControll\n") && entry.contains("Exec=\""));
+        let standard = xdg_entry(&abs("opt/bc/bridgecontroll"), &abs("data/icon.svg"), true)?;
+        assert!(standard.contains("Name=BridgeControll (standard design)\n"));
+        assert!(standard.contains("bridgecontroll\" --standard\n"), "{standard}");
         for bad in ["opt/b\"c", "opt/$HOME", "opt/`x`", "opt/a%b"] {
-            assert!(xdg_entry(&abs(bad), &abs("i.svg")).is_err(), "{bad}");
+            assert!(xdg_entry(&abs(bad), &abs("i.svg"), true).is_err(), "{bad}");
         }
         Ok(())
     }

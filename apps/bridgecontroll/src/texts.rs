@@ -75,8 +75,8 @@ mod tests {
         found.iter().map(|path| std::fs::read_to_string(path).unwrap_or_default()).collect()
     }
 
-    /// Every key the program uses (`t("…")`, `fill("…"` in Rust, also after a line break, `t('…'` in the screens,
-    /// text markers in the pages).
+    /// Every key the program uses (`t("…")`, `fill("…"` in Rust, also after a line break, `t('…'` and `sys('…'` in
+    /// the screens, text markers in the pages).
     fn used_keys() -> BTreeSet<String> {
         let mut used = BTreeSet::new();
         for source in sources("src", "rs") {
@@ -86,6 +86,8 @@ mod tests {
         }
         for source in sources("ui", "js") {
             used.extend(keys_used(&source, "t(", '\''));
+            // Texts of the system layer: the screens pass only the key (docs/14 §5.7).
+            used.extend(keys_used(&source, "sys(", '\''));
         }
         for source in sources("ui", "html") {
             used.extend(markers(&source));

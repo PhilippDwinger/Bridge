@@ -1,0 +1,19 @@
+/* Forest: light, green accent. */
+:root {
+  --bg: #F4F8F5;
+  --line: #D3E1D8;
+  --text: #10261B;
+  --text-2: #2F4A3C;
+  --muted: #4E6A5B;
+  --accent: #1F7A50;
+  --accent-text: #17633F;
+  --bridge-blue-50: #E6F3EC;
+  --bridge-blue-100: #CDE8D9;
+  --bridge-blue-200: #A3D4B9;
+  --bridge-blue-300: #6FBA92;
+  --bridge-blue-600: #17633F;
+  --bridge-blue-700: #124F32;
+  --field-bg: #F0F6F2;
+  --neutral-bg: #EAF1EC;
+  --track: #DDE9E1;
+}

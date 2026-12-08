@@ -10,8 +10,12 @@ HTML in them must show as text. On the way: screenshots (deviceScaleFactor 1) an
 (fonts loaded, colors from the tokens, no buttons without a design class, no errors in the console). The texts of
 BridgeControll and of the template pages are English (ADR 0034); gate pages and Bridge 3 still speak German.
 
+Design packages (docs/14): every dangerous action is confirmed in the system layer - a closed shadow root that no
+selector reaches, so the test works it like a person through the DevTools protocol (see `System`). The designs are
+switched in the settings with "Keep this design?", Ctrl+Alt+Shift+S brings Standard back.
+
 Call:  python3 apps/bridgecontroll/tests/ui/smoke.py [--exe target/debug/bridgecontroll]
-               [--node-exe target/debug/bridge-node] [--shots <folder>]
+               [--node-exe target/debug/bridge-node] [--shots <folder>] [--channel chrome|msedge]
 """
 
 import argparse
@@ -138,6 +142,105 @@ def start_app(exe, data, port, update=None):
     raise SystemExit("the app does not start")
 
 
+def until(page, expression, timeout=30000):
+    """Waits until `expression` is true in the page. (Not page.wait_for_function: it evaluates a string with eval,
+    which the CSP of BridgeControll refuses - page.evaluate goes through the DevTools protocol.)"""
+    deadline = time.time() + timeout / 1000
+    while not page.evaluate(expression):
+        if time.time() > deadline:
+            raise AssertionError(f"not true in time: {expression}")
+        time.sleep(0.1)
+
+
+class System:
+    """The system layer of BridgeControll (docs/14 §6): an open <dialog> in the closed shadow root of <bc-system>.
+    Playwright's selectors do not reach into it (that is the point); the DevTools protocol sees the whole tree, and
+    the clicks are real mouse clicks at the place of the button - just what the visibility check of the layer allows."""
+
+    def __init__(self, page):
+        self.page = page
+        self.cdp = page.context.new_cdp_session(page)
+
+    @staticmethod
+    def _attrs(node):
+        values = node.get("attributes", [])
+        return dict(zip(values[0::2], values[1::2]))
+
+    @staticmethod
+    def _children(node):
+        return node.get("children", []) + node.get("shadowRoots", [])
+
+    def _text(self, node):
+        if node.get("nodeType") == 3:
+            return node.get("nodeValue", "")
+        return "".join(self._text(child) for child in self._children(node))
+
+    def _find(self, node, test):
+        if test(node):
+            yield node
+        for child in self._children(node):
+            yield from self._find(child, test)
+
+    def dialog(self):
+        """The open system dialog, or None."""
+        root = self.cdp.send("DOM.getDocument", {"depth": -1, "pierce": True})["root"]
+        for host in self._find(root, lambda n: n.get("nodeName") == "BC-SYSTEM"):
+            for shadow in host.get("shadowRoots", []):
+                for dialog in self._find(shadow, lambda n: n.get("nodeName") == "DIALOG" and "open" in self._attrs(n)):
+                    return dialog
+        return None
+
+    def wait(self, text, timeout=30):
+        """Waits for a system dialog that says `text`; returns its text."""
+        deadline = time.time() + timeout
+        while True:
+            dialog = self.dialog()
+            said = self._text(dialog) if dialog else ""
+            if text in said:
+                return said
+            if time.time() > deadline:
+                raise AssertionError(f"no system dialog with {text!r} (open: {said!r})")
+            time.sleep(0.2)
+
+    def closed(self, timeout=60):
+        deadline = time.time() + timeout
+        while self.dialog() is not None:
+            if time.time() > deadline:
+                raise AssertionError(f"the system dialog stays open: {self._text(self.dialog())!r}")
+            time.sleep(0.2)
+
+    def _center(self, node):
+        quad = self.cdp.send("DOM.getBoxModel", {"backendNodeId": node["backendNodeId"]})["model"]["border"]
+        return (quad[0] + quad[2] + quad[4] + quad[6]) / 4, (quad[1] + quad[3] + quad[5] + quad[7]) / 4
+
+    def click(self, label):
+        """Clicks the button `label` of the open system dialog (a real mouse click)."""
+        dialog = self.dialog()
+        assert dialog is not None, f"no system dialog for {label!r}"
+        buttons = [b for b in self._find(dialog, lambda n: n.get("nodeName") == "BUTTON") if self._text(b).strip() == label]
+        assert buttons, f"no button {label!r} in {self._text(dialog)!r}"
+        self.cdp.send("DOM.scrollIntoViewIfNeeded", {"backendNodeId": buttons[0]["backendNodeId"]})
+        x, y = self._center(buttons[0])
+        self.page.mouse.click(x, y)
+
+    def fill(self, label, value):
+        """Types `value` into the field whose label starts with `label`."""
+        dialog = self.dialog()
+        assert dialog is not None, f"no system dialog for {label!r}"
+        for field in self._find(dialog, lambda n: n.get("nodeName") == "LABEL" and self._text(n).startswith(label)):
+            for entry in self._find(field, lambda n: n.get("nodeName") in ("INPUT", "TEXTAREA")):
+                self.cdp.send("DOM.focus", {"backendNodeId": entry["backendNodeId"]})
+                self.page.keyboard.insert_text(value)
+                return
+        raise AssertionError(f"no field {label!r} in {self._text(dialog)!r}")
+
+    def confirm(self, text, label, timeout=60):
+        """Waits for the confirmation that says `text`, clicks `label`, waits until it is done."""
+        self.wait(text)
+        self.click(label)
+        self.closed(timeout)
+
+
 def check_design(page, name, problems):
     """Fonts loaded, body colours from the tokens, every button styled, nothing outside the design system."""
     result = page.evaluate("""async () => {
@@ -188,6 +291,8 @@ def main():
     parser.add_argument("--exe", default="target/debug/bridgecontroll")
     parser.add_argument("--node-exe", default="target/debug/bridge-node")
     parser.add_argument("--shots", default="shots")
+    # A browser of the PC instead of Playwright's own Chromium (e.g. chrome or msedge).
+    parser.add_argument("--channel", default=None)
     args = parser.parse_args()
     os.makedirs(args.shots, exist_ok=True)
     data = tempfile.mkdtemp(prefix="bc-ui-")
@@ -199,8 +304,9 @@ def main():
     console = []
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            browser = playwright.chromium.launch(channel=args.channel) if args.channel else playwright.chromium.launch()
             page = browser.new_page(viewport=VIEWPORT, device_scale_factor=1)
+            system = System(page)
             page.on("console", lambda m: console.append(f"{m.type}: {m.text}") if m.type in ("error", "warning") else None)
             page.on("pageerror", lambda e: console.append(f"pageerror: {e}"))
 
@@ -230,7 +336,7 @@ def main():
             page.fill("#wiz-name", "Testnetz")
             page.click("label:has-text('With invite')")
             # The short name follows the network name; without a Meldeweg the assistant does not go on.
-            page.wait_for_function("document.getElementById('wiz-short').value === 'testnetz'")
+            until(page, "document.getElementById('wiz-short').value === 'testnetz'")
             page.click("button:has-text('On to the words')")
             page.wait_for_selector("#wiz-contact-hint.b-hint--err")
             assert page.query_selector("#words") is None, "no words without a report channel"
@@ -313,6 +419,11 @@ def main():
             page.click(".b-form label.b-check:has-text('Apps (web)')")
             shot("10-siegeln", dialog=True)
             page.click(".b-form button[type=submit]")
+            said = system.wait("Seal this node?")
+            assert "Apps (web)" in said and "Level" in said, said
+            page.screenshot(path=os.path.join(args.shots, "10a-siegeln-bestaetigen.png"))
+            system.click("Seal")
+            system.closed()
             page.wait_for_selector(".srv:has-text('laptop'):has-text('Level 2')", timeout=30000)
             page.wait_for_selector(".srv:has-text('laptop') button:has-text('Withdraw seal')")
             shot("11-dashboard-gesiegelt")
@@ -542,7 +653,7 @@ def main():
             page.wait_for_selector(".b-dialog .srv:has-text('Hallo aus dem Rauchtest!')", timeout=15000)
             shot("57-vorlage-eintraege", dialog=True)
             page.click(".b-dialog .srv:has-text('Hallo aus dem Rauchtest!') button:has-text('Delete')")
-            page.click(".b-dialog .srv:has-text('Hallo aus dem Rauchtest!') button:has-text('Really delete?')")
+            system.confirm("Delete this entry?", "Delete")
             page.wait_for_selector(".b-dialog .srv:has-text('Hallo aus dem Rauchtest!')", state="detached", timeout=15000)
             page.click(".b-dialog button:has-text('Done')")
             # A poll and dates: without a login the page says how to log in.
@@ -589,6 +700,10 @@ def main():
             page.wait_for_selector("[data-tailscale='pub'] [data-public-url='https://pc.tail1234.ts.net/bridge4/testnetz']", timeout=15000)
             shot("26-oeffentlich-machen", dialog=True)
             page.click(".b-form button[type=submit]")
+            system.wait("Make the network public?")
+            page.screenshot(path=os.path.join(args.shots, "26a-oeffentlich-bestaetigen.png"))
+            system.click("Make public")
+            system.closed(90)
             page.wait_for_selector("text=Websites public", timeout=90000)
             page.wait_for_selector("text=https://pc.tail1234.ts.net/bridge4/testnetz/")
             shot("27-dashboard-oeffentlich")
@@ -623,10 +738,12 @@ def main():
             page.wait_for_selector(laptop + ":has-text('Needs a public https address') input[disabled]")
             shot("69a-anmelde-knoten-ausgegraut", dialog=True)
             page.click(laptop + " button:has-text('Make reachable now')")
+            system.confirm("Make this node reachable now?", "Make reachable now", 90)
             page.wait_for_selector(laptop + ":has-text('https://pc.tail1234.ts.net/bridge4/testnetz/laptop') input:not([disabled])", timeout=90000)
             page.locator(".b-form [data-login-choice] label").first.click()
             shot("69-anmelde-knoten-festlegen", dialog=True)
             page.click(".b-form button[type=submit]")
+            system.confirm("takes every login of the network", "Choose")
             page.wait_for_selector("text=Login node: this owner node", timeout=30000)
             page.locator("#abilities").scroll_into_view_if_needed()
             shot("34-dashboard-login", dialog=True)
@@ -665,6 +782,7 @@ def main():
             page.wait_for_selector(".b-toast:has-text('Hosts saved')", timeout=30000)
             page.wait_for_selector(".srv:has-text('Meine Testseite') :text('2 hosts')", timeout=30000)
             page.click("button:has-text('Websites off')")
+            system.confirm("Switch the websites off?", "Websites off")
             page.wait_for_selector("text=Websites off (emergency stop)", timeout=30000)
             shot("30-dashboard-not-aus")
             deadline = time.time() + 20
@@ -722,9 +840,10 @@ def main():
             # Delete (docs/07 §10): the own website goes in the whole network, the address is free.
             page.locator(".srv:has-text('Meine Testseite')").scroll_into_view_if_needed()
             page.click(".srv:has-text('Meine Testseite') button:has-text('Delete')")
-            page.wait_for_selector(".b-dialog :text('Delete for good')")
-            shot("36-website-loeschen", dialog=True)
-            page.click(".b-dialog button:has-text('Delete for good')")
+            system.wait("Delete “Meine Testseite”?")
+            page.screenshot(path=os.path.join(args.shots, "36-website-loeschen.png"))
+            system.click("Delete for good")
+            system.closed()
             page.wait_for_selector("text=is gone in the whole network", timeout=60000)
             page.wait_for_selector(".srv:has-text('Meine Testseite')", state="detached", timeout=60000)
             shot("37-dashboard-geloescht")
@@ -745,15 +864,20 @@ def main():
             page.wait_for_selector(".b-banner:has-text('BridgeControll 9.9.9 is here')", timeout=30000)
             shot("38-update-da")
             page.click(".b-banner button:has-text('Update now')")
-            page.wait_for_selector(".b-dialog :text('Update to 9.9.9?')")
-            shot("39-update-dialog", dialog=True)
-            page.click(".b-dialog button:has-text('Cancel')")
+            system.wait("Update to 9.9.9?")
+            page.screenshot(path=os.path.join(args.shots, "39-update-dialog.png"))
+            system.click("Cancel")
+            system.closed()
 
             # "Netz wiederherstellen" (docs/12 §10.4): the dialog only.
             page.click("button:has-text('Restore a network')")
-            page.wait_for_selector(".b-form :text('The 24 words')")
-            shot("41-netz-wiederherstellen", dialog=True)
-            page.click(".b-form button:has-text('Cancel')")
+            system.wait("The 24 words")
+            # The words go only into the system layer: no field of the page has them.
+            system.fill("The 24 words", "word " * 23 + "word")
+            assert page.evaluate("[...document.querySelectorAll('textarea, input')].every((e) => !e.value.includes('word word'))")
+            page.screenshot(path=os.path.join(args.shots, "41-netz-wiederherstellen.png"))
+            system.click("Cancel")
+            system.closed()
 
             # Storage for the network (docs/09 §4a): how much the owner node gives, at least 2 GB, where the data lies.
             page.goto(base + "/" + owner_hash)
@@ -779,30 +903,55 @@ def main():
             page.wait_for_selector(".b-form", state="detached")
             page.wait_for_selector("h2:has-text('Nodes')", timeout=30000)
 
-            # Settings → Appearance (ADR 0017 Nachtrag 6): the presets change only the colors.
+            # Settings → designs (docs/14): a switch asks "Keep this design?" in the system layer; without "Keep" the
+            # design before comes back; Ctrl+Alt+Shift+S brings Standard back at once.
             page.goto(base + "/#/einstellungen")
-            page.wait_for_selector("label[data-theme-id='nacht']")
+            page.wait_for_selector("label[data-design-id='nacht']")
             shot("58-einstellungen")
             plain = lambda name: page.screenshot(path=os.path.join(args.shots, name + ".png"), full_page=True)
-            for number, theme in ((59, "nacht"), (60, "wald"), (61, "abendrot"), (62, "violett")):
+            for number, design in ((59, "nacht"), (60, "wald"), (61, "abendrot"), (62, "violett")):
                 page.goto(base + "/#/einstellungen")
-                page.wait_for_selector(f"label[data-theme-id='{theme}']")
-                page.click(f"label[data-theme-id='{theme}']")
-                page.wait_for_function(f"document.documentElement.dataset.theme === '{theme}'")
-                if theme == "nacht":
+                page.wait_for_selector(f"label[data-design-id='{design}']")
+                page.click(f"label[data-design-id='{design}']")
+                until(page, f"document.documentElement.dataset.design === '{design}'")
+                system.wait("Keep this design?")
+                if design == "nacht":
                     page.wait_for_timeout(700)
                     plain("59-einstellungen-nacht")
                     number = None
+                system.click("Keep")
+                system.closed()
                 page.goto(base + "/" + owner_hash)
                 page.wait_for_selector("h2:has-text('Nodes')", timeout=30000)
                 page.wait_for_timeout(700)
-                plain(f"{number or 63}-dashboard-{theme}")
+                plain(f"{number or 63}-dashboard-{design}")
             page.reload()
             page.wait_for_selector("h2:has-text('Nodes')", timeout=30000)
-            assert page.evaluate("document.documentElement.dataset.theme") == "violett", "kept and served with the page"
+            assert page.evaluate("document.documentElement.dataset.design") == "violett", "kept and served with the page"
+            # "Go back": the kept design comes back.
             page.goto(base + "/#/einstellungen")
-            page.click("label[data-theme-id='standard']")
-            page.wait_for_function("document.documentElement.dataset.theme === undefined")
+            page.click("label[data-design-id='wald']")
+            system.wait("Keep this design?")
+            system.click("Go back")
+            system.closed()
+            until(page, "document.documentElement.dataset.design === 'violett'")
+            # Motion: Off is on <html> at once.
+            page.click("label[data-motion-id='off']")
+            until(page, "document.documentElement.dataset.motion === 'off'")
+            page.click("label[data-motion-id='auto']")
+            # The way out: Ctrl+Alt+Shift+S.
+            page.keyboard.press("Control+Alt+Shift+KeyS")
+            until(page, "document.documentElement.dataset.design === 'standard'", timeout=10000)
+            assert page.evaluate("fetch('/api/designs/state').then((r) => r.json()).then((s) => s.design)") == "standard"
+            # A dangerous call without the system confirmation is refused by the page itself (docs/14 §6.3).
+            refused = page.evaluate("""() => new Promise((resolve) => {
+                const before = performance.getEntriesByType('resource').length;
+                window.BridgeSystem.confirm.length;  // the layer is there
+                resolve(window.BridgeSystem.dangerous('/api/quit') && window.BridgeSystem.dangerous('/api/nodes/x/delete')
+                    && !window.BridgeSystem.dangerous('/api/nodes/x/start') && !window.BridgeSystem.allows({}, '/api/quit')
+                    && performance.getEntriesByType('resource').length === before);
+            })""")
+            assert refused, "danger list or one-time pass"
 
             page.evaluate("fetch('/api/quit', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})")
             browser.close()

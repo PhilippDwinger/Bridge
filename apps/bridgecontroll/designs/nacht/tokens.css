@@ -1,0 +1,38 @@
+/* Night: dark blue. */
+:root {
+  --bg: #0E1626;
+  --surface: #172238;
+  --line: #2A3A57;
+  --text: #E8EEF9;
+  --text-2: #B9C5DB;
+  --muted: #8D9BB6;
+  --accent: #4C7DFF;
+  --accent-text: #8DACFF;
+  --on-accent: #FFFFFF;
+  --bridge-blue-50: #1A2950;
+  --bridge-blue-100: #213563;
+  --bridge-blue-200: #2C4683;
+  --bridge-blue-300: #3D5DAD;
+  --bridge-blue-600: #6E95FF;
+  --bridge-blue-700: #8DACFF;
+  --ok: #4FD6A0;
+  --ok-bg: #12392B;
+  --warn: #F5B544;
+  --warn-bg: #3B2D12;
+  --err: #FF8A93;
+  --err-bg: #42202A;
+  --neutral-bg: #22304B;
+  --track: #26354F;
+  --field-bg: #121C2E;
+  --ink: #050B18;
+  --control-track: #3A4A68;
+  --control-border: #4A5B7A;
+  --seg-bg: #121C2E;
+  --placeholder: #7F8DA8;
+  --shimmer-a: #1C2840;
+  --shimmer-b: #26354F;
+  --danger-border: #6A2A33;
+  --warn-text: #F5D49A;
+  --info-text: #C9D8FF;
+  --backdrop: rgba(0, 0, 0, .6);
+}

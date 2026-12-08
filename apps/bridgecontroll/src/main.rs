@@ -1,14 +1,16 @@
 //! BridgeControll v2 (ADR 0017).
 //!
 //! ```text
-//! bridgecontroll [--data <app folder>] [--port 7380] [--no-browser] [--autostart] [--after-update <version>]
+//! bridgecontroll [--data <app folder>] [--port 7380] [--no-browser] [--autostart] [--standard]
+//!                [--after-update <version>]
 //! bridgecontroll node [--supervised] --data <node folder> [bridge-node flags]
 //! bridgecontroll gate [--supervised] --listen 127.0.0.1:<port> --routes <file>
 //! ```
 //! Without a command it runs the app: the UI on 127.0.0.1, the browser opens with a one-time login link (also printed),
 //! the nodes marked for autostart start. One app per app folder (an exclusive lock, held while it runs): a second start
 //! only opens the browser (with a new login link, proven by the running app) and ends. `--autostart` (start with the
-//! system): no browser. Ends with Ctrl+C or "Quit" in the UI - or for an update (docs/12): the checked new version
+//! system): no browser. `--standard` (start menu "BridgeControll (standard design)", docs/14 §7): back to the standard
+//! design - also in an app that runs already (the second start asks it, proven with the launch key). Ends with Ctrl+C or "Quit" in the UI - or for an update (docs/12): the checked new version
 //! takes the program's place and starts with `--after-update <old version>` (it waits for the lock), see
 //! [`bridgecontroll::update::hand_over`].
 //!
@@ -26,10 +28,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use bridgecontroll::logfile::{DEFAULT_KEEP, DEFAULT_MAX_BYTES, LogWriter, RotatingLog};
-use bridgecontroll::{InstanceLock, Options, default_app_dir, delegate, open_login};
+use bridgecontroll::{InstanceLock, Options, Want, default_app_dir, delegate, open_login};
 
 const USAGE: &str = "Usage:
-  bridgecontroll [--data <app folder>] [--port 7380] [--no-browser] [--autostart]
+  bridgecontroll [--data <app folder>] [--port 7380] [--no-browser] [--autostart] [--standard]
   bridgecontroll node [--supervised] --data <node folder> [options of bridge-node]
   bridgecontroll gate [--supervised] --listen 127.0.0.1:<port> --routes <file>";
 
@@ -38,12 +40,19 @@ struct AppArgs {
     port: u16,
     browser: bool,
     autostart: bool,
+    standard: bool,
     after_update: Option<String>,
 }
 
 fn app_args(args: &[String]) -> Result<AppArgs, String> {
-    let mut parsed =
-        AppArgs { data: None, port: bridgecontroll::DEFAULT_PORT, browser: true, autostart: false, after_update: None };
+    let mut parsed = AppArgs {
+        data: None,
+        port: bridgecontroll::DEFAULT_PORT,
+        browser: true,
+        autostart: false,
+        standard: false,
+        after_update: None,
+    };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -53,6 +62,7 @@ fn app_args(args: &[String]) -> Result<AppArgs, String> {
                 parsed.port = port.parse().ok().filter(|port| *port >= 1024).ok_or("--port: 1024-65535")?;
             }
             "--no-browser" => parsed.browser = false,
+            "--standard" => parsed.standard = true,
             "--after-update" => {
                 let version = iter.next().ok_or("--after-update needs a version")?;
                 bridge_core::release::Version::parse(version).map_err(|_| "--after-update: a.b.c")?;
@@ -147,7 +157,7 @@ async fn app(args: &[String]) -> ExitCode {
         if parsed.after_update.is_some() { lock_after_update(&app_dir).await } else { InstanceLock::acquire(&app_dir) };
     let lock = match acquired {
         Ok(Some(lock)) => lock,
-        Ok(None) => return second_start(&app_dir, parsed.autostart).await,
+        Ok(None) => return second_start(&app_dir, parsed.autostart, parsed.standard).await,
         Err(message) => {
             eprintln!("{message}");
             return ExitCode::from(2);
@@ -170,6 +180,7 @@ async fn app(args: &[String]) -> ExitCode {
     options.port = parsed.port;
     options.custom_app_dir = custom;
     options.menu_dir = bridgecontroll::startmenu::system_dir();
+    options.standard = parsed.standard;
     let running = match bridgecontroll::start_locked(options, lock).await {
         Ok(running) => running,
         Err(message) => {
@@ -221,9 +232,11 @@ async fn lock_after_update(app_dir: &std::path::Path) -> Result<Option<InstanceL
     }
 }
 
-/// Another app holds the folder's lock: ask it for a login link (it proves its launch key) and open the browser.
-async fn second_start(app_dir: &std::path::Path, autostart: bool) -> ExitCode {
-    let Some(login) = delegate(app_dir).await else {
+/// Another app holds the folder's lock: ask it for a login link (it proves its launch key) and open the browser;
+/// with `standard` it first switches to the standard design.
+async fn second_start(app_dir: &std::path::Path, autostart: bool, standard: bool) -> ExitCode {
+    let want = if standard { Want::Standard } else { Want::Login };
+    let Some(login) = delegate(app_dir, want).await else {
         eprintln!("BridgeControll runs already for {}, but does not answer.", app_dir.display());
         return ExitCode::from(1);
     };
@@ -293,6 +306,7 @@ mod tests {
         let auto = app_args(&args(&["--autostart", "--data", "/x", "--port", "8000"]))?;
         assert!(!auto.browser && auto.autostart && auto.data == Some(PathBuf::from("/x")) && auto.port == 8000);
         assert_eq!(app_args(&args(&["--after-update", "0.1.0"]))?.after_update.as_deref(), Some("0.1.0"));
+        assert!(app_args(&args(&["--standard"]))?.standard && !plain.standard);
         for bad in [
             &["--port", "80"][..],
             &["--port"],

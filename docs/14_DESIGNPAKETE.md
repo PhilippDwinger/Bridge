@@ -128,7 +128,7 @@ Alles andere wird abgelehnt (kein `.js`, `.html` außerhalb von `layouts/`, `.zi
 | `interface` | Schnittstellen-Version `Haupt.Neben`, gegen die das Paket gebaut ist (§5.6). Andere Hauptversion als Bridge → Paket wird nicht geladen (Standard + Hinweis) |
 | `targets` | Teilmenge von `controll`, `browser`, `templates`; mindestens eins |
 | `base` | `standard`: das Standard-CSS lädt zuerst, das Paket darüber (für reine Farb-/Schrift-Pakete). `none`: das Paket bringt alles selbst mit (für Designs wie Grove, die mit dem Standard nichts teilen) |
-| `color_scheme` | `light` oder `dark` – für Formular-Elemente und Bildlaufleisten des Browsers |
+| `color_scheme` | `light`, `dark` oder `auto` (folgt Windows hell/dunkel) – für Formular-Elemente und Bildlaufleisten des Browsers; Bridge setzt `color-scheme` selbst (außerhalb der Ebenen) |
 | `preview` | 4 Farben (`#RRGGBB`) für die Karte in der Auswahl |
 
 Unbekannte Felder → abgelehnt (fail closed, wie überall in Bridge).
@@ -205,12 +205,36 @@ Sonst wäre der Beweis „Standard ist nur ein Paket“ hinfällig.
   `data:`-Adressen (die CSP erlaubt sie nicht): Texturen wie Groves Filmkorn kommen als Datei ins Paket.
 
 ### 5.5 Bewegung
-- Neue Einstellung **„Motion: Full / Subtle / Off“** (Seite Settings, Etappe 2). Bridge setzt `<html data-motion="…">`.
-  „Bewegung reduzieren“ von Windows zählt als **Off**.
+- Neue Einstellung **„Motion: Auto / Full / Subtle / Off“** (Seite Settings, Etappe 2). Voreinstellung **Auto**
+  (Paddy 08.12.): Bridge folgt der Windows-Einstellung „Animationen anzeigen“ (im Browser `prefers-reduced-motion`) –
+  aus → **Off**, an → **Full**. Ändert man sie in Windows, folgt Bridge sofort, ohne Neuladen. Wer bei ausgeschalteten
+  Windows-Animationen trotzdem etwas Bewegung will, wählt **Subtle** ausdrücklich; eine ausdrückliche Wahl gilt immer.
+  (Paddy: „Off bzw. Subtle“ – Auto nimmt Off, weil nur Off von Bridge erzwungen wird; Subtle bleibt eine Wahl.)
+- Bridge setzt `<html data-motion="full|subtle|off">` – immer den **wirksamen** Wert, Pakete fragen nur diesen ab. Bis
+  Bridges Skript läuft, steht bei Auto `auto` dort; `bridge-lock` behandelt `auto` unter
+  `@media (prefers-reduced-motion: reduce)` wie Off, es blitzt also keine Animation auf.
 - **Off wird erzwungen**: In `bridge-lock` stehen `animation: none !important; transition: none !important` für alles –
   ein Paket kann das nicht aufheben.
 - **Subtle** ist eine Bitte an das Paket (keine Hintergrund-Animationen, nichts Dauerndes) – wie Groves
   `data-bewegung="dezent"`. Signature (Etappe 5) und Grove (Etappe 6) halten sich daran.
+- **Pause, wenn nicht sichtbar** (Paddy 08.12.): Ist das Fenster oder der Tab nicht sichtbar (minimiert, ganz verdeckt,
+  anderer Tab – `visibilitychange`), setzt Bridge `<html data-paused>`; `bridge-lock` hält dann jede Animation an
+  (`animation-play-state: paused !important`), Bridges Bewegungs-Wächter auch die, die er selbst gesteuert hat. Wieder
+  sichtbar → alles läuft dort weiter, wo es stand.
+- **Höchstens so viele Animationen zugleich** (Paddy 08.12.: Bridge soll bei Freunden auch auf schwachen PCs flüssig
+  laufen): Der Bewegungs-Wächter (`ui/motion.js`, Bridge-Code) zählt die laufenden CSS-Animationen der Seite – höchstens
+  **24** zugleich, auf **schwachen PCs 12**. Schwach heißt: der Browser meldet ≤ 4 Prozessor-Kerne
+  (`navigator.hardwareConcurrency`) oder ≤ 4 GB Arbeitsspeicher (`navigator.deviceMemory`); Bridge setzt dann
+  `<html data-weak>`, damit ein Paket Teures (Unschärfe-Filter, große Schatten) weglassen kann. Jede Animation über dem
+  Limit: eine **endliche** springt sofort ans Ende (der Inhalt ist da, nur ohne Bewegung), eine **endlose** (Deko) wird
+  angehalten und läuft weiter, sobald wieder Platz ist (die älteste Wartende zuerst). Nicht gezählt und nie angehalten:
+  Bridges Lade-Anzeigen (`b-spin`, `b-ring`, `b-pill__spin`, Bogen-Loader, Trittsteine, Lade-Balken) – sie zeigen, dass
+  gearbeitet wird – und Übergänge (`transition`, kurz und vom Nutzer ausgelöst). Das Limit gilt für alles, also auch
+  für die Animations-Bausteine (§5.6a) jedes Pakets.
+- `design/components.css` hat eine eigene Regel für `prefers-reduced-motion` (Dauer fast null, `!important` in der Ebene
+  `standard`); sie schlägt jede ausdrückliche Wahl „Full“/„Subtle“, solange Windows-Animationen aus sind. Bridges
+  Regel in `bridge-lock` ersetzt sie; der Design-Claude ist gefragt, sie zu entfernen (`design/FRAGEN.md`). Bis dahin
+  wirkt Full/Subtle bei ausgeschalteten Windows-Animationen nur eingeschränkt.
 
 ### 5.6 Layouts: Struktur ändern ohne JavaScript
 **Schnittstelle.** Bridge beschreibt je Seite fest, welche **Daten**, **Aktionen** und **Bausteine** es gibt. Die
@@ -290,7 +314,9 @@ einem Paket.
    | `network-map` | kleines SVG des Netzes: Knoten als Kreise, Verbindungen als Linien, Positionen von Bridge berechnet, Klassen nach Rolle und Zustand, Ereignisse an Knoten und Linien | lebendige Netz-Ansicht im Dashboard (später die große Network Map) |
    | `counter` | Zahl eines Felds mit `--value`/`--from` für CSS-Zähleffekte (`@property` + `counter`) | Kennzahlen, die hochzählen |
 - **Bewegung** (§5.5): „Off“ → Bausteine statisch, `ambient` leer, keine Ereignisse (und `bridge-lock` stoppt alles);
-  „Subtle“ → `ambient` leer, Ereignisse bleiben.
+  „Subtle“ → `ambient` leer, Ereignisse bleiben. Unsichtbares Fenster → alles pausiert; das Limit gleichzeitiger
+  Animationen (§5.5) gilt auch hier; auf schwachen PCs hat `ambient` höchstens 16 Elemente und es laufen höchstens 3
+  Ereignisse zugleich (sonst 6).
 - **Kosten**: Ein Baustein, den kein Layout platziert, kostet nichts. Standard platziert keinen – er bleibt schlicht
   und schnell.
 - **Grenzen**: ≤ 8 Animations-Bausteine je Seite, ≤ 48 Elemente in `ambient`, ≤ 64 Knoten in `network-map`.
@@ -322,16 +348,21 @@ Fünf unabhängige Sicherungen (jede allein soll reichen; zusammen sind sie die 
    der Ebenen nie schlagen.
 2. **Oberste Schicht des Browsers**: Jeder System-Dialog ist ein `<dialog>`, geöffnet mit `showModal()` – er liegt
    über allem; nichts aus dem Paket kann ihn überdecken (Layouts dürfen keine `dialog`, `popover`, `popovertarget`,
-   `command`/`commandfor` enthalten, §8.2). `bridge-lock` hält am Dialog, an `html` und `body` fest: `display`,
-   `visibility`, `opacity`, `transform`, `filter`, `clip-path`, `mask`, `zoom`, `position`, `inset`,
-   `pointer-events`, `content-visibility`.
-3. **Geschlossenes Shadow DOM**: Der Inhalt ist ein eigenes Element `<bc-system>` mit geschlossenem Shadow Root und
-   eigener Datei `/ui/system.css`. Selektoren des Pakets erreichen das Innere nicht. In `:host` stehen
+   `command`/`commandfor` enthalten, §8.2). Der Dialog liegt **im** Shadow DOM (Sicherung 3) – kein Selektor des
+   Pakets erreicht ihn. `bridge-lock` hält an `html`, `body` und dem Wirt `bc-system` fest: `display`, `visibility`,
+   `opacity`, `transform`, `filter`, `clip-path`, `mask`, `zoom`, `position`, `inset`, `pointer-events`,
+   `content-visibility` (ein verstecktes `html`/`body` würde auch die oberste Schicht verstecken). Hinweise der
+   System-Schicht („Standard design is back.“) sind `popover` im selben Shadow DOM – ebenfalls oberste Schicht.
+3. **Geschlossenes Shadow DOM**: Der Inhalt ist ein eigenes Element `<bc-system>` (direkt in `body`) mit geschlossenem
+   Shadow Root und eigener Datei `/ui/system.css`. Selektoren des Pakets erreichen das Innere nicht. In `:host` stehen
    `all: initial !important` sowie `direction: ltr`, `unicode-bidi: isolate`, `color-scheme: light` (je
-   `!important` – bei `!important` gewinnt das Innere). Die System-CSS nutzt **keine CSS-Variablen**, **nur px**
-   (kein `rem`, das hinge an `html`) und nur die Schriften `Bridge System Sans/Display/Mono` (reservierte Namen, §5.4) –
+   `!important` – bei `!important` gewinnt das Innere). Die System-CSS nutzt **keine CSS-Variablen**, **feste Maße**
+   (px, für die Fenstergröße vw/vh; kein `rem`, das hinge an `html`) und nur die Schriften `Bridge System Sans/Display/Mono` (reservierte Namen, §5.4) –
    so kann ein Paket weder über Variablen, `@property` noch über eine Schrift mit vertauschten Zeichen
-   („Delete“ sieht aus wie „Save“) hineinwirken.
+   („Delete“ sieht aus wie „Save“) hineinwirken. Die `@font-face`-Regeln dieser Schriften stehen außerhalb jeder Ebene
+   in `/ui/system-fonts.css` (Chrome liest `@font-face` im Shadow DOM nicht). Die System-Schicht hat **keine
+   Animationen**: Dialoge erscheinen sofort – nichts zu pausieren oder zu begrenzen, und die Sichtbarkeits-Prüfung sieht
+   nie einen halb eingeblendeten Dialog.
 4. **Sichtbarkeits-Prüfung zur Laufzeit**: Bevor Bridge einen Klick in der System-Schicht ausführt (und beim Öffnen),
    prüft es: Dialog im Bild, berechnete Stile sichtbar (auch von `html`/`body`), und `elementFromPoint` an mehreren
    Punkten trifft wirklich den Dialog. Schlägt das fehl → **sofort Standard** für diese Sitzung + Hinweis (fail
@@ -344,21 +375,35 @@ Fünf unabhängige Sicherungen (jede allein soll reichen; zusammen sind sie die 
 - Jede Aktion der Schnittstelle hat eine Gefahrenstufe. Bei `danger` ruft Bridges JS **nie** direkt die API, sondern
   öffnet die System-Bestätigung mit dem **echten** Namen der Aktion und dem Ziel aus dem eingebauten Katalog
   (z. B. „Delete node “Paddys PC”?“). Wo es heute schon so ist, bleibt es (Löschen erst nach Eintippen des Namens).
-- Heute gefährlich (Etappe 2 legt die Liste im Code fest, ein Test gleicht sie mit den API-Routen ab): Knoten stoppen,
-  Knoten löschen, BridgeControll beenden, Website/App löschen, fremde Einträge löschen, Bridge-3-Server löschen,
-  siegeln/Siegel entziehen, sperren/entsperren, Namen widerrufen, Anmelde-Knoten wechseln, öffentlich machen/„Websites
-  aus“/nicht mehr öffentlich, Netz wiederherstellen (24 Wörter), Owner-Backup, Design importieren/löschen. Später:
-  Owner-Wechsel, Not-Aus, LENA/LENA Apex.
+- Gefährlich ist, was sich nicht zurücknehmen lässt, etwas Laufendes beendet, etwas ins Internet stellt, Vertrauen im
+  Netz ändert oder die 24 Wörter braucht. Die Liste steht in `apps/bridgecontroll/ui/danger.json` (Routen-Muster mit
+  `*` für eine ID); Bridges JS bekommt sie als `/ui/danger.js`. Ein Test ordnet **jede** `POST`-Route von
+  `api.rs` entweder der Liste oder der Liste der harmlosen Routen zu – eine neue Route ohne Einordnung macht den Test
+  rot. Stand Etappe 2: Knoten stoppen, Knoten löschen, BridgeControll beenden, Update installieren (startet alles neu),
+  Website/App löschen, fremde Einträge löschen, Bridge-3-Server stoppen/löschen, siegeln/Siegel entziehen,
+  sperren/entsperren, Aktionen aus Meldungen, Namen widerrufen, Anmelde-Knoten setzen/wechseln, öffentlich
+  machen/„Websites an/aus“/nicht mehr öffentlich, Netz wiederherstellen (24 Wörter). Etappe 4: Design importieren/
+  löschen. Später: Owner-Wechsel, Not-Aus, LENA/LENA Apex. „Back up now“ ist **nicht** gefährlich (legt nur eine
+  verschlüsselte Kopie ab).
+- **Sperre im Code**: Bridges `api()` schickt eine Route der Liste nur mit einem **Einmal-Pass**, den allein die
+  System-Bestätigung ausgibt – nachdem der Nutzer dort bestätigt hat und die Sichtbarkeits-Prüfung bestanden ist; der
+  Pass gilt für genau diese Route und einen Aufruf. Fehlt er, lehnt `api()` ab (und meldet es in der Konsole – der
+  UI-Test schlägt dann fehl). So kann auch ein späterer Fehler im Layout-Renderer (Etappe 3) keine gefährliche Aktion
+  ohne echte Bestätigung auslösen.
+- **Mit Formular** (Siegeln, Sperren, Anmelde-Knoten, Öffentlich machen): Das Formular bleibt im Design; „Absenden“
+  öffnet die System-Bestätigung mit Aktion, Ziel und den gewählten Werten. **Wiederherstellen** (24 Wörter) ist ganz
+  System-Schicht. Schritt 2 des Assistenten (24 Wörter anzeigen und abfragen) wird in Etappe 3 eine System-Seite, die
+  kein Layout ersetzen kann – bis dahin kann ohnehin kein Paket die Struktur ändern.
 
 ## 7. Immer zurück zum Standard (Notausgänge)
 Mehrere unabhängige Wege; kein Design kann sie blockieren (Z6):
 | # | Weg | Wann | Wie |
 |---|---|---|---|
 | 1 | **Tastenkürzel `Ctrl+Alt+Shift+S`** | Etappe 2 | Bridges JS fängt es als Erstes ab (Capture, vor allem anderen) → sofort Standard, gespeichert; System-Hinweis „Standard design is back.“ Geht nicht, solange der Fokus in einer fremden Seite im Bridge-Browser liegt |
-| 2 | **Startmenü „BridgeControll (standard design)“** | Etappe 2 | zweiter Eintrag neben „BridgeControll“, startet `bridgecontroll --standard`. **Läuft BridgeControll schon** (Paddy 08.12.): die laufende Instanz schaltet auf Standard und öffnet den Browser – der Wunsch „standard“ steckt im MAC des Start-Protokolls (`POST /api/launch`), ohne Beweis des Start-Schlüssels passiert nichts. Offene Seiten merken den Wechsel spätestens nach 2 s (die Übersicht trägt eine Design-Epoche) |
+| 2 | **Startmenü „BridgeControll (standard design)“** | Etappe 2 | zweiter Eintrag neben „BridgeControll“, startet `bridgecontroll --standard`; wird beim Start ergänzt, wenn er fehlt. **Läuft BridgeControll schon** (Paddy 08.12.): die laufende Instanz schaltet auf Standard und öffnet den Browser – der Wunsch „standard“ steckt im MAC des Start-Protokolls (`POST /api/launch` mit `X-Launch-Want: standard`; Beweis unter der eigenen Domäne `bridgecontroll/launch-standard`, ein normaler Start-Beweis gilt dafür nicht), ohne Beweis des Start-Schlüssels passiert nichts. Kennt die laufende Instanz das noch nicht (älteres Programm), öffnet der zweite Start wenigstens den Browser. Offene Seiten merken den Wechsel spätestens nach 2 s (sie fragen `GET /api/designs/state` mit der Design-Epoche) |
 | 3 | **Startoption `--standard`** | Etappe 2 | wie 2, für den Notfall aus der Konsole |
 | 4 | **Konsole `bridge design reset`** | Phase 10 | sobald die Konsole `bridge` existiert |
-| 5 | **„Keep this design?“** | Etappe 2 | nach jedem Wechsel auf ein anderes Design als Standard und nach jedem Import: 15 s Countdown in der System-Schicht, ohne „Keep“ zurück zum vorigen Design (wie bei der Windows-Bildschirmauflösung). **Der Server zählt mit**: ohne „Keep“ bis Ablauf + 5 s schaltet er selbst zurück – auch wenn die Seite kaputt, versteckt oder geschlossen ist; ein Neustart während des Countdowns startet mit dem vorigen Design |
+| 5 | **„Keep this design?“** | Etappe 2 | nach jedem Wechsel auf ein anderes Design als Standard und nach jedem Import: 15 s Countdown in der System-Schicht, „Keep“ oder „Go back“; ohne „Keep“ zurück zum vorigen Design (wie bei der Windows-Bildschirmauflösung). **Der Server zählt mit**: ohne „Keep“ bis Ablauf + 5 s schaltet er selbst zurück – auch wenn die Seite kaputt, versteckt oder geschlossen ist; ein Neustart während des Countdowns startet mit dem vorigen Design. Zurück zu Standard braucht keinen Countdown |
 | 6 | **Automatisch** | Etappe 2 | Paket lädt nicht, ist kaputt, Prüfung schlägt beim Laden fehl, falsche Schnittstellen-Version, Sichtbarkeits-Prüfung schlägt fehl → Standard + Hinweis (mit Grund) |
 | 7 | **Tray-Symbol** „Standard design“ | Etappe 8 | Paddy 08.12.: „beides“ – Symbol unten rechts mit „Open BridgeControll“, „Standard design“, „Quit“. Gehört zum System (kein Design) |
 
@@ -432,16 +477,23 @@ zwischen zwei Parsern.
   (Idee aus Grove „Laub“).
 
 ## 9. Speichern und Ausliefern
-- `<App-Ordner>/appearance.json` (≤ 4 KiB): `{"design": "<id>", "motion": "full|subtle|off", "pending": {"design",
-  "previous", "until"}?}`; das alte `{"theme": …}` wird gelesen. Unbekannt, kaputt, zu groß → Standard.
+- `<App-Ordner>/appearance.json` (≤ 4 KiB): `{"design": "<id>", "motion": "auto|full|subtle|off", "pending":
+  {"previous", "until"}?}`; das alte `{"theme": …}` wird gelesen. Unbekannt, kaputt, zu groß → Standard und Auto.
 - Pakete werden **nur beim Laden** (Start, Wechsel, „Reload“) gelesen, voll geprüft und neu geschrieben im Speicher
   gehalten (nur das aktive Paket + Standard). Ausgeliefert unter `/designs/<id>/<hash>/<pfad>` – genaue Pfade aus dem
   geprüften Verzeichnis, kein Dateisystem hinter der URL (wie `assets.rs`); mit Sitzung; `<hash>` = Hash des
   geprüften Pakets (darf gecacht werden).
-- Die Startseite kommt gleich mit `data-design` und `data-motion` aus dem Programm (kein Aufblitzen).
-- API (Etappen 2/4): `GET /api/designs` (Liste mit Herkunft, Vorschau, aktiv, pending), `POST /api/designs/use`,
-  `/keep`, `/standard`, `/import`, `/delete`, `/reload`, `/new`, `GET /api/designs/<id>/export`. Wechsel, Rückfall und
-  Import stehen mit Grund im Protokoll `bridgecontroll.log` (kein Transparenz-Log: rein lokale Einstellung).
+- Die Startseite kommt gleich mit `data-design` und `data-motion` aus dem Programm (kein Aufblitzen). Die Lade-Datei
+  `/designs/look.css` (immer frisch, `no-store`; nach einem Wechsel lädt die Seite sie mit `?e=<Epoche>` neu) setzt
+  die Ebenen (§5.2), lädt `/ui/lock.css` in `bridge-lock`, Standard (bei `base: standard`) in `standard` und die
+  Dateien des Pakets unter `/designs/<id>/<hash>/…` in `design`, danach außerhalb der Ebenen `color-scheme`.
+  `<hash>` wechselt mit dem Inhalt; ein falscher Hash oder Pfad → 404.
+- API (Etappe 2): `GET /api/designs` (Liste mit Namen, Vorschau, aktiv, Countdown, Motion), `GET /api/designs/state`
+  (nur Design, Motion, Epoche, Hinweis – klein, für die 2-s-Abfrage), `POST /api/designs/use` `{"design"}`, `/keep`,
+  `/revert` (Countdown abbrechen → voriges Design), `/standard` `{"reason"?}` (Notausgang, Rückfall),
+  `/motion` `{"motion"}`. Etappe 4: `/import`, `/delete`, `/reload`, `/new`, `GET /api/designs/<id>/export`. Die
+  frühere Einstellung `POST /api/settings {"theme"}` entfällt. Wechsel, Rückfall und Notausgänge stehen mit Grund im
+  Protokoll `bridgecontroll.log` (kein Transparenz-Log: rein lokale Einstellung).
 
 ## 10. Vorlagen-Websites und Bridge-Browser (Etappe 7)
 - Teil `templates/` eines Pakets: `templates/design.css` setzt die Variablen der Vorlagen (`--bg --fg --muted --accent
@@ -466,6 +518,7 @@ zwischen zwei Parsern.
 | Texte | ≤ 4.000 Schlüssel, je ≤ 2.000 Zeichen (wie der Katalog) |
 | Animationen | ≤ 8 Animations-Bausteine je Seite; `ambient` ≤ 48 Elemente; `network-map` ≤ 64 Knoten; `split-text` ≤ 200 Zeichen; Ereignis ≤ 4 s, höchstens eins je Element je 500 ms |
 | Countdown | 15 s, Server-Rückfall nach 20 s |
+| Animationen zugleich | ≤ 24, auf schwachen PCs ≤ 12 (§5.5); Ereignisse zugleich ≤ 6 (schwach: 3) |
 | Import | ein Import zugleich, Körper ≤ 8 MiB |
 
 ## 12. Abteile und Dateien
@@ -496,7 +549,9 @@ zwischen zwei Parsern.
   Bestätigungsdialog erscheint); ZIP-Bombe; Pfad nach außen (`../`, `/abs`, `C:\`, `\\server`); doppelte Namen.
 - **BridgeControll**: Wechsel, Countdown (ohne Klick zurück – auch mit geschlossener Seite, über den Server),
   `--standard` mit und ohne laufende Instanz, gefälschte Start-Anfrage ohne Schlüssel (nichts passiert), kaputtes Paket
-  beim Start, Motion „Off“ erzwungen.
+  beim Start, Motion „Off“ erzwungen, Motion „Auto“ folgt `prefers-reduced-motion` (im UI-Test per Emulation), Pause
+  bei verstecktem Tab, Limit gleichzeitiger Animationen (30 endlose Deko-Animationen → höchstens 24 laufen, mit
+  `data-weak` höchstens 12; Lade-Anzeigen laufen immer), jede `POST`-Route eingeordnet, `api()` ohne Pass abgelehnt.
 - **Animationen**: Ereignis wird genau einmal gesetzt und wieder entfernt (auch ohne `animationend`, nach 4 s), erst
   nach Bestätigung durch die Daten; Grenzen der Bausteine (`count` 49 → abgelehnt); „Off“ → keine Ereignisse, `ambient`
   leer; „Subtle“ → `ambient` leer; Standard platziert keinen Animations-Baustein.
@@ -521,11 +576,14 @@ zwischen zwei Parsern.
 ## 15. Etappen (je eine Sitzung)
 1. **Ist-Stand + Spezifikation** – diese Datei, ADR 0035 (erledigt 08.12.2026).
 2. **Fundament**: Lade-Datei mit Ebenen, `bridge-lock`, Tokens statt fester Werte in `app.css`, Standard und die 5
-   Farb-Vorlagen als eingebaute Pakete, `data-design`/`data-motion`, Einstellung „Motion“, System-Schicht
-   abgekapselt (Dialog + Shadow DOM + Sichtbarkeits-Prüfung), gefährliche Aktionen über die System-Bestätigung,
-   Notausgänge 1, 2 (Startmenü, auch bei laufender Instanz), 3, 5, 6. Noch kein Import (nur eingebaute Pakete).
+   Farb-Vorlagen als eingebaute Pakete, `data-design`/`data-motion`, Einstellung „Motion“ (Voreinstellung Auto nach
+   Windows), Pause bei unsichtbarem Fenster, Limit gleichzeitiger Animationen, System-Schicht abgekapselt (Dialog +
+   Shadow DOM + Sichtbarkeits-Prüfung), gefährliche Aktionen über die System-Bestätigung (mit Sperre in `api()`),
+   Notausgänge 1, 2 (Startmenü, auch bei laufender Instanz), 3, 5, 6. Noch kein Import (nur eingebaute Pakete); das
+   Abteil `bridge-design` beginnt mit `design.json`.
 3. **Layouts**: Schnittstelle 1.0 (Seiten, Daten, Aktionen, Bausteine, Ereignisse, Variablen, Animations-Bausteine
-   aus §5.6a), Renderer, Standard-Layouts = heutiges Aussehen, englische Routen.
+   aus §5.6a), Renderer, Standard-Layouts = heutiges Aussehen, englische Routen, Schritt 2 des Assistenten als
+   System-Seite.
 4. **Import/Export + alle Prüfungen**, Design-Ordner mit „Reload“, „New design from Standard“, Signatur, Angriffs-Pakete
    in den Tests.
 5. **Bridge Signature**, sobald das ZIP aus dem Design-Chat in `Bridge_Claude\design\bridge-signature\` liegt
