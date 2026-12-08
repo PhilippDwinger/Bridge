@@ -64,6 +64,7 @@ async fn net_with_site(app: &TestApp) -> Result<String, String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn make_a_network_public_switch_websites_off_and_back() -> TestResult {
+    let _turn = common::PUBLIC_NODES.lock().await;
     let fake = Arc::new(FakeTailscale { host: Some("pc.tail1234.ts.net".into()), ..FakeTailscale::default() });
     let shared = Arc::clone(&fake);
     let app = start_with(move |options| {
@@ -227,6 +228,7 @@ async fn make_a_network_public_switch_websites_off_and_back() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn refusals_leave_the_node_as_it_was() -> TestResult {
+    let _turn = common::PUBLIC_NODES.lock().await;
     let fake = Arc::new(FakeTailscale {
         host: Some("pc.tail1234.ts.net".into()),
         refuse_funnel: Some(
@@ -291,6 +293,7 @@ async fn refusals_leave_the_node_as_it_was() -> TestResult {
 /// through its gate, websites do not (no level 3), the owner seals it again with the new address.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_member_pc_makes_its_node_reachable() -> TestResult {
+    let _turn = common::PUBLIC_NODES.lock().await;
     let owner_app = start_with(|options| options.poll_interval = Duration::from_millis(500)).await?;
     let owner = net_with_site(&owner_app).await?;
     let invite = owner_app.ok(&format!("/api/nodes/{owner}/invite"), &json!({"uses": 5, "days": 30})).await?;

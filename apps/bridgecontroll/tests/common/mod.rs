@@ -16,6 +16,11 @@ pub type TestResult = Result<(), String>;
 /// The Meldeweg of the networks the tests create (docs/08 §2: required).
 pub const CONTACT: &str = "meldungen@example.org";
 
+/// One test with public nodes at a time (per test program). Every app picks the loopback reader port of a public node
+/// from 7601 on and checks only that the port is free right now; two apps side by side can both pick a port before
+/// either node holds it - the second node then cannot listen and never answers. A real PC has one app.
+pub static PUBLIC_NODES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The program itself: started in node mode for every node.
 pub fn node_exe() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_bridgecontroll"))

@@ -70,6 +70,7 @@ async fn dash_node(app: &TestApp, owner: &str, node_id: &str) -> Result<Value, S
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_assistant_and_join_make_nodes_public_by_themselves() -> TestResult {
+    let _turn = common::PUBLIC_NODES.lock().await;
     let fake = Arc::new(FakeTailscale {
         host: Some("pc.tail1234.ts.net".into()),
         serve: Some(PRIVATE_443.into()),
@@ -193,6 +194,7 @@ async fn the_assistant_and_join_make_nodes_public_by_themselves() -> TestResult 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_tailscale_the_node_is_made_anyway_in_the_lan() -> TestResult {
+    let _turn = common::PUBLIC_NODES.lock().await;
     // Not signed in: the network is made, reachable in the LAN (switched on), with the step that helps.
     let logged_out = Arc::new(FakeTailscale::default());
     let shared = Arc::clone(&logged_out);
@@ -222,8 +224,17 @@ async fn without_tailscale_the_node_is_made_anyway_in_the_lan() -> TestResult {
     let created =
         app.wizard_create(&wizard, json!({"tailscale": true, "public_url": "https://bridge.example.org/netz"})).await?;
     assert_eq!((created["public"].clone(), created["public_error"].clone()), (Value::Null, Value::Null));
-    // Without a link the answer says why (a warning) - into the error, so a red CI run shows it.
-    let text = created["link"].as_str().ok_or_else(|| format!("no invite link: {created}"))?;
+    // Without a link the answer says why (a warning) and the node's own log shows what it did - both into the error,
+    // so a red CI run shows them (this step is red now and then on Linux only).
+    let text = created["link"].as_str().ok_or_else(|| {
+        let id = created["node"].as_str().unwrap_or_default();
+        let log = std::fs::read_to_string(
+            app.dir.path().join("app").join(bridgecontroll::LOGS_DIR).join(format!("{id}.log")),
+        )
+        .unwrap_or_else(|error| format!("(no node log: {error})"));
+        let tail: Vec<&str> = log.lines().rev().take(60).collect::<Vec<_>>().into_iter().rev().collect();
+        format!("no invite link: {created}\nnode log (end):\n{}", tail.join("\n"))
+    })?;
     let link = bridge_core::JoinLink::parse(text).map_err(|e| e.to_string())?;
     assert_eq!(link.gateway, "https://bridge.example.org/netz");
     let own = app.row(created["node"].as_str().ok_or("no node")?).await?;
