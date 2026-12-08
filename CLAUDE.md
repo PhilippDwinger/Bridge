@@ -29,9 +29,11 @@ Zuerst lesen: `docs/00_GRUNDSAETZE.md` (Zero Trust Z1–Z10, Struktur S1–S6, C
 - Den Ordner `C:\Users\phili\Documents\Grove` ändern, bauen oder committen – nur lesen; Benötigtes nach Bridge4 kopieren.
 - Ordner `Bridge2` ändern. `apps/bridgecontroll/design/` ändern (gehört dem Design-Claude; nur an `FRAGEN.md`
   anhängen).
-- Pushen – das macht Paddy. Claude committet nur lokal.
 
 ## Projekt
+- **Pushen**: Claude pusht fertige Commits selbst auf `bridge-4`, sobald fmt, clippy und Tests lokal grün sind
+  (Paddy, 08.12.2026: „Pushe ab nun immer automatisch, wenn es passt“). Nie force-push, nie andere Branches,
+  nichts aus `Bridge2`/Grove. Danach die CI ansehen und rote Läufe beheben.
 - Repo `PhilippDwinger/Bridge`, Branch `bridge-4`, lokal `C:\Users\phili\Documents\Programmieren\Projekte\Bridge4`.
   Bridge 3 läuft auf `bridge-3` (Ordner `Bridge`) weiter, nur Fehlerbehebungen.
 - Lizenz PolyForm Shield 1.0.0 (`LICENSE`).
