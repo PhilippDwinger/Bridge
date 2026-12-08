@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "grove-herbstlaub",
+  "name": "Grove Autumn Leaves",
+  "version": "1.0.0",
+  "author": "Grove",
+  "description": "Rust, copper and falling leaves.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "dark",
+  "family": "grove",
+  "preview": {
+    "bg": "#1F1512",
+    "surface": "#2A1C17",
+    "text": "#F2E6DA",
+    "accent": "#E07B39"
+  }
+}

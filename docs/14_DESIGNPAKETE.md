@@ -130,8 +130,9 @@ Alles andere wird abgelehnt (kein `.js`, `.html` außerhalb von `layouts/`, `.zi
 | `base` | `standard`: das Standard-CSS lädt zuerst, das Paket darüber (für reine Farb-/Schrift-Pakete). `none`: das Paket bringt alles selbst mit (für Designs wie Grove, die mit dem Standard nichts teilen) |
 | `color_scheme` | `light`, `dark` oder `auto` (folgt Windows hell/dunkel) – für Formular-Elemente und Bildlaufleisten des Browsers; Bridge setzt `color-scheme` selbst (außerhalb der Ebenen) |
 | `preview` | 4 Farben (`#RRGGBB`) für die Karte in der Auswahl |
+| `family` | **optional**: Familie, zu der das Paket gehört (Regeln wie `id`). Die Auswahl zeigt eine Familie als **eine** Karte; ein Klick öffnet ein Fenster mit allen ihren Stilen (Vorschau, Name, Beschreibung), die Wahl dort geht wie jede andere über „Keep this design?“. Reserviert: die Familien der eingebauten Pakete (`grove`) – ein importiertes Paket, das eine davon nennt, wird abgelehnt (sonst schliche es sich in deren Liste) |
 
-Unbekannte Felder → abgelehnt (fail closed, wie überall in Bridge).
+Unbekannte Felder → abgelehnt (fail closed, wie überall in Bridge). `family` ist das einzige Feld, das fehlen darf.
 
 ### 4.3 Eingebaute Pakete
 Liegen im Repo unter `apps/bridgecontroll/designs/<id>/` (**nicht** in `design/`) und sind ins Programm eingebaut. Sie
@@ -145,7 +146,7 @@ durchlaufen in einem Test dieselbe Prüfung wie importierte Pakete.
 | `wald` | Forest | nur `tokens.css`, `base: standard` |
 | `abendrot` | Sunset | nur `tokens.css`, `base: standard` |
 | `violett` | Violet | nur `tokens.css`, `base: standard` |
-| `grove` | Grove | Etappe 6, `base: none` – erst nach Paddys Freigabe der Entwürfe |
+| `grove-lichtung`, `grove-morgentau`, `grove-herbstlaub`, `grove-jazzkeller`, `grove-moos`, `grove-mondfrost`, `grove-abendrot`, `grove-tagebuch`, `grove-ruhe` | Grove Clearing, Morning Dew, Autumn Leaves, Jazz Cellar, Moss, Moonfrost, Afterglow, Diary, Calm | **Familie `grove`** (Etappe 6): die 9 Laub-Presets aus Paddys Grove, `base: standard` (Grove ändert nur den Look, die Funktionen bleiben). Je Stil `design.json`, `tokens.css` und die für ihn eingefärbten Bilder (`images/scene.svg`, `sign.svg`, `particles.svg`) in `designs/grove-<preset>/`; gemeinsam in `designs/grove/`: `style.css`, Icons, Schriften, Filmkorn. Die ID `grove` bleibt als Familienname reserviert |
 
 Die IDs der heutigen Vorlagen bleiben (sie stehen schon in `appearance.json`, ADR 0034: Daten bleiben); neue IDs sind
 englisch. Paddy 08.12.: die Farb-Vorlagen bleiben als eingebaute Pakete; es gibt **zwei Bridge-Pakete** – Standard
@@ -189,15 +190,22 @@ Sonst wäre der Beweis „Standard ist nur ein Paket“ hinfällig.
 - **Logo-Plätze**: `wordmark` (Startseite), `mark` (kleines Zeichen: Fuß, leerer Zustand), `favicon` (Tab). Datei
   `logos/<platz>.svg` (oder `.png`/`.webp`); fehlt sie, gilt das Standard-Logo. In der System-Schicht steht immer das
   echte Bridge-Logo. Das Programm-Icon (Exe, Startmenü, später Tray) bleibt immer Bridge.
+  **Bis Etappe 3** tauscht ein Paket ein Logo per CSS: `img.bc-wordmark`, `.start__mark`, `.bc-login__mark` mit
+  `content: url(images/…)` (nur eigene, geprüfte Bilder).
 - **Icon-Plätze**: die Namen aus `ICONS`/`filledIcon` (`plus`, `link`, `arrow`, `back`, `check`, `check3`, `warn`,
   `info`, `copy`, `x`, `err`, `screen`, `globe`, `search`, `lock`, `unlock`, `flag`, `external`, `chevron`, `play`, `stop`,
   `more`); neue Bausteine bringen neue Namen mit (Liste in der Schnittstelle).
   Datei `icons/<name>.svg`; fehlt sie, gilt das Standard-Icon.
 - Bridge setzt Logos und Icons als **gesäubertes Inline-SVG** ein (aus dem geprüften, neu geschriebenen Baum, §8.2) –
   so wirken `currentColor` und Paket-CSS (z. B. Grove-Zeichen, die sich mit der Palette einfärben).
+- **Bis Etappe 3** (Icon-Plätze) trägt jedes Icon von `icon()` seinen Namen als `data-icon="<name>"`. Ein Paket ersetzt
+  es per CSS als **Maske**: `svg[data-icon="plus"] { mask-image: url(icons/plus.svg); background-color: currentColor }`
+  und blendet die Linien des Standard-Icons aus (`svg[data-icon] > * { visibility: hidden }`). Die Farbe bleibt die
+  Textfarbe; das Icon-SVG wird nie in die Seite eingesetzt, nur als Bild geladen (wie jedes Paket-Bild geprüft).
 
 ### 5.4 Schriften und Bilder
-- Schriften nur als WOFF2 aus dem Paket (`fonts/`), eingebunden mit `@font-face` und `url(fonts/…)`. **Nichts von
+- Schriften nur als WOFF2 aus dem Paket (`fonts/`), eingebunden mit `@font-face` und `url(fonts/…)` (ausgeliefert als
+  `font/woff2`, nur unter den gelisteten Pfaden). **Nichts von
   außen**: Grove holt Fraunces und Instrument Sans heute von Google Fonts – im Paket liegen sie als WOFF2 (z. B. aus
   `@fontsource`) mit der Lizenz in `licenses/`.
 - Schrift-Namen, die mit `Bridge System` beginnen, sind für die System-Schicht reserviert (§6.2).
@@ -452,8 +460,9 @@ zwischen zwei Parsern.
   `javascript:`, `<iframe>`, `<object>`, `<embed>`, `<form>`, Eingabefelder, `<dialog>`, `<template>`, `<base>`,
   `<meta>`, `<link>`, `popover`, `popovertarget`, `command`, `commandfor`, `autofocus`. Unbekannte Felder, Aktionen,
   Bausteine, Routen → abgelehnt (mit Datei und Zeile).
-- **Texte**: §5.7. **Schriften**: WOFF2-Kennung, Größe (der Browser prüft Schriften zusätzlich mit seinem eigenen
-  Sanitizer). **Bilder**: Kennung (PNG/WebP), Größe, Abmessungen ≤ 4.096 × 4.096 aus dem Kopf.
+- **Texte**: §5.7. **Schriften**: WOFF2-Kennung `wOF2`, Art TrueType oder CFF, angegebene Länge = echte Länge, 1–64
+  Tabellen, reserviertes Feld 0, ≤ 1 MiB (`bridge_design::check::woff2`, seit Etappe 6); die Glyphen prüft der Browser
+  zusätzlich mit seinem eigenen Sanitizer. **Bilder**: Kennung (PNG/WebP), Größe, Abmessungen ≤ 4.096 × 4.096 aus dem Kopf.
 - **Kontrast** (nur Warnung, wie im Plan): Haupttext auf Grund und Karte, `--on-accent` auf `--accent`,
   Status-Farben auf ihrem Grund, aus den aufgelösten Tokens nach WCAG. Unter 4,5 : 1 → Warnung, unter 3 : 1 → deutliche
   Warnung („Text may be unreadable“). Was nicht auflösbar ist: „Contrast could not be checked“.
@@ -491,7 +500,7 @@ zwischen zwei Parsern.
   `/designs/look.css` (immer frisch, `no-store`; nach einem Wechsel lädt die Seite sie mit `?e=<Epoche>` neu) setzt
   die Ebenen (§5.2), lädt `/ui/lock.css` in `bridge-lock`, Standard (bei `base: standard`) in `standard` und die
   Dateien des Pakets unter `/designs/<id>/<hash>/…` in `design`, danach außerhalb der Ebenen `color-scheme`.
-  `<hash>` wechselt mit dem Inhalt; ein falscher Hash oder Pfad → 404. Bilder eines Pakets (SVG, WebP) gibt es nur
+  `<hash>` wechselt mit dem Inhalt; ein falscher Hash oder Pfad → 404. Bilder (SVG, WebP) und Schriften (WOFF2) eines Pakets gibt es nur
   unter genau den Pfaden, die sein CSS nennt (eine Liste, kein Ordner dahinter); sie dürfen einen Tag gecacht werden.
 - API (Etappe 2): `GET /api/designs` (Liste mit Namen, Vorschau, aktiv, Countdown, Motion), `GET /api/designs/state`
   (nur Design, Motion, Epoche, Hinweis – klein, für die 2-s-Abfrage), `POST /api/designs/use` `{"design"}`, `/keep`,
@@ -608,7 +617,19 @@ zwischen zwei Parsern.
    **Teil 2 (nach Etappe 3)**: Icons und Logos über die Plätze (§5.3), Illustrationen (leere Zustände, Assistent,
    Erfolg), Ereignisse `data-event`, Bausteine `logo`, `split-text`, `signal`, `counter`, `ambient`,
    `network-map` und die Wünsche aus `WUENSCHE.md` des Design-Chats (u. a. Konfetti bei `network.created`).
-6. **Grove-Paket**: Entwürfe **zuerst als Vorschau an Paddy**, erst nach Freigabe ins Paket. Quellen in Grove (nur
+6. **Grove-Paket** – **gebaut 08.12.2026** (Paddy: „von Grove die Icons, Farben, Animationen, alles … bei Laub mehrere
+   Themes … auf Grove drücken, dann eine UI, wo man alle Styles von Grove auswählen kann“; Antworten: alle 9
+   Laub-Presets, Logo = Grove-Zeichen „Bridge“ + „Bridge“ in der Grove-Schrift, Schriften einmal laden und ins Paket,
+   Icons neu im Grove-Strich). Eine **Familie** `grove` (§4.2) aus 9 eingebauten Paketen (§4.3); `make_grove.py` in
+   `designs/grove/` liest Groves Presets und Bilder (nur lesen) und schreibt Tokens, `design.json` und die
+   eingefärbten Bilder (Groves Umfärbung `ORIGINAL` → Palette, Kommentare und C2PA-Metadaten entfernt). Gemeinsames
+   `style.css`: Schein von oben, Filmkorn, Szene am Fuß der Seite, Hintergrund-Animationen nur mit CSS
+   (Glühwürmchen, Nebel, Blätter, Noten, Sporen, Schnee, Polarlicht – zwei Pseudo-Elemente je Stil, Teilchen als
+   `box-shadow` oder als Bildstreifen), Eingänge (aufsteigen, wachsen, einblenden) und Hover (heben, leuchten, kippen,
+   ruhig) je Preset über `:root[data-design]`; bei „Subtle“, auf schwachen PCs und bei „weniger Bewegung“ keine
+   Hintergrund-Animation. 19 Icons im Grove-Strich (Masken, §5.3), Logos per `content: url()`, 11 Schriften als
+   WOFF2 (OFL, Lizenzen in `designs/grove/FONTS.md`), neue Prüfung `check::woff2` (§8.2). Groves Szenen sind nur
+   Bild, keine Logik. Quellen in Grove (nur
    lesen, kopieren): 52 SVGs in `src/public/bilder/` (marke/, zeichen/, dienste/, szenen/), `src/css/basis.css`
    (Palette „Lichtung“: Grund `#1C1420`, Amber `#E3A15A` …), `thema.css` (Bewegungsstufen), `animationen.css`, Presets
    in `src/js/kern/thema-daten.js`, Entwürfe in `docs/design/`. Schriften Fraunces + Instrument Sans als WOFF2 (OFL).
@@ -623,6 +644,7 @@ Etappe 5 und 6 dürfen tauschen – je nachdem, was zuerst fertig ist (Signature
 - Endgültige Wahl der Parser-Bibliotheken: Etappe 4 (cargo-deny, Lizenzen).
 - In Grove liegt ein älterer, nie freigegebener Entwurf „Bridge in Grove“ (31.10.2026, noch für Bridge 3: Realms,
   Clients, Express, Agent) mit 43 Bridge-Zeichen und Animationen BR01–BR18 (`docs/design/entwuerfe/bridge/`,
-  `docs/specs/bridge-design.md`). Ob er als Ausgangspunkt für das Grove-Paket dient, fragt Etappe 6 Paddy.
+  `docs/specs/bridge-design.md`). Etappe 6 hat ihn nicht genutzt (Paddy wählte die Laub-Presets); er bleibt ein
+  möglicher Vorrat für Etappe 3 (Illustrationen, Animations-Bausteine).
 - Später: weitere Sprachen der Text-Überschreibungen, Marktplatz (Phase 14/15), `bridge design reset` (Phase 10),
   Design-Editor.

@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "grove-moos",
+  "name": "Grove Moss",
+  "version": "1.0.0",
+  "author": "Grove",
+  "description": "Deep green and soft, with spores in the air.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "dark",
+  "family": "grove",
+  "preview": {
+    "bg": "#121A15",
+    "surface": "#19231C",
+    "text": "#E6EFE4",
+    "accent": "#9CC873"
+  }
+}

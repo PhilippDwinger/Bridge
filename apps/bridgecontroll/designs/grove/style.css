@@ -1,0 +1,962 @@
+/* Grove (docs/14 §4.3, stage 6) - the look of Paddy's Grove in BridgeControll: warm night colours, serif headings,
+   round soft buttons, film grain, a glow from above, Grove's scenes at the foot of the page and its background
+   animations (fireflies, fog, leaves, notes, spores, snow, northern lights) - in CSS only, no script.
+   One style.css for all nine Grove styles (the Laub presets): their colours, fonts and corners come from each
+   style's tokens.css (made by make_grove.py), what differs beyond that (animation, entrance, hover) is chosen with
+   :root[data-design="grove-…"]. The pictures (scene, sign, particles) have the same path in every style, recoloured
+   for it. Motion: "Off" is Bridge's (bridge-lock stops everything); "Subtle" and weak PCs drop the background
+   animations and the glimmer of the sign. Icons: the masks of icons/ replace the lines of Bridge's icons (until stage 3
+   brings the icon slots). Fonts: SIL Open Font License 1.1, see FONTS.md. */
+
+/* ---------- Fonts ---------- */
+@font-face { font-family: "Fraunces"; src: url("fonts/fraunces-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Fraunces"; src: url("fonts/fraunces-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Instrument Sans"; src: url("fonts/instrument-sans-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Instrument Sans"; src: url("fonts/instrument-sans-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Lora"; src: url("fonts/lora-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Lora"; src: url("fonts/lora-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Nunito Sans"; src: url("fonts/nunito-sans-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Nunito Sans"; src: url("fonts/nunito-sans-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Playfair Display"; src: url("fonts/playfair-display-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Playfair Display"; src: url("fonts/playfair-display-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Abril Fatface"; src: url("fonts/abril-fatface-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "DM Sans"; src: url("fonts/dm-sans-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "DM Sans"; src: url("fonts/dm-sans-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Work Sans"; src: url("fonts/work-sans-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Work Sans"; src: url("fonts/work-sans-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Cormorant Garamond"; src: url("fonts/cormorant-garamond-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Cormorant Garamond"; src: url("fonts/cormorant-garamond-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("fonts/inter-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("fonts/inter-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "DM Serif Display"; src: url("fonts/dm-serif-display-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+
+/* ---------- Sizes: Grove is roomy, one step bigger than Standard ---------- */
+:root {
+  --fs-hero: clamp(36px, 4vw, 54px);
+  --fs-h1: 40px;
+  --fs-h2: 25px;
+  --fs-lead: 18px;
+  --fs-body: 16px;
+  --fs-small: 14px;
+  --tracking-display: 0;
+  --space-1: 6px;
+  --space-2: 10px;
+  --space-3: 16px;
+  --space-4: 22px;
+  --space-5: 30px;
+  --space-6: 42px;
+  --space-7: 68px;
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--g-amber-light);
+  --g-ease: cubic-bezier(.2, .8, .2, 1);
+  --g-r: calc(14px * var(--g-corners));
+  --g-r-card: calc(22px * var(--g-corners));
+  --g-r-pill: calc(24px * var(--g-corners));
+  --g-lift: 0 18px 44px var(--g-shadow);
+  font-synthesis: none;
+}
+body { line-height: 1.6; -webkit-font-smoothing: antialiased; }
+::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+html { scrollbar-color: var(--line) transparent; }
+
+/* ---------- Sky: Grove's glow from above, its scene at the foot of the page, the film grain ---------- */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    url("images/scene.svg") center bottom / max(100%, 1100px) auto no-repeat,
+    radial-gradient(ellipse 80% 50% at 50% -10%, color-mix(in srgb, var(--g-surface-hi) calc(var(--g-glow) * 100%), transparent), transparent 70%);
+  opacity: .5;
+}
+body[data-page="home"]::before { opacity: 1; }
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: url("images/grain.svg") 0 0 / 160px repeat;
+  opacity: var(--g-grain);
+}
+
+/* ---------- Background animations (two layers each: html::before and html::after) ---------- */
+html::before,
+html::after {
+  content: "";
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: -1;
+  display: none;
+  pointer-events: none;
+}
+
+/* Clearing: fireflies (Grove's animation 11). */
+:root[data-design="grove-lichtung"]::before,
+:root[data-design="grove-lichtung"]::after {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  color: var(--g-amber-light);
+  opacity: .45;
+  animation: g-float 9s ease-in-out infinite alternate, g-blink 2.6s ease-in-out infinite;
+}
+:root[data-design="grove-lichtung"]::before {
+  box-shadow:
+    84.2vw 38.4vh 0 0 currentColor,
+    84.2vw 38.4vh 9px 3px color-mix(in srgb, currentColor 50%, transparent),
+    57.8vw 68.7vh 0 0 currentColor,
+    57.8vw 68.7vh 9px 3px color-mix(in srgb, currentColor 50%, transparent),
+    26.1vw 46.0vh 0 0 currentColor,
+    26.1vw 46.0vh 9px 3px color-mix(in srgb, currentColor 50%, transparent),
+    57.4vw 74.5vh 0 0 currentColor,
+    57.4vw 74.5vh 9px 3px color-mix(in srgb, currentColor 50%, transparent),
+    8.8vw 16.6vh 0 0 currentColor,
+    8.8vw 16.6vh 9px 3px color-mix(in srgb, currentColor 50%, transparent),
+    34.2vw 66.5vh 0 0 currentColor,
+    34.2vw 66.5vh 9px 3px color-mix(in srgb, currentColor 50%, transparent);
+}
+:root[data-design="grove-lichtung"]::after {
+  box-shadow:
+    80.2vw 20.9vh 0 0 currentColor,
+    80.2vw 20.9vh 9px 3px color-mix(in srgb, currentColor 50%, transparent),
+    86.9vw 46.8vh 0 0 currentColor,
+    86.9vw 46.8vh 9px 3px color-mix(in srgb, currentColor 50%, transparent),
+    91.2vw 73.7vh 0 0 currentColor,
+    91.2vw 73.7vh 9px 3px color-mix(in srgb, currentColor 50%, transparent),
+    14.2vw 76.3vh 0 0 currentColor,
+    14.2vw 76.3vh 9px 3px color-mix(in srgb, currentColor 50%, transparent),
+    48.1vw 22.3vh 0 0 currentColor,
+    48.1vw 22.3vh 9px 3px color-mix(in srgb, currentColor 50%, transparent),
+    47.0vw 16.9vh 0 0 currentColor,
+    47.0vw 16.9vh 9px 3px color-mix(in srgb, currentColor 50%, transparent);
+  animation-duration: 12s, 3.4s;
+  animation-delay: -4s, -1.3s;
+}
+@keyframes g-float {
+  0% { translate: 0 0; }
+  33% { translate: 30px -24px; }
+  66% { translate: -18px -40px; }
+  100% { translate: 22px 16px; }
+}
+@keyframes g-blink {
+  0%, 100% { opacity: .12; }
+  50% { opacity: .75; }
+}
+
+/* Morning Dew: fog drifting over the ground (34). */
+:root[data-design="grove-morgentau"]::before,
+:root[data-design="grove-morgentau"]::after {
+  display: block;
+  top: auto;
+  bottom: -12vh;
+  left: -30vw;
+  width: 90vw;
+  height: 55vh;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--g-nebel) 30%, transparent), transparent);
+  filter: blur(18px);
+  animation: g-fog 38s ease-in-out infinite alternate;
+}
+:root[data-design="grove-morgentau"]::after {
+  bottom: 18vh;
+  left: 30vw;
+  height: 40vh;
+  animation-duration: 52s;
+  animation-direction: alternate-reverse;
+}
+@keyframes g-fog {
+  from { translate: 0 0; }
+  to { translate: 60vw -6vh; }
+}
+
+/* Autumn Leaves: leaves falling from the top edge (13). */
+:root[data-design="grove-herbstlaub"]::before,
+:root[data-design="grove-herbstlaub"]::after {
+  display: block;
+  top: -48px;
+  width: 100vw;
+  height: 48px;
+  background: url("images/particles.svg") center / 100% 100% no-repeat;
+  animation: g-leaves 11s linear infinite;
+}
+:root[data-design="grove-herbstlaub"]::after {
+  transform: scaleX(-1);
+  animation-duration: 14s;
+  animation-delay: -6s;
+}
+@keyframes g-leaves {
+  0% { translate: 0 0; opacity: 0; }
+  8% { opacity: .9; }
+  25% { translate: 26px 16vh; }
+  50% { translate: -14px 32vh; }
+  75% { translate: 22px 48vh; opacity: .7; }
+  100% { translate: -6px 64vh; opacity: 0; }
+}
+
+/* Jazz Cellar: notes rising from the bottom edge (12). */
+:root[data-design="grove-jazzkeller"]::before,
+:root[data-design="grove-jazzkeller"]::after {
+  display: block;
+  top: 100vh;
+  width: 100vw;
+  height: 48px;
+  background: url("images/particles.svg") center / 100% 100% no-repeat;
+  animation: g-notes 9s ease-in infinite;
+}
+:root[data-design="grove-jazzkeller"]::after {
+  transform: scaleX(-1);
+  animation-duration: 12s;
+  animation-delay: -5s;
+}
+@keyframes g-notes {
+  0% { translate: 0 0; rotate: -2deg; opacity: 0; }
+  15% { opacity: .85; }
+  40% { translate: 18px -22vh; rotate: 2deg; }
+  70% { translate: -10px -38vh; rotate: -1deg; opacity: .6; }
+  100% { translate: 12px -56vh; rotate: 2deg; opacity: 0; }
+}
+
+/* Moss: spores rising (33). */
+:root[data-design="grove-moos"]::before,
+:root[data-design="grove-moos"]::after {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  color: var(--g-amber-light);
+  opacity: .7;
+  animation: g-rise-up 40s linear infinite, g-sway 4s ease-in-out infinite alternate;
+}
+:root[data-design="grove-moos"]::before {
+  box-shadow:
+    33.5vw 89.4vh 0 0 currentColor,
+    33.5vw 89.4vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    90.9vw 66.1vh 0 0 currentColor,
+    90.9vw 66.1vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    28.1vw 5.7vh 0 0 currentColor,
+    28.1vw 5.7vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    97.5vw 92.3vh 0 0 currentColor,
+    97.5vw 92.3vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    49.0vw 6.1vh 0 0 currentColor,
+    49.0vw 6.1vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    75.1vw 29.4vh 0 0 currentColor,
+    75.1vw 29.4vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    43.9vw 98.0vh 0 0 currentColor,
+    43.9vw 98.0vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    90.1vw 84.8vh 0 0 currentColor,
+    90.1vw 84.8vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    9.2vw 65.3vh 0 0 currentColor,
+    9.2vw 65.3vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    60.1vw 71.7vh 0 0 currentColor,
+    60.1vw 71.7vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    3.5vw 91.3vh 0 0 currentColor,
+    3.5vw 91.3vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    18.2vw 0.1vh 0 0 currentColor,
+    18.2vw 0.1vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    33.5vw 189.4vh 0 0 currentColor,
+    33.5vw 189.4vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    90.9vw 166.1vh 0 0 currentColor,
+    90.9vw 166.1vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    28.1vw 105.7vh 0 0 currentColor,
+    28.1vw 105.7vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    97.5vw 192.3vh 0 0 currentColor,
+    97.5vw 192.3vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    49.0vw 106.1vh 0 0 currentColor,
+    49.0vw 106.1vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    75.1vw 129.4vh 0 0 currentColor,
+    75.1vw 129.4vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    43.9vw 198.0vh 0 0 currentColor,
+    43.9vw 198.0vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    90.1vw 184.8vh 0 0 currentColor,
+    90.1vw 184.8vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    9.2vw 165.3vh 0 0 currentColor,
+    9.2vw 165.3vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    60.1vw 171.7vh 0 0 currentColor,
+    60.1vw 171.7vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    3.5vw 191.3vh 0 0 currentColor,
+    3.5vw 191.3vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    18.2vw 100.1vh 0 0 currentColor,
+    18.2vw 100.1vh 7px 1px color-mix(in srgb, currentColor 50%, transparent);
+}
+:root[data-design="grove-moos"]::after {
+  width: 3px;
+  height: 3px;
+  box-shadow:
+    65.1vw 73.7vh 0 0 currentColor,
+    65.1vw 73.7vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    70.9vw 8.8vh 0 0 currentColor,
+    70.9vw 8.8vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    24.1vw 54.5vh 0 0 currentColor,
+    24.1vw 54.5vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    60.1vw 74.0vh 0 0 currentColor,
+    60.1vw 74.0vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    3.4vw 65.4vh 0 0 currentColor,
+    3.4vw 65.4vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    22.5vw 34.1vh 0 0 currentColor,
+    22.5vw 34.1vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    16.9vw 49.6vh 0 0 currentColor,
+    16.9vw 49.6vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    26.5vw 62.6vh 0 0 currentColor,
+    26.5vw 62.6vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    29.4vw 11.9vh 0 0 currentColor,
+    29.4vw 11.9vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    65.1vw 173.7vh 0 0 currentColor,
+    65.1vw 173.7vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    70.9vw 108.8vh 0 0 currentColor,
+    70.9vw 108.8vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    24.1vw 154.5vh 0 0 currentColor,
+    24.1vw 154.5vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    60.1vw 174.0vh 0 0 currentColor,
+    60.1vw 174.0vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    3.4vw 165.4vh 0 0 currentColor,
+    3.4vw 165.4vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    22.5vw 134.1vh 0 0 currentColor,
+    22.5vw 134.1vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    16.9vw 149.6vh 0 0 currentColor,
+    16.9vw 149.6vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    26.5vw 162.6vh 0 0 currentColor,
+    26.5vw 162.6vh 7px 1px color-mix(in srgb, currentColor 50%, transparent),
+    29.4vw 111.9vh 0 0 currentColor,
+    29.4vw 111.9vh 7px 1px color-mix(in srgb, currentColor 50%, transparent);
+  animation-duration: 56s, 5s;
+}
+@keyframes g-rise-up {
+  from { translate: 0 0; }
+  to { translate: 0 -100vh; }
+}
+@keyframes g-sway {
+  from { transform: translateX(-10px); }
+  to { transform: translateX(12px); }
+}
+
+/* Moonfrost: quiet snowfall (35). */
+:root[data-design="grove-mondfrost"]::before,
+:root[data-design="grove-mondfrost"]::after {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  color: var(--g-text);
+  opacity: .6;
+  animation: g-fall 30s linear infinite, g-sway 3s ease-in-out infinite alternate;
+}
+:root[data-design="grove-mondfrost"]::before {
+  box-shadow:
+    74.4vw 54.4vh 0 0 currentColor,
+    11.7vw 22.6vh 0 0 currentColor,
+    50.6vw 77.8vh 0 0 currentColor,
+    28.0vw 10.7vh 0 0 currentColor,
+    35.8vw 6.9vh 0 0 currentColor,
+    33.9vw 87.2vh 0 0 currentColor,
+    19.0vw 30.2vh 0 0 currentColor,
+    76.8vw 20.4vh 0 0 currentColor,
+    12.3vw 24.8vh 0 0 currentColor,
+    60.8vw 71.2vh 0 0 currentColor,
+    67.3vw 6.5vh 0 0 currentColor,
+    28.8vw 11.6vh 0 0 currentColor,
+    55.9vw 36.6vh 0 0 currentColor,
+    74.6vw 56.9vh 0 0 currentColor,
+    58.1vw 17.2vh 0 0 currentColor,
+    54.2vw 6.6vh 0 0 currentColor,
+    10.9vw 85.8vh 0 0 currentColor,
+    18.1vw 0.1vh 0 0 currentColor,
+    71.2vw 18.5vh 0 0 currentColor,
+    30.5vw 57.5vh 0 0 currentColor,
+    93.1vw 2.3vh 0 0 currentColor,
+    64.6vw 3.5vh 0 0 currentColor,
+    76.9vw 36.6vh 0 0 currentColor,
+    9.4vw 39.2vh 0 0 currentColor,
+    74.4vw -45.6vh 0 0 currentColor,
+    11.7vw -77.4vh 0 0 currentColor,
+    50.6vw -22.2vh 0 0 currentColor,
+    28.0vw -89.3vh 0 0 currentColor,
+    35.8vw -93.1vh 0 0 currentColor,
+    33.9vw -12.8vh 0 0 currentColor,
+    19.0vw -69.8vh 0 0 currentColor,
+    76.8vw -79.6vh 0 0 currentColor,
+    12.3vw -75.2vh 0 0 currentColor,
+    60.8vw -28.8vh 0 0 currentColor,
+    67.3vw -93.5vh 0 0 currentColor,
+    28.8vw -88.4vh 0 0 currentColor,
+    55.9vw -63.4vh 0 0 currentColor,
+    74.6vw -43.1vh 0 0 currentColor,
+    58.1vw -82.8vh 0 0 currentColor,
+    54.2vw -93.4vh 0 0 currentColor,
+    10.9vw -14.2vh 0 0 currentColor,
+    18.1vw -99.9vh 0 0 currentColor,
+    71.2vw -81.5vh 0 0 currentColor,
+    30.5vw -42.5vh 0 0 currentColor,
+    93.1vw -97.7vh 0 0 currentColor,
+    64.6vw -96.5vh 0 0 currentColor,
+    76.9vw -63.4vh 0 0 currentColor,
+    9.4vw -60.8vh 0 0 currentColor;
+}
+:root[data-design="grove-mondfrost"]::after {
+  width: 6px;
+  height: 6px;
+  opacity: .45;
+  box-shadow:
+    64.8vw 13.6vh 0 0 currentColor,
+    38.3vw 78.1vh 0 0 currentColor,
+    81.3vw 72.8vh 0 0 currentColor,
+    47.2vw 70.5vh 0 0 currentColor,
+    15.6vw 38.3vh 0 0 currentColor,
+    31.5vw 13.2vh 0 0 currentColor,
+    5.0vw 5.3vh 0 0 currentColor,
+    96.6vw 37.8vh 0 0 currentColor,
+    32.3vw 65.6vh 0 0 currentColor,
+    72.0vw 89.8vh 0 0 currentColor,
+    90.4vw 5.7vh 0 0 currentColor,
+    25.2vw 38.9vh 0 0 currentColor,
+    31.0vw 55.6vh 0 0 currentColor,
+    24.6vw 89.9vh 0 0 currentColor,
+    64.8vw -86.4vh 0 0 currentColor,
+    38.3vw -21.9vh 0 0 currentColor,
+    81.3vw -27.2vh 0 0 currentColor,
+    47.2vw -29.5vh 0 0 currentColor,
+    15.6vw -61.7vh 0 0 currentColor,
+    31.5vw -86.8vh 0 0 currentColor,
+    5.0vw -94.7vh 0 0 currentColor,
+    96.6vw -62.2vh 0 0 currentColor,
+    32.3vw -34.4vh 0 0 currentColor,
+    72.0vw -10.2vh 0 0 currentColor,
+    90.4vw -94.3vh 0 0 currentColor,
+    25.2vw -61.1vh 0 0 currentColor,
+    31.0vw -44.4vh 0 0 currentColor,
+    24.6vw -10.1vh 0 0 currentColor;
+  animation-duration: 44s, 4s;
+}
+@keyframes g-fall {
+  from { translate: 0 0; }
+  to { translate: 0 100vh; }
+}
+
+/* Afterglow: northern lights (36). */
+:root[data-design="grove-abendrot"]::before,
+:root[data-design="grove-abendrot"]::after {
+  display: block;
+  left: -20vw;
+  top: 2vh;
+  width: 140vw;
+  height: 40vh;
+  border-radius: 50%;
+  background: linear-gradient(90deg,
+    transparent 5%,
+    color-mix(in srgb, var(--g-amber) 34%, transparent) 30%,
+    color-mix(in srgb, var(--g-flieder) 30%, transparent) 55%,
+    color-mix(in srgb, var(--g-gut) 26%, transparent) 75%,
+    transparent 95%);
+  filter: blur(26px);
+  transform-origin: 50% 0;
+  opacity: .7;
+  animation: g-aurora 16s ease-in-out infinite alternate;
+}
+:root[data-design="grove-abendrot"]::after {
+  top: 14vh;
+  height: 30vh;
+  opacity: .4;
+  animation-duration: 23s;
+  animation-direction: alternate-reverse;
+}
+@keyframes g-aurora {
+  0% { translate: -8% 0; skew: -12deg 0; scale: 1 .7; }
+  50% { translate: 4% 6%; skew: 8deg 0; scale: 1 1.1; }
+  100% { translate: 10% -2%; skew: -4deg 0; scale: 1 .85; }
+}
+
+/* ---------- The sign "Bridge" in place of the logos ---------- */
+.start__wordmark.bc-wordmark {
+  content: url("images/sign.svg");
+  width: 68px;
+  height: 68px;
+  animation: g-glimmer 5s linear infinite;
+}
+.start__mark,
+.bc-login__mark { content: url("images/sign.svg"); }
+.hs__aside > .bc-stack {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 14px;
+}
+.hs__aside > .bc-stack > * { grid-column: 1 / -1; }
+.hs__aside > .bc-stack > .start__wordmark { grid-column: 1; grid-row: 1; }
+.hs__aside > .bc-stack::before {
+  content: "Bridge" / "";
+  grid-column: 2;
+  grid-row: 1;
+  font-family: var(--font-display);
+  font-size: 54px;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--text);
+}
+@keyframes g-glimmer {
+  0%, 100% { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--g-amber) 35%, transparent)); }
+  18% { filter: drop-shadow(0 0 12px color-mix(in srgb, var(--g-amber) 70%, transparent)); }
+  22% { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--g-amber) 40%, transparent)); }
+  48% { filter: drop-shadow(0 0 14px color-mix(in srgb, var(--g-amber-light) 75%, transparent)); }
+  70% { filter: drop-shadow(0 0 8px color-mix(in srgb, var(--g-amber) 50%, transparent)); }
+}
+/* Morning Dew: the sign breathes (Grove's animation 02). */
+:root[data-design="grove-morgentau"] .start__wordmark.bc-wordmark { animation: g-breathe 6s ease-in-out infinite; }
+@keyframes g-breathe {
+  0%, 100% { transform: scale(1); filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--g-amber) 10%, transparent)); }
+  50% { transform: scale(1.04); filter: drop-shadow(0 8px 26px color-mix(in srgb, var(--g-amber) 35%, transparent)); }
+}
+:root[data-design="grove-tagebuch"] .start__wordmark.bc-wordmark,
+:root[data-design="grove-ruhe"] .start__wordmark.bc-wordmark { animation: none; }
+
+/* ---------- Icons in Grove's stroke (a mask; the colour stays the text colour) ---------- */
+:is(svg[data-icon="plus"], svg[data-icon="link"], svg[data-icon="arrow"], svg[data-icon="back"], svg[data-icon="check"],
+svg[data-icon="check3"], svg[data-icon="warn"], svg[data-icon="info"], svg[data-icon="copy"], svg[data-icon="x"],
+svg[data-icon="err"], svg[data-icon="screen"], svg[data-icon="globe"], svg[data-icon="search"], svg[data-icon="lock"],
+svg[data-icon="unlock"], svg[data-icon="flag"], svg[data-icon="external"], svg[data-icon="chevron"]) {
+  background-color: currentColor;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+}
+svg[data-icon] > * { visibility: hidden; }
+svg[data-icon="plus"] { mask-image: url("icons/plus.svg"); }
+svg[data-icon="link"] { mask-image: url("icons/link.svg"); }
+svg[data-icon="arrow"] { mask-image: url("icons/arrow.svg"); }
+svg[data-icon="back"] { mask-image: url("icons/back.svg"); }
+svg[data-icon="check"] { mask-image: url("icons/check.svg"); }
+svg[data-icon="check3"] { mask-image: url("icons/check3.svg"); }
+svg[data-icon="warn"] { mask-image: url("icons/warn.svg"); }
+svg[data-icon="info"] { mask-image: url("icons/info.svg"); }
+svg[data-icon="copy"] { mask-image: url("icons/copy.svg"); }
+svg[data-icon="x"] { mask-image: url("icons/x.svg"); }
+svg[data-icon="err"] { mask-image: url("icons/err.svg"); }
+svg[data-icon="screen"] { mask-image: url("icons/screen.svg"); }
+svg[data-icon="globe"] { mask-image: url("icons/globe.svg"); }
+svg[data-icon="search"] { mask-image: url("icons/search.svg"); }
+svg[data-icon="lock"] { mask-image: url("icons/lock.svg"); }
+svg[data-icon="unlock"] { mask-image: url("icons/unlock.svg"); }
+svg[data-icon="flag"] { mask-image: url("icons/flag.svg"); }
+svg[data-icon="external"] { mask-image: url("icons/external.svg"); }
+svg[data-icon="chevron"] { mask-image: url("icons/chevron.svg"); }
+/* The tick of a check box draws itself - it keeps Bridge's line. */
+.b-check__box svg[data-icon] { background-color: transparent; mask-image: none; }
+.b-check__box svg[data-icon] > * { visibility: visible; }
+
+/* ---------- Type ---------- */
+.bc-hero,
+.bc-h1,
+.srv__name,
+.area__name,
+.soon__title,
+.b-empty h3,
+.b-dialog h3,
+.b-form__head h2 {
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.bc-hero { line-height: 1.08; }
+.bc-h2,
+.bc-card__title,
+.bc-lock { font-weight: 600; letter-spacing: 0; }
+.bc-lead,
+.start__lead { color: var(--text-2); }
+.b-stat__val { font-weight: 400; letter-spacing: 0; }
+/* Old-style figures of Cormorant or Playfair would turn a 1 into an I. */
+:is(.b-stat__val, .b-step-i__dot, .srv__nr, .bc-word__nr, .b-count) { font-variant-numeric: lining-nums tabular-nums; }
+.b-btn--sticker { font-family: var(--font-body); }
+
+/* ---------- Buttons: round and soft, amber for the main way ---------- */
+.b-btn {
+  height: 46px;
+  padding: 0 22px;
+  gap: 9px;
+  border-radius: var(--g-r-pill);
+  font-size: 15.5px;
+  font-weight: 600;
+  transition: background-color .18s, border-color .18s, color .18s, scale .12s var(--g-ease), box-shadow .2s, translate .2s var(--g-ease);
+}
+.b-btn svg { width: 19px; height: 19px; }
+.b-btn:active:not(:disabled) { transform: none; scale: .96; }
+.b-btn:focus-visible { outline: 2px solid var(--g-amber-light); outline-offset: 3px; box-shadow: none; }
+.b-btn--primary { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.b-btn--primary:hover {
+  background: var(--g-amber-light);
+  color: var(--on-accent);
+  transform: none;
+  box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.b-btn--secondary { background: transparent; color: var(--text-2); border-color: var(--line); }
+.b-btn--secondary:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); border-color: var(--accent); color: var(--text); }
+.b-btn--ghost { background: transparent; color: var(--accent-text); }
+.b-btn--ghost:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); }
+.b-btn--danger { background: transparent; color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, transparent); }
+.b-btn--danger:hover { background: var(--err); color: var(--g-ground-deep); border-color: var(--err); }
+.b-btn--danger-solid { background: var(--err); color: var(--g-ground-deep); }
+.b-btn--danger-solid:hover { background: color-mix(in srgb, var(--err) 85%, var(--g-text)); }
+.b-btn--dark { background: var(--g-ground-deep); color: var(--text); border-color: var(--line); }
+.b-btn--dark:hover { background: var(--g-surface-hi); }
+.b-btn--sticker {
+  height: 56px;
+  padding: 0 30px;
+  border: 0;
+  border-radius: calc(28px * var(--g-corners));
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 17px;
+  font-weight: 600;
+  transform: none;
+  box-shadow: 0 12px 30px -12px color-mix(in srgb, var(--accent) 80%, transparent);
+}
+.b-btn--sticker:hover {
+  transform: none;
+  translate: 0 -2px;
+  background: var(--g-amber-light);
+  color: var(--on-accent);
+  box-shadow: 0 16px 36px -12px color-mix(in srgb, var(--accent) 90%, transparent);
+}
+.b-btn--sticker:active { transform: none; }
+.b-btn--sm { height: 38px; padding: 0 16px; gap: 7px; border-radius: calc(19px * var(--g-corners)); font-size: 14px; }
+.b-btn--sm svg { width: 16px; height: 16px; }
+.b-btn--lg { height: 54px; padding: 0 28px; border-radius: calc(27px * var(--g-corners)); font-size: 17px; }
+.b-btn--progress { background: color-mix(in srgb, var(--accent) 45%, var(--surface)); }
+.srv__actions .b-btn { height: 42px; padding: 0 18px; font-size: 15px; }
+.b-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border-color: var(--line);
+  background: transparent;
+  color: var(--text-2);
+}
+.b-icon:hover { border-color: var(--accent); color: var(--text); background: var(--surface); }
+.b-go {
+  width: 48px;
+  height: 48px;
+  border-color: var(--line);
+  background: transparent;
+  color: var(--accent-text);
+  transition: background-color .2s, color .2s, border-color .2s, translate .3s var(--g-ease);
+}
+.b-go:hover,
+.srv:hover .b-go { background: var(--accent); border-color: var(--accent); color: var(--on-accent); translate: 3px 0; }
+.b-group > button { height: 44px; }
+
+/* ---------- Fields ---------- */
+.b-field { gap: 8px; }
+.b-field > label,
+.b-flabel { color: var(--text-2); font-size: 14px; font-weight: 500; }
+.b-hint { color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+.b-input,
+.b-wrap {
+  height: 48px;
+  border-color: var(--line);
+  border-radius: var(--g-r);
+  background: var(--field-bg);
+  color: var(--text);
+  transition: border-color .2s, box-shadow .2s;
+}
+.b-input { padding: 0 16px; font-size: 15.5px; }
+.b-input--mono { font-size: 15px; }
+.b-input:hover,
+.b-wrap:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.b-input:focus,
+.b-wrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
+  outline: none;
+}
+.b-input.is-error,
+.b-input[aria-invalid="true"] { border-color: var(--err); box-shadow: 0 0 0 4px color-mix(in srgb, var(--err) 14%, transparent); }
+.b-wrap > input { padding: 0 14px; font-size: 15.5px; }
+.b-wrap > input.mono { font-size: 15px; }
+.b-affix { color: var(--muted); }
+.bc-textarea { padding: 12px 16px; border-radius: var(--g-r); }
+.b-selectwrap svg { top: 16px; right: 16px; }
+.b-copy {
+  height: 52px;
+  padding-left: 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--g-r);
+  background: transparent;
+}
+.b-copy__val { color: var(--accent-text); font-size: 15px; }
+.b-copy__btn { color: var(--text-2); }
+.b-copy__btn:hover { color: var(--text); }
+
+.b-switch, .b-check, .b-radio { gap: 12px; font-size: 15.5px; }
+.bc-foot .b-switch { font-size: var(--fs-small); }
+.b-switch__track { width: 50px; height: 30px; border-radius: 15px; background: var(--g-surface-hi); box-shadow: inset 0 0 0 1px var(--line); }
+.b-switch__knob { width: 24px; height: 24px; background: var(--muted); box-shadow: none; }
+.b-switch input:checked + .b-switch__track { background: var(--accent); box-shadow: none; }
+.b-switch input:checked + .b-switch__track .b-switch__knob { transform: translateX(20px); background: var(--on-accent); }
+.b-check__box { width: 24px; height: 24px; border-color: var(--control-border); border-radius: calc(7px * var(--g-corners)); background: var(--field-bg); }
+.b-check input:checked + .b-check__box { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.b-radio__dot { border-color: var(--control-border); background: var(--field-bg); }
+.b-switch input:focus-visible + .b-switch__track,
+.b-check input:focus-visible + .b-check__box,
+.b-radio input:focus-visible + .b-radio__dot,
+.b-seg input:focus-visible + span { outline: 2px solid var(--g-amber-light); outline-offset: 3px; box-shadow: none; }
+.b-seg { padding: 4px; gap: 4px; border: 1px solid var(--g-border); border-radius: calc(16px * var(--g-corners)); background: var(--seg-bg); }
+.b-seg span { height: 40px; padding: 0 18px; border-radius: calc(12px * var(--g-corners)); font-size: 15px; color: var(--text-2); }
+.b-seg--sm span { height: 34px; padding: 0 13px; font-size: 13.5px; }
+.b-seg input:checked + span { background: var(--g-surface-hi); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* ---------- Forms and dialogs: Grove's calm panel ---------- */
+.b-backdrop { background: color-mix(in srgb, var(--g-ground-deep) 72%, transparent); backdrop-filter: blur(4px); }
+.b-dialog,
+.b-form {
+  border: 1px solid var(--line);
+  border-radius: calc(20px * var(--g-corners));
+  background: var(--surface);
+  box-shadow: 0 30px 70px var(--g-shadow);
+}
+.b-dialog { gap: 14px; padding: 28px; animation: g-dialog .22s ease-out both; }
+.b-form { animation: g-dialog .22s ease-out both; }
+.b-dialog h3 { font-size: 27px; }
+.b-dialog p { color: var(--text-2); font-size: 15px; line-height: 1.55; }
+.b-dialog__btns { gap: 10px; padding-top: 6px; }
+.b-form__head { padding: 28px 30px 0; gap: 6px; }
+.b-form__head h2 { font-size: 30px; }
+.b-form__head p { color: var(--text-2); font-size: 15px; line-height: 1.55; }
+.b-form__body { padding: 22px 30px; gap: 18px; }
+.b-form__foot { padding: 18px 30px; gap: 10px; border-top: 1px solid var(--g-border); background: color-mix(in srgb, var(--g-ground-deep) 45%, transparent); }
+@keyframes g-dialog {
+  from { opacity: 0; translate: 0 8px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+/* ---------- Status ---------- */
+.b-pill { height: 30px; padding: 0 12px; gap: 7px; font-size: 13.5px; }
+.b-chip { border-radius: calc(9px * var(--g-corners)); }
+.b-stats { gap: 12px; }
+.b-stat {
+  padding: 16px 18px;
+  border: 1px solid var(--g-border);
+  border-radius: calc(18px * var(--g-corners));
+  background: var(--surface);
+}
+.b-stat__val { font-size: 36px; }
+.b-stat__lbl { color: var(--muted); font-size: 13.5px; }
+.b-step-i { gap: 10px; font-size: 14px; }
+.b-step-i::before { top: 18px; height: 2px; }
+.b-step-i__dot { width: 38px; height: 38px; border-width: 1.5px; border-color: var(--line); font-family: var(--font-display); font-size: 16px; }
+.b-step-i.is-now .b-step-i__dot { border-color: var(--accent); color: var(--accent-text); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent); animation: none; }
+
+/* ---------- Notes, toasts, empty states ---------- */
+.b-banner { gap: 14px; padding: 16px 20px; border: 1px solid var(--g-border); border-radius: calc(16px * var(--g-corners)); }
+.b-banner__text { font-size: 15px; line-height: 1.55; }
+.b-toast {
+  gap: 13px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: calc(16px * var(--g-corners));
+  background: var(--g-surface-hi);
+  box-shadow: 0 20px 50px var(--g-shadow);
+}
+.b-toast.is-in { animation: g-panel .25s ease-out both; }
+@keyframes g-panel {
+  from { opacity: 0; translate: 0 10px; }
+  to { opacity: 1; translate: 0 0; }
+}
+.b-empty { gap: 14px; padding: 48px 28px; }
+.b-empty h3 { font-size: 32px; }
+.b-empty p { max-width: 440px; color: var(--text-2); font-size: 16px; }
+
+/* ---------- Cards: Grove's panels ---------- */
+.bc-card {
+  gap: 18px;
+  padding: 28px 32px;
+  border: 1px solid var(--g-border);
+  border-radius: var(--g-r-card);
+  background: var(--surface);
+  box-shadow: none;
+}
+.bc-card__title { margin: 0; font-size: 24px; }
+.bc-words {
+  gap: 16px 26px;
+  padding: 28px 32px;
+  border: 1px solid var(--g-border);
+  border-radius: var(--g-r-card);
+  background: var(--g-ground-deep);
+}
+.bc-word { font-size: 18px; }
+.bc-grid3, .bc-grid2 { gap: 20px; }
+.bc-qr { padding: 12px; border-radius: calc(18px * var(--g-corners)); }
+.bc-empty-line {
+  padding: 18px 22px;
+  border: 1px dashed var(--line);
+  border-radius: calc(18px * var(--g-corners));
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+/* The design cards in the settings. */
+.bc-designs { gap: 18px; }
+.bc-design { gap: 9px; }
+.bc-design__swatch {
+  width: 116px;
+  height: 78px;
+  border: 1px solid var(--line);
+  border-radius: calc(16px * var(--g-corners));
+  transition: translate .3s var(--g-ease), box-shadow .3s;
+}
+.bc-design__card { width: 76px; height: 44px; border-radius: calc(8px * var(--g-corners)); }
+.bc-design:hover .bc-design__swatch { translate: 0 -3px; box-shadow: var(--g-lift); }
+.bc-design input:checked + .bc-design__swatch { border-color: var(--accent); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+.bc-design__name { font-size: 14.5px; }
+.bc-family__item {
+  border-color: var(--g-border);
+  border-radius: calc(16px * var(--g-corners));
+  background: var(--surface);
+  transition: translate .3s var(--g-ease), border-color .3s, box-shadow .3s;
+}
+.bc-family__item:hover { translate: 0 -3px; border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: var(--g-lift); }
+.bc-family__swatch { border-radius: calc(12px * var(--g-corners)); }
+.bc-family__name { font-family: var(--font-display); font-size: 19px; font-weight: 400; }
+
+/* ---------- Start page: the sign and the greeting on the left, the networks as Grove cards on the right ---------- */
+.hs { max-width: 1320px; padding: 44px 56px 32px; gap: 44px 68px; }
+.hs__aside { flex: 1 1 320px; max-width: 420px; gap: 28px; }
+.hs__aside > .bc-stack { row-gap: 22px; }
+.start__lead { max-width: 380px; margin-top: 0; font-size: var(--fs-lead); line-height: 1.55; }
+.hs__aside .b-stat__val { font-size: 32px; }
+.hs__actions { align-items: stretch; gap: 10px; padding-top: 0; }
+.hs__actions .b-btn--sticker { margin: 0 0 8px; }
+.hs__actions .b-btn--ghost {
+  justify-content: flex-start;
+  height: 50px;
+  padding: 0 20px;
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+.hs__actions .b-btn--ghost svg { color: var(--accent-text); }
+.hs__actions .b-btn--ghost:hover { border-color: var(--accent); color: var(--text); }
+/* The foot of the start page lies over Grove's scene: a calm, frosted panel keeps it readable. */
+.hs__aside .bc-foot {
+  padding: 14px 18px;
+  border: 1px solid var(--g-border);
+  border-radius: calc(18px * var(--g-corners));
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(8px);
+}
+.start__mark { width: 34px; height: 34px; }
+.start__version { color: var(--muted); font-size: 13px; }
+.hs__list { flex: 2.4 1 480px; gap: 16px; padding-top: 4px; border-top: 0; }
+.hs__list > .b-empty {
+  padding: 72px 32px;
+  border: 1px dashed var(--line);
+  border-radius: var(--g-r-card);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+
+/* A network, a node, an app: a Grove card instead of a row between lines. */
+.srv {
+  gap: 14px 22px;
+  padding: 22px 26px;
+  border: 1px solid var(--g-border);
+  border-radius: var(--g-r-card);
+  background: var(--surface);
+  transition: translate .3s var(--g-ease), border-color .3s, box-shadow .3s, transform .3s var(--g-ease);
+}
+.srv:hover { translate: 0 -4px; border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: var(--g-lift); }
+.srv__nr { padding-top: 12px; color: var(--muted); }
+.srv__body { flex: 1 1 260px; gap: 10px; }
+.srv__name { font-size: 36px; }
+.srv:hover .srv__name { color: var(--accent-text); }
+.bc-list { display: flex; flex-direction: column; gap: 12px; border-top: 0; }
+.bc-list .srv__name { font-size: 28px; }
+.bc-list .srv__name.bc-name, .bc-tpl .bc-tpl__name { font-size: var(--fs-h2); }
+.bc-tpls { gap: 12px; border-top: 0; }
+
+/* ---------- Wizard, settings and other pages ---------- */
+.bc-main { max-width: 1140px; padding: 52px 48px 84px; gap: 32px; }
+.bc-motion .b-seg { align-self: flex-start; }
+
+/* ---------- Dashboard: the side column as a stack of cards ---------- */
+.bc-dash { max-width: 1320px; padding: 52px 48px 84px; gap: 40px; }
+.bc-dash__head { gap: 24px 48px; }
+.bc-dash__title { gap: 12px; }
+.bc-dash__head .b-stats { flex: 0 1 600px; }
+.bc-cols { gap: 36px 44px; }
+.bc-cols__side { flex: 1 1 320px; gap: 20px; }
+.bc-cols__side > * {
+  gap: 12px;
+  padding: 24px 26px;
+  border: 1px solid var(--g-border);
+  border-radius: var(--g-r-card);
+  background: var(--surface);
+}
+
+/* ---------- Entrance: cards rise in (Grove's "aufsteigen"), only when a page opens ---------- */
+.b-page-in :is(.bc-card, .srv, .b-stat, .bc-cols__side > *, .hs__list > .b-empty) {
+  animation: g-rise .55s var(--g-ease) backwards;
+}
+.b-page-in :is(.bc-card, .srv, .b-stat):nth-child(2) { animation-delay: .06s; }
+.b-page-in :is(.bc-card, .srv, .b-stat):nth-child(3) { animation-delay: .12s; }
+.b-page-in :is(.bc-card, .srv, .b-stat):nth-child(4) { animation-delay: .18s; }
+.b-page-in :is(.bc-card, .srv, .b-stat):nth-child(n+5) { animation-delay: .24s; }
+@keyframes g-rise {
+  from { opacity: 0; translate: 0 12px; }
+  to { opacity: 1; translate: 0 0; }
+}
+/* Autumn Leaves and Moss: cards grow from the ground (43). */
+:root:is([data-design="grove-herbstlaub"], [data-design="grove-moos"]) .b-page-in :is(.bc-card, .srv, .b-stat, .bc-cols__side > *, .hs__list > .b-empty) {
+  animation-name: g-grow;
+  animation-duration: .75s;
+  animation-timing-function: cubic-bezier(.3, 1.45, .5, 1);
+  transform-origin: 50% 100%;
+}
+@keyframes g-grow {
+  from { opacity: 0; scale: .72; translate: 0 18px; }
+  to { opacity: 1; scale: 1; translate: 0 0; }
+}
+/* Morning Dew and Calm: they fade in. */
+:root:is([data-design="grove-morgentau"], [data-design="grove-ruhe"]) .b-page-in :is(.bc-card, .srv, .b-stat, .bc-cols__side > *, .hs__list > .b-empty) {
+  animation-name: g-fade;
+  animation-duration: .6s;
+}
+@keyframes g-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---------- Hover: Jazz Cellar glows, Afterglow tilts, Diary and Calm stay still ---------- */
+:root[data-design="grove-jazzkeller"] .srv:hover {
+  translate: none;
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent), 0 14px 46px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+:root[data-design="grove-abendrot"] .srv:hover {
+  translate: none;
+  transform: perspective(900px) rotateX(2deg) rotateY(-2.5deg);
+}
+:root:is([data-design="grove-tagebuch"], [data-design="grove-ruhe"]) :is(.srv, .bc-family__item):hover { translate: none; box-shadow: none; }
+:root:is([data-design="grove-tagebuch"], [data-design="grove-ruhe"]) .bc-design:hover .bc-design__swatch { translate: none; box-shadow: none; }
+
+/* ---------- Motion "Subtle", weak PCs, Windows asking for less motion: no background animation ---------- */
+:root[data-motion="subtle"]::before,
+:root[data-motion="subtle"]::after,
+:root[data-weak]::before,
+:root[data-weak]::after { display: none; }
+:root[data-motion="subtle"] .start__wordmark.bc-wordmark,
+:root[data-weak] .start__wordmark.bc-wordmark { animation: none; }
+:root[data-motion="subtle"] :is(.srv, .bc-family__item):hover,
+:root[data-motion="subtle"] .bc-design:hover .bc-design__swatch { translate: none; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion="auto"]::before,
+  :root[data-motion="auto"]::after { display: none; }
+}
+
+/* ---------- Narrow windows ---------- */
+@media (max-width: 920px) {
+  .hs__aside { max-width: none; }
+}
+@media (max-width: 760px) {
+  .hs, .bc-main, .bc-dash { padding: 28px 18px 56px; }
+  .srv { padding: 18px 20px; }
+  .srv__name { font-size: 30px; }
+  .bc-card, .bc-words, .bc-cols__side > * { padding: 22px 20px; }
+  .hs__aside > .bc-stack::before { font-size: 44px; }
+}

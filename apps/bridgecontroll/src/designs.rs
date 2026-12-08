@@ -124,6 +124,8 @@ struct BuiltIn {
     style: Option<&'static [u8]>,
     /// The pictures its CSS names (served at their path, nothing else of the folder).
     files: &'static [File],
+    /// Files it shares with the other members of its family (in the program only once): pictures, icons, fonts.
+    shared: &'static [File],
 }
 
 macro_rules! built_in {
@@ -135,6 +137,7 @@ macro_rules! built_in {
             tokens: None,
             style: None,
             files: &[],
+            shared: &[],
         }
     };
     ($id:literal, $name:expr, tokens) => {
@@ -152,8 +155,106 @@ macro_rules! built_in {
     };
 }
 
+/// A style of the Grove family (docs/14 §4.3, stage 6): its folder `grove-<preset>/` brings `design.json`,
+/// `tokens.css` and its recoloured pictures; style.css, icons and fonts are shared (folder `grove/`).
+macro_rules! grove {
+    ($preset:literal, $name:expr) => {
+        BuiltIn {
+            id: concat!("grove-", $preset),
+            name: $name,
+            manifest: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/designs/grove-", $preset, "/design.json")),
+            tokens: Some(include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/designs/grove-",
+                $preset,
+                "/tokens.css"
+            ))),
+            style: Some(GROVE_STYLE),
+            files: &[
+                (
+                    "images/sign.svg",
+                    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/designs/grove-", $preset, "/images/sign.svg")),
+                ),
+                (
+                    "images/scene.svg",
+                    include_bytes!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/designs/grove-",
+                        $preset,
+                        "/images/scene.svg"
+                    )),
+                ),
+                (
+                    "images/particles.svg",
+                    include_bytes!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/designs/grove-",
+                        $preset,
+                        "/images/particles.svg"
+                    )),
+                ),
+            ],
+            shared: &GROVE_SHARED,
+        }
+    };
+}
+
+/// A file of the shared Grove folder.
+macro_rules! grove_file {
+    ($($path:literal),* $(,)?) => {
+        [$(($path, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/designs/grove/", $path)) as &[u8])),*]
+    };
+}
+
+/// The style of all Grove styles (the presets differ by their tokens and `:root[data-design]`).
+static GROVE_STYLE: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/designs/grove/style.css"));
+
+/// What the Grove styles share - once in the program, served under each style's own URL.
+static GROVE_SHARED: [File; 40] = grove_file![
+    "images/grain.svg",
+    "icons/plus.svg",
+    "icons/link.svg",
+    "icons/arrow.svg",
+    "icons/back.svg",
+    "icons/check.svg",
+    "icons/check3.svg",
+    "icons/warn.svg",
+    "icons/info.svg",
+    "icons/copy.svg",
+    "icons/x.svg",
+    "icons/err.svg",
+    "icons/screen.svg",
+    "icons/globe.svg",
+    "icons/search.svg",
+    "icons/lock.svg",
+    "icons/unlock.svg",
+    "icons/flag.svg",
+    "icons/external.svg",
+    "icons/chevron.svg",
+    "fonts/fraunces-400.woff2",
+    "fonts/fraunces-600.woff2",
+    "fonts/instrument-sans-400.woff2",
+    "fonts/instrument-sans-600.woff2",
+    "fonts/lora-400.woff2",
+    "fonts/lora-600.woff2",
+    "fonts/nunito-sans-400.woff2",
+    "fonts/nunito-sans-600.woff2",
+    "fonts/playfair-display-400.woff2",
+    "fonts/playfair-display-600.woff2",
+    "fonts/abril-fatface-400.woff2",
+    "fonts/dm-sans-400.woff2",
+    "fonts/dm-sans-600.woff2",
+    "fonts/work-sans-400.woff2",
+    "fonts/work-sans-600.woff2",
+    "fonts/cormorant-garamond-400.woff2",
+    "fonts/cormorant-garamond-600.woff2",
+    "fonts/inter-400.woff2",
+    "fonts/inter-600.woff2",
+    "fonts/dm-serif-display-400.woff2",
+];
+
 /// The built-in packages in the order they are offered; Standard first.
-const BUILT_IN: [BuiltIn; 7] = [
+static BUILT_IN: [BuiltIn; 16] = [
     built_in!("standard", || texts::t("theme.standard")),
     // Bridge Signature (stage 5): icons, logos and illustrations of its folder come with stage 3 (slots, layouts).
     built_in!(
@@ -176,7 +277,31 @@ const BUILT_IN: [BuiltIn; 7] = [
     built_in!("wald", || texts::t("theme.forest"), tokens),
     built_in!("abendrot", || texts::t("theme.sunset"), tokens),
     built_in!("violett", || texts::t("theme.violet"), tokens),
+    // Grove (stage 6): the nine Laub presets of Paddy's Grove, offered as one family.
+    grove!("lichtung", || texts::t("theme.grove_lichtung")),
+    grove!("morgentau", || texts::t("theme.grove_morgentau")),
+    grove!("herbstlaub", || texts::t("theme.grove_herbstlaub")),
+    grove!("jazzkeller", || texts::t("theme.grove_jazzkeller")),
+    grove!("moos", || texts::t("theme.grove_moos")),
+    grove!("mondfrost", || texts::t("theme.grove_mondfrost")),
+    grove!("abendrot", || texts::t("theme.grove_abendrot")),
+    grove!("tagebuch", || texts::t("theme.grove_tagebuch")),
+    grove!("ruhe", || texts::t("theme.grove_ruhe")),
 ];
+
+/// The visible name of a built-in family (docs/14 §4.2); another family shows its id.
+fn family_name(family: &str) -> Option<&'static str> {
+    (family == "grove").then(|| texts::t("theme.family_grove"))
+}
+
+/// The content type of a further file, by its ending (the same endings the check accepts).
+fn content_type(path: &str) -> &'static str {
+    match path.rsplit_once('.').map(|(_, kind)| kind) {
+        Some("svg") => "image/svg+xml",
+        Some("woff2") => "font/woff2",
+        _ => "image/webp",
+    }
+}
 
 /// A checked, loaded package.
 pub struct Design {
@@ -186,6 +311,7 @@ pub struct Design {
     tokens: Option<&'static [u8]>,
     style: Option<&'static [u8]>,
     files: &'static [File],
+    shared: &'static [File],
     /// Hash of the checked files (in the URLs: a changed package gets new ones).
     hash: String,
 }
@@ -203,7 +329,8 @@ impl Design {
             return Err("not made for BridgeControll".into());
         }
         // Every file passes the checks of docs/14 §8.2 - a built-in package is not trusted either.
-        let names: Vec<&str> = built_in.files.iter().map(|(path, _)| *path).collect();
+        let all = || built_in.files.iter().chain(built_in.shared);
+        let names: Vec<&str> = all().map(|(path, _)| *path).collect();
         let text =
             |bytes: &[u8]| std::str::from_utf8(bytes).map(str::to_owned).map_err(|_| "CSS: not UTF-8".to_owned());
         if let Some(tokens) = built_in.tokens {
@@ -212,17 +339,18 @@ impl Design {
         if let Some(style) = built_in.style {
             check::css(&text(style)?, &names).map_err(|error| format!("style.css: {error}"))?;
         }
-        for (path, bytes) in built_in.files {
+        for (path, bytes) in all() {
             let checked = match path.rsplit_once('.').map(|(_, kind)| kind) {
                 Some("svg") => check::svg(bytes),
                 Some("webp") => check::webp(bytes).map(|_| ()),
+                Some("woff2") => check::woff2(bytes),
                 _ => Err(check::CheckError("file type not allowed")),
             };
             checked.map_err(|error| format!("{path}: {error}"))?;
         }
         let mut parts =
             vec![built_in.manifest, built_in.tokens.unwrap_or_default(), built_in.style.unwrap_or_default()];
-        for (path, bytes) in built_in.files {
+        for (path, bytes) in all() {
             parts.extend([path.as_bytes(), bytes]);
         }
         let digest = bridge_core::crypto::sha256_parts(&parts);
@@ -233,6 +361,7 @@ impl Design {
             tokens: built_in.tokens,
             style: built_in.style,
             files: built_in.files,
+            shared: built_in.shared,
             hash,
         })
     }
@@ -277,6 +406,8 @@ impl Design {
             "version": self.manifest.version.to_string(),
             "built_in": true,
             "preview": [preview.bg, preview.surface, preview.text, preview.accent],
+            "family": self.manifest.family,
+            "family_name": self.manifest.family.as_deref().map(|family| family_name(family).unwrap_or(family)),
         })
     }
 }
@@ -561,12 +692,11 @@ impl Designs {
             "tokens.css" => design.tokens.map(|tokens| css(String::from_utf8_lossy(tokens).into_owned())),
             "style.css" => design.style.map(|style| css(String::from_utf8_lossy(style).into_owned())),
             _ => {
-                let (_, bytes) = design.files.iter().find(|(name, _)| *name == file)?;
-                let content_type = if file.ends_with(".svg") { "image/svg+xml" } else { "image/webp" };
+                let (_, bytes) = design.files.iter().chain(design.shared).find(|(name, _)| *name == file)?;
                 // The hash is part of the path: the file never changes under it.
                 Some(Answer {
                     status: 200,
-                    content_type,
+                    content_type: content_type(file),
                     body: Bytes::from_static(bytes),
                     headers: Vec::new(),
                     cacheable: true,
@@ -640,6 +770,15 @@ mod tests {
             }
         }
         assert_eq!(BUILT_IN[0].id, STANDARD);
+        // The Grove styles are one family; nothing else belongs to it.
+        for built_in in &BUILT_IN {
+            let family = Design::load(built_in)?.manifest.family;
+            let grove = built_in.id.starts_with("grove-");
+            assert_eq!(family.as_deref(), grove.then_some("grove"), "{}", built_in.id);
+            assert!(!grove || (built_in.name)().starts_with("Grove "), "{}", built_in.id);
+        }
+        assert_eq!(family_name("grove"), Some("Grove"));
+        assert_eq!(family_name("other"), None);
         Ok(())
     }
 
@@ -736,6 +875,17 @@ mod tests {
         assert_eq!((picture.content_type, picture.cacheable), ("image/svg+xml", true));
         let preview = designs.serve(&format!("{}/preview.webp", signature.base())).ok_or("no preview")?;
         assert_eq!(preview.content_type, "image/webp");
+        // Grove: the shared files under each style's own path, fonts as WOFF2, its own pictures recoloured.
+        let moss = designs.find("grove-moos").ok_or("no Grove Moss")?;
+        let clearing = designs.find("grove-lichtung").ok_or("no Grove Clearing")?;
+        let font = designs.serve(&format!("{}/fonts/lora-400.woff2", moss.base())).ok_or("no font")?;
+        assert_eq!((font.content_type, font.cacheable), ("font/woff2", true));
+        assert!(font.body.starts_with(b"wOF2"));
+        let icon = designs.serve(&format!("{}/icons/plus.svg", moss.base())).ok_or("no icon")?;
+        assert_eq!(icon.content_type, "image/svg+xml");
+        let scene = |design: &Design| designs.serve(&format!("{}/images/scene.svg", design.base())).map(|a| a.body);
+        assert_ne!(scene(moss), scene(clearing), "each style has its own colours");
+        assert_ne!(moss.hash, clearing.hash);
         for bad in [
             format!("/designs/nacht/{}/tokens.css/x", nacht.hash),
             "/designs/nacht/0000000000000000/tokens.css".to_owned(),
@@ -751,6 +901,13 @@ mod tests {
             format!("{}/IMAGES/bg-home.svg", signature.base()),
             format!("{}/style.css", nacht.base()),
             "/designs/look.css/".to_owned(),
+            // Grove: nothing of its folders beyond the listed files, nothing of another style's files elsewhere.
+            format!("{}/fonts/", moss.base()),
+            format!("{}/FONTS.md", moss.base()),
+            format!("{}/make_grove.py", moss.base()),
+            format!("{}/fonts/lora-400.woff2", nacht.base()),
+            format!("{}/images/grain.svg", signature.base()),
+            format!("/designs/grove/{}/style.css", moss.hash),
         ] {
             assert!(designs.serve(&bad).is_none(), "{bad}");
         }

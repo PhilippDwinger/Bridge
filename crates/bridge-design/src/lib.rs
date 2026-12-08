@@ -18,8 +18,31 @@ pub use manifest::{Base, ColorScheme, Interface, Manifest, ManifestError, Previe
 /// The interface version of this Bridge (docs/14 §5.6): a package built for another major version is not loaded.
 pub const INTERFACE: Interface = Interface { major: 1, minor: 0 };
 
-/// The ids of the built-in packages (docs/14 §4.3) - reserved, no imported package may use them.
-pub const BUILT_IN: [&str; 8] = ["standard", "signature", "system", "nacht", "wald", "abendrot", "violett", "grove"];
+/// The ids of the built-in packages (docs/14 §4.3) - reserved, no imported package may use them. `grove` stays
+/// reserved for the family name; its nine styles are `grove-<preset>` (stage 6).
+pub const BUILT_IN: [&str; 17] = [
+    "standard",
+    "signature",
+    "system",
+    "nacht",
+    "wald",
+    "abendrot",
+    "violett",
+    "grove",
+    "grove-lichtung",
+    "grove-morgentau",
+    "grove-herbstlaub",
+    "grove-jazzkeller",
+    "grove-moos",
+    "grove-mondfrost",
+    "grove-abendrot",
+    "grove-tagebuch",
+    "grove-ruhe",
+];
+
+/// The families of the built-in packages (docs/14 §4.2) - reserved: an imported package that names one is refused,
+/// so it cannot slip into the list of a built-in family.
+pub const FAMILIES: [&str; 1] = ["grove"];
 
 /// The built-in package that is always there and always the way back.
 pub const STANDARD: &str = "standard";
@@ -43,5 +66,8 @@ mod tests {
         assert!(reserved("bridge") && reserved("bridge-dark") && reserved("bridgex"));
         assert!(!reserved("grove2") && !reserved("my-design"));
         assert!(BUILT_IN.contains(&STANDARD));
+        for family in FAMILIES {
+            assert!(manifest::id_ok(family) && reserved(family), "{family}");
+        }
     }
 }

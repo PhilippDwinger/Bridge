@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "grove-abendrot",
+  "name": "Grove Afterglow",
+  "version": "1.0.0",
+  "author": "Grove",
+  "description": "Coral and plum, northern lights in the sky.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "dark",
+  "family": "grove",
+  "preview": {
+    "bg": "#1E1220",
+    "surface": "#28172A",
+    "text": "#F7E8E6",
+    "accent": "#F08A6C"
+  }
+}

@@ -12,3 +12,6 @@
 *.css text eol=lf
 *.svg text eol=lf
 *.py text eol=lf
+# Binary assets of design packages: never touched by line-ending conversion.
+*.woff2 binary
+*.webp binary

@@ -107,7 +107,7 @@ def update_server(node_exe, data):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     key = os.path.join(tempfile.mkdtemp(), "release-key.txt")
     made = subprocess.run([node_exe, "release", "keygen", "--out", key], capture_output=True, text=True, check=True)
-    public = re.search(r"Programm\): (\S+)", made.stdout).group(1)
+    public = re.search(r"(?:Programm|program)\): (\S+)", made.stdout).group(1)
     subprocess.run([node_exe, "release", "sign", "--key", key, "--tag", "bc-v9.9.9", "--notes",
                     "Geräte für Bridge Login und Selbst-Update.", "--out", os.path.join(root, "bridgecontroll.json"),
                     "--base", f"http://127.0.0.1:{port}/files/"], capture_output=True, text=True, check=True)
@@ -939,6 +939,37 @@ def main():
             system.click("Go back")
             system.closed()
             until(page, "document.documentElement.dataset.design === 'violett'")
+            # A family (docs/14 §4.2): the card "Grove" opens the list of its nine styles; one of them is chosen there.
+            page.click("label[data-family-id='grove']")
+            page.wait_for_selector(".bc-family label[data-design-id='grove-herbstlaub']")
+            assert page.locator(".bc-family .bc-family__item").count() == 9
+            page.wait_for_timeout(400)
+            page.screenshot(path=os.path.join(args.shots, "71-grove-auswahl.png"))
+            page.click(".bc-family label[data-design-id='grove-herbstlaub']")
+            system.wait("Keep this design?")
+            system.click("Keep")
+            system.closed()
+            until(page, "document.documentElement.dataset.design === 'grove-herbstlaub'")
+            assert page.is_checked("label[data-family-id='grove'] input"), "the family card shows the chosen style"
+            page.goto(base + "/" + owner_hash)
+            page.wait_for_selector("h2:has-text('Nodes')", timeout=30000)
+            page.wait_for_timeout(1200)
+            grove = page.evaluate("""async () => {
+                await document.fonts.ready;
+                const icon = document.querySelector('svg[data-icon="plus"]');
+                return {
+                    display: document.fonts.check('400 30px "Playfair Display"'),
+                    body: document.fonts.check('400 15px "Instrument Sans"'),
+                    heading: getComputedStyle(document.querySelector('h1')).fontFamily,
+                    mask: icon ? getComputedStyle(icon).maskImage : 'no icon',
+                };
+            }""")
+            assert grove["display"] and grove["body"], grove
+            assert "Playfair Display" in grove["heading"], grove
+            assert "icons/plus.svg" in grove["mask"], grove
+            plain("72-dashboard-grove-herbstlaub")
+            page.goto(base + "/#/einstellungen")
+            page.wait_for_selector("label[data-motion-id='off']")
             # Motion: Off is on <html> at once.
             page.click("label[data-motion-id='off']")
             until(page, "document.documentElement.dataset.motion === 'off'")

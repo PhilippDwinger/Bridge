@@ -21,7 +21,7 @@ const MAX_INTERFACE_PART: u16 = 999;
 /// Longest field name repeated in an error.
 const MAX_NAME_IN_ERROR: usize = 40;
 
-/// The fields of `design.json`, all of them required.
+/// The fields of `design.json` that are required.
 const FIELDS: [&str; 11] = [
     "format",
     "id",
@@ -35,6 +35,8 @@ const FIELDS: [&str; 11] = [
     "color_scheme",
     "preview",
 ];
+/// The fields of `design.json` that may be missing.
+const OPTIONAL: [&str; 1] = ["family"];
 
 /// Why a `design.json` is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -168,6 +170,9 @@ pub struct Manifest {
     pub color_scheme: ColorScheme,
     /// The preview colours.
     pub preview: Preview,
+    /// The family it belongs to (docs/14 §4.2): the choice of designs shows a family as one card that opens a list of
+    /// its members. Rules like an id; the families of the built-in packages are reserved ([`crate::FAMILIES`]).
+    pub family: Option<String>,
 }
 
 impl Manifest {
@@ -177,7 +182,9 @@ impl Manifest {
         let Value::Object(object) = value else {
             return Err(ManifestError::Json("not an object".into()));
         };
-        if let Some(unknown) = object.keys().find(|key| !FIELDS.contains(&key.as_str())) {
+        if let Some(unknown) =
+            object.keys().find(|key| !FIELDS.contains(&key.as_str()) && !OPTIONAL.contains(&key.as_str()))
+        {
             return Err(ManifestError::UnknownField(unknown.chars().take(MAX_NAME_IN_ERROR).collect()));
         }
         if field(&object, "format")?.as_u64() != Some(FORMAT) {
@@ -207,6 +214,16 @@ impl Manifest {
                 _ => return Err(ManifestError::Invalid("color_scheme")),
             },
             preview: preview(field(&object, "preview")?)?,
+            family: match object.get("family") {
+                None => None,
+                Some(value) => Some(
+                    value
+                        .as_str()
+                        .filter(|family| id_ok(family))
+                        .map(str::to_owned)
+                        .ok_or(ManifestError::Invalid("family"))?,
+                ),
+            },
         })
     }
 
@@ -359,6 +376,8 @@ mod tests {
         assert!(manifest.compatible(crate::INTERFACE));
         assert!(parse(&with("author", json!("")))?.author.is_empty(), "author may be empty");
         assert_eq!(parse(&with("color_scheme", json!("auto")))?.color_scheme.css(), "light dark");
+        assert_eq!(manifest.family, None, "family may be missing");
+        assert_eq!(parse(&with("family", json!("grove")))?.family.as_deref(), Some("grove"));
         Ok(())
     }
 
@@ -420,6 +439,12 @@ mod tests {
                 json!({ "bg": "#123456", "surface": "#FFFFFF", "text": "#000000", "accent": "#123456", "x": "#000000" }),
             ),
             ("preview", json!(["#123456"])),
+            ("family", json!("Grove")),
+            ("family", json!("../grove")),
+            ("family", json!("g")),
+            ("family", json!("a".repeat(33))),
+            ("family", json!(null)),
+            ("family", json!(["grove"])),
         ];
         for (name, value) in cases {
             let bad = with(name, value.clone());

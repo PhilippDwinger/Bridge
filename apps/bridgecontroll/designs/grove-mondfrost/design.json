@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "grove-mondfrost",
+  "name": "Grove Moonfrost",
+  "version": "1.0.0",
+  "author": "Grove",
+  "description": "Cool silver blue, quiet snowfall.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "dark",
+  "family": "grove",
+  "preview": {
+    "bg": "#111723",
+    "surface": "#18202E",
+    "text": "#EAF0F7",
+    "accent": "#9EC3E6"
+  }
+}

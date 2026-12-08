@@ -93,6 +93,8 @@
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
+    // The icon slot (docs/14 §5.3): a design can draw its own icon for this name.
+    svg.setAttribute('data-icon', name);
     svg.setAttribute('fill', 'none');
     svg.setAttribute('stroke', 'currentColor');
     svg.setAttribute('stroke-width', String(spec.stroke));
@@ -510,37 +512,95 @@
 
   // ---------- Settings (docs/14: designs and motion) ----------
 
-  // The cards of the designs: colours of the preview set by CSSOM (the CSP forbids style attributes).
+  // A small picture of a design from its four preview colours, set by CSSOM (the CSP forbids style attributes).
+  function designSwatch(preview, cls) {
+    const [bg, card, fg, accent] = preview;
+    const swatch = h('span', { class: cls, 'aria-hidden': 'true' });
+    swatch.style.background = bg;
+    const inner = h('span', { class: 'bc-design__card' });
+    inner.style.background = card;
+    inner.style.borderColor = accent;
+    const line = h('span', { class: 'bc-design__line' });
+    line.style.background = fg;
+    const dot = h('span', { class: 'bc-design__dot' });
+    dot.style.background = accent;
+    inner.append(line, dot);
+    swatch.append(inner);
+    return swatch;
+  }
+
+  async function useDesign(id, cards) {
+    try {
+      await SYS.look.use(id);
+    } catch (error) {
+      toast('err', t('common.failed'), error.message);
+    }
+    markDesign(cards, SYS.look.design());
+  }
+
+  // The cards of the designs. A family (docs/14 §4.2, e.g. Grove) is one card that opens the list of its styles.
   function designCards(look) {
-    const cards = h('div', { class: 'bc-designs', role: 'radiogroup', 'aria-labelledby': 'set-theme-label' }, look.designs.map((design) => {
-      const radio = h('input', { type: 'radio', name: 'set-design', value: design.id, checked: design.id === look.design });
-      radio.addEventListener('change', async () => {
-        try {
-          await SYS.look.use(design.id);
-        } catch (error) {
-          toast('err', t('common.failed'), error.message);
-        }
-        markDesign(cards, SYS.look.design());
-      });
-      const [bg, card, fg, accent] = design.preview;
-      const swatch = h('span', { class: 'bc-design__swatch', 'aria-hidden': 'true' });
-      swatch.style.background = bg;
-      const inner = h('span', { class: 'bc-design__card' });
-      inner.style.background = card;
-      inner.style.borderColor = accent;
-      const line = h('span', { class: 'bc-design__line' });
-      line.style.background = fg;
-      const dot = h('span', { class: 'bc-design__dot' });
-      dot.style.background = accent;
-      inner.append(line, dot);
-      swatch.append(inner);
-      return h('label', { class: 'bc-design', 'data-design-id': design.id, title: design.description }, radio, swatch, h('span', { class: 'bc-design__name', text: design.name }));
+    const families = new Map();
+    const items = [];
+    for (const design of look.designs) {
+      if (!design.family) { items.push(design); continue; }
+      if (!families.has(design.family)) { families.set(design.family, []); items.push({ family: design.family, name: design.family_name }); }
+      families.get(design.family).push(design);
+    }
+    const cards = h('div', { class: 'bc-designs', role: 'radiogroup', 'aria-labelledby': 'set-theme-label' }, items.map((item) => {
+      if (item.family) return familyCard(item, families.get(item.family), look, () => cards);
+      const radio = h('input', { type: 'radio', name: 'set-design', value: item.id, checked: item.id === look.design });
+      radio.addEventListener('change', () => useDesign(item.id, cards));
+      return h('label', { class: 'bc-design', 'data-design-id': item.id, title: item.description }, radio,
+        designSwatch(item.preview, 'bc-design__swatch'), h('span', { class: 'bc-design__name', text: item.name }));
     }));
     return cards;
   }
 
+  // The card of a family: its swatch shows the colours of all its styles; choosing it opens the list.
+  function familyCard(family, members, look, cards) {
+    const ids = members.map((d) => d.id);
+    const radio = h('input', { type: 'radio', name: 'set-design', value: 'family:' + family.family, checked: ids.includes(look.design) });
+    radio.dataset.members = ids.join(' ');
+    // A click (mouse, Space) or the arrow keys of the radio group: the list opens once.
+    const open = () => { if (!dialogs.querySelector('.bc-family')) familyPicker(family, members, cards()); };
+    radio.addEventListener('click', open);
+    radio.addEventListener('change', open);
+    // Up to nine small tiles: the ground of each style with its accent as a dot.
+    const swatch = h('span', { class: 'bc-design__swatch bc-design__swatch--family', 'aria-hidden': 'true' }, members.slice(0, 9).map((d) => {
+      const tile = h('span', { class: 'bc-design__tile' });
+      tile.style.background = d.preview[0];
+      tile.style.color = d.preview[3];
+      return tile;
+    }));
+    return h('label', { class: 'bc-design bc-design--family', 'data-family-id': family.family, 'aria-haspopup': 'dialog' }, radio, swatch,
+      h('span', { class: 'bc-design__name', text: family.name }),
+      h('span', { class: 'bc-design__note', text: t('design.family_count', { count: members.length }) }));
+  }
+
+  // The list of a family's styles in a dialog; choosing one switches (and Bridge asks "Keep this design?").
+  function familyPicker(family, members, cards) {
+    const current = SYS.look.design();
+    const prefix = family.name + ' ';
+    const list = h('div', { class: 'bc-family__list', role: 'radiogroup', 'aria-labelledby': 'family-title' }, members.map((d) => {
+      const radio = h('input', { type: 'radio', name: 'family-design', value: d.id, checked: d.id === current });
+      radio.addEventListener('change', () => { close(); useDesign(d.id, cards); });
+      const name = d.name.startsWith(prefix) ? d.name.slice(prefix.length) : d.name;
+      return h('label', { class: 'bc-family__item', 'data-design-id': d.id }, radio, designSwatch(d.preview, 'bc-family__swatch'),
+        h('span', { class: 'bc-family__name', text: name }), h('span', { class: 'bc-family__desc', text: d.description }));
+    }));
+    const dialog = h('div', { class: 'b-dialog bc-dialog-wide bc-family', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'family-title' },
+      h('h3', { id: 'family-title', text: family.name }), h('p', { text: t('design.family_lead') }), list,
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.cancel'), onclick: () => close() })));
+    const close = openDialog(dialog, { onclose: () => markDesign(cards, SYS.look.design()) });
+    const chosen = list.querySelector('input:checked') || list.querySelector('input');
+    if (chosen) chosen.focus();
+  }
+
   function markDesign(cards, id) {
-    cards.querySelectorAll('input[name="set-design"]').forEach((input) => { input.checked = input.value === id; });
+    cards.querySelectorAll('input[name="set-design"]').forEach((input) => {
+      input.checked = input.value === id || (input.dataset.members || '').split(' ').includes(id);
+    });
   }
 
   function motionChoice(look) {

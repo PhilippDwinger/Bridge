@@ -36,7 +36,33 @@ async fn a_design_is_switched_kept_and_served() -> TestResult {
     assert_eq!(look["design"], "standard");
     assert_eq!(look["motion"], "auto", "the default follows Windows");
     let ids: Vec<&str> = look["designs"].as_array().ok_or("no list")?.iter().filter_map(|d| d["id"].as_str()).collect();
-    assert_eq!(ids, ["standard", "signature", "system", "nacht", "wald", "abendrot", "violett"]);
+    assert_eq!(
+        ids,
+        [
+            "standard",
+            "signature",
+            "system",
+            "nacht",
+            "wald",
+            "abendrot",
+            "violett",
+            "grove-lichtung",
+            "grove-morgentau",
+            "grove-herbstlaub",
+            "grove-jazzkeller",
+            "grove-moos",
+            "grove-mondfrost",
+            "grove-abendrot",
+            "grove-tagebuch",
+            "grove-ruhe",
+        ]
+    );
+    // A family (docs/14 §4.2): the Grove styles say so, with the family's name; the others have none.
+    for design in look["designs"].as_array().ok_or("no list")? {
+        let grove = design["id"].as_str().is_some_and(|id| id.starts_with("grove-"));
+        assert_eq!(design["family"].as_str(), grove.then_some("grove"), "{design}");
+        assert_eq!(design["family_name"].as_str(), grove.then_some("Grove"), "{design}");
+    }
     assert!(start_page(&app).await?.contains("<html lang=\"en\" data-design=\"standard\" data-motion=\"auto\">"));
 
     // Standard: the loader brings the safeguards and Standard, no package file.

@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "grove-jazzkeller",
+  "name": "Grove Jazz Cellar",
+  "version": "1.0.0",
+  "author": "Grove",
+  "description": "Brass, velvet and neon at midnight.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "dark",
+  "family": "grove",
+  "preview": {
+    "bg": "#12131F",
+    "surface": "#1A1C2B",
+    "text": "#EDE8F5",
+    "accent": "#D4AF37"
+  }
+}

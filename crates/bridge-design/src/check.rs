@@ -1,4 +1,4 @@
-//! The first checks of package files (docs/14 §8.2): CSS, SVG and WebP. Stage 5 needs them for the built-in package
+//! The first checks of package files (docs/14 §8.2): CSS, SVG, WebP and WOFF2. Stage 5 needs them for the built-in package
 //! Bridge Signature (no package is trusted, not even a built-in one); stage 4 replaces the CSS and SVG check with the
 //! tokenizer, the element tree and the rewritten output. Until then they are **stricter** than §8.2: whatever they
 //! cannot read with certainty is refused (fail closed) - a backslash, an unknown at-rule, an unknown SVG element.
@@ -11,6 +11,10 @@ pub const MAX_SVG_BYTES: usize = 256 * 1024;
 pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 /// Largest side of a picture in pixels.
 pub const MAX_SIDE: u32 = 4096;
+/// Largest font (WOFF2) of a package (docs/14 §11).
+pub const MAX_FONT_BYTES: usize = 1024 * 1024;
+/// Most tables in a font (real fonts have about 10 to 30).
+const MAX_FONT_TABLES: u16 = 64;
 
 /// What is wrong with a file.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -219,11 +223,72 @@ pub fn webp(bytes: &[u8]) -> Result<(u32, u32), CheckError> {
     Ok((width, height))
 }
 
+/// Checks the header of a font (WOFF2, docs/14 §8.2): the signature `wOF2`, a TrueType or CFF flavour, the length it
+/// states equals the real one, a sane number of tables, the reserved field zero. The glyphs themselves are checked by
+/// the browser's own font sanitizer when it loads the font.
+///
+/// # Errors
+/// Not a WOFF2 font this check can read, or too large.
+pub fn woff2(bytes: &[u8]) -> Result<(), CheckError> {
+    if bytes.len() > MAX_FONT_BYTES {
+        return Err(CheckError("font too large"));
+    }
+    if bytes.len() < 48 || &bytes[0..4] != b"wOF2" {
+        return Err(CheckError("not a WOFF2 font"));
+    }
+    let u32be = |at: usize| u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    let u16be = |at: usize| u16::from_be_bytes([bytes[at], bytes[at + 1]]);
+    let flavor_ok = matches!(&bytes[4..8], [0, 1, 0, 0] | b"OTTO");
+    let length_ok = usize::try_from(u32be(8)).is_ok_and(|length| length == bytes.len());
+    let tables = u16be(12);
+    if !flavor_ok || !length_ok || tables == 0 || tables > MAX_FONT_TABLES || u16be(14) != 0 {
+        return Err(CheckError("not a WOFF2 font"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const FILES: [&str; 2] = ["images/bg.svg", "images/texture.svg"];
+
+    /// A WOFF2 header of `length` bytes (the rest zero).
+    fn font(length: usize) -> Vec<u8> {
+        let mut bytes = b"wOF2\x00\x01\x00\x00".to_vec();
+        bytes.extend_from_slice(&u32::try_from(length).unwrap_or(u32::MAX).to_be_bytes());
+        bytes.extend_from_slice(&[0, 12, 0, 0]);
+        bytes.resize(length, 0);
+        bytes
+    }
+
+    #[test]
+    fn a_woff2_header_passes() -> Result<(), CheckError> {
+        woff2(&font(200))?;
+        let mut cff = font(200);
+        cff[4..8].copy_from_slice(b"OTTO");
+        woff2(&cff)
+    }
+
+    /// Attack: anything that only claims to be a font - another format, a lying length, a broken header.
+    #[test]
+    fn woff2_lies_are_refused() {
+        let mut other_flavor = font(200);
+        other_flavor[4..8].copy_from_slice(b"true");
+        let mut longer = font(200);
+        longer.push(0);
+        let mut no_tables = font(200);
+        no_tables[12..14].copy_from_slice(&[0, 0]);
+        let mut many_tables = font(200);
+        many_tables[12..14].copy_from_slice(&[0xff, 0xff]);
+        let mut reserved = font(200);
+        reserved[15] = 1;
+        for bad in [other_flavor, longer, no_tables, many_tables, reserved, b"wOFF".to_vec(), Vec::new(), font(40)] {
+            assert!(woff2(&bad).is_err(), "{:?}", &bad[..bad.len().min(16)]);
+        }
+        assert!(woff2(&font(MAX_FONT_BYTES + 1)).is_err(), "too large");
+        assert!(woff2(b"\x89PNG\r\n\x1a\n").is_err());
+    }
 
     #[test]
     fn plain_css_passes() -> Result<(), CheckError> {

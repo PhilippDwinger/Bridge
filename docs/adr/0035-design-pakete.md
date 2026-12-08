@@ -60,3 +60,23 @@
   jeder Animations-Baustein ändert die Schnittstellen-Version; ein Test hält Code und Doku gleich. Das Tastenkürzel
   wirkt nicht, solange der Fokus in einer fremden Seite im Bridge-Browser liegt – die anderen Notausgänge schon. Neue
   Abhängigkeiten (geplant `zip`, `cssparser`, `roxmltree`) gehen in Etappe 4 durch cargo-deny.
+
+## Nachtrag 1 (08.12.2026): Familien, Grove, Icons und Logos vor Etappe 3
+- **Kontext**: Paddy wollte Grove gleich drin haben – alle 9 Laub-Presets, mit Groves Icons, Farben und Animationen,
+  und in den Einstellungen **eine** Karte „Grove“, die ein Fenster mit allen Grove-Stilen öffnet. Etappe 3
+  (Icon-/Logo-Plätze, Layouts) ist noch nicht gebaut.
+- **Entscheidung**:
+  - `design.json` bekommt das optionale Feld `family` (docs/14 §4.2). Die Auswahl zeigt eine Familie als eine Karte mit
+    einem Fenster ihrer Stile; gewechselt wird wie immer mit „Keep this design?“. Familien eingebauter Pakete sind
+    reserviert (`bridge_design::FAMILIES`).
+  - Grove = 9 eingebaute Pakete `grove-<preset>` mit `base: standard` (nur Look). Was alle teilen (CSS, Icons,
+    Schriften), liegt einmal im Programm und wird unter dem Pfad jedes Stils ausgeliefert; jeder Stil wird beim Laden
+    vollständig geprüft wie bisher.
+  - Schriften im Paket als WOFF2 mit eigener Kopf-Prüfung (`check::woff2`), ausgeliefert als `font/woff2`.
+  - Übergang bis Etappe 3: Icons tragen `data-icon`, ein Paket ersetzt sie per CSS-Maske mit eigenen, geprüften SVGs;
+    Logos per `content: url()`. Kein Paket-SVG gelangt dabei ins DOM.
+- **Alternativen**: neun lose Karten in der Auswahl (unübersichtlich, Paddy wollte ein Fenster); Icons schon jetzt als
+  Inline-SVG einsetzen (das gehört zum geprüften Neuschreiben von Etappe 3/4 – bis dahin ist die Maske der sichere Weg);
+  Grove mit `base: none` (hieße, alle Bausteine nachzubauen – Grove soll nur anders aussehen).
+- **Folgen**: Etappe 3 ersetzt Masken und `content: url()` durch die echten Plätze; `data-icon` bleibt als Haken. Das
+  Programm wird um etwa 0,6 MiB größer (Schriften und Szenen).

@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "grove-lichtung",
+  "name": "Grove Clearing",
+  "version": "1.0.0",
+  "author": "Grove",
+  "description": "The Grove original: night sky, amber and jazz.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "dark",
+  "family": "grove",
+  "preview": {
+    "bg": "#1C1420",
+    "surface": "#241A27",
+    "text": "#EFE6D6",
+    "accent": "#E3A15A"
+  }
+}

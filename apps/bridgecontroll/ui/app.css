@@ -165,4 +165,23 @@
 
 /* Settings: the choice of designs and motion. */
 .bc-design__note { font-size: 12px; color: var(--muted); }
+/* A family of designs (docs/14 §4.2): one card, its styles in a dialog. */
+.bc-design--family .bc-design__note { margin-top: -4px; }
+.bc-design__swatch--family { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); align-items: stretch;
+  justify-items: stretch; overflow: hidden; }
+.bc-design__tile { display: flex; align-items: center; justify-content: center; }
+.bc-design__tile::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.bc-family { gap: var(--space-3); }
+.bc-family__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; max-height: min(62vh, 640px);
+  overflow-y: auto; padding: 4px; margin: 0 -4px; }
+.bc-family__item { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 10px 12px; border: 1px solid var(--line);
+  border-radius: var(--r-m, 12px); background: var(--surface); cursor: pointer; transition: border-color var(--dur-2), box-shadow var(--dur-2); }
+.bc-family__item input { position: absolute; opacity: 0; pointer-events: none; }
+.bc-family__item:hover { border-color: var(--accent); }
+.bc-family__item:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.bc-family__item:has(input:focus-visible) { box-shadow: var(--focus-ring); }
+.bc-family__swatch { height: 84px; border-radius: 8px; display: flex; align-items: center; justify-content: center; margin-bottom: 4px; }
+.bc-family__swatch .bc-design__card { width: 96px; height: 50px; }
+.bc-family__name { font-weight: 600; color: var(--text); }
+.bc-family__desc { font-size: 13px; line-height: 1.45; color: var(--muted); }
 .bc-motion { display: flex; flex-direction: column; gap: var(--space-2); }

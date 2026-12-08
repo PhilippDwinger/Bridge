@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "grove-morgentau",
+  "name": "Grove Morning Dew",
+  "version": "1.0.0",
+  "author": "Grove",
+  "description": "Light and calm like a misty morning.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "light",
+  "family": "grove",
+  "preview": {
+    "bg": "#F3EEE4",
+    "surface": "#FFFCF6",
+    "text": "#2A221D",
+    "accent": "#B5612A"
+  }
+}

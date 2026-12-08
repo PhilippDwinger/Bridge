@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "grove-tagebuch",
+  "name": "Grove Diary",
+  "version": "1.0.0",
+  "author": "Grove",
+  "description": "Paper, ink and typewriter.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "light",
+  "family": "grove",
+  "preview": {
+    "bg": "#F7F3EA",
+    "surface": "#FFFEFA",
+    "text": "#22262B",
+    "accent": "#2F6690"
+  }
+}
