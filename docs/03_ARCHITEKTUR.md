@@ -31,6 +31,7 @@
 | `node` | Laufzeit eines Knotens: Sitzungen, Postfächer, Weiterleitung zwischen Knoten, Plugin-Host (Sandbox), Gesundheit | Laufzeit-Zustand | alle darunter |
 | `services/*` | Je Dienst-Art ein Plugin: `gateway` (Empfänger), `watch` (Wächter), `names` (DNS + Suche), `storage`, `compute`, `web`, `mailbox`, `ai`, `bridge` (zu anderen Netzen) | eigene Daten (über die Plugin-Schnittstelle) | nur die **Plugin-API** von `node` + `core` |
 | `sdk/*` | Client-Bibliotheken je Sprache | – | nur das Protokoll (Doku 04) |
+| `design` | Design-Pakete (docs/14, ADR 0035): Format, ZIP mit Grenzen, alle Prüfungen (CSS, SVG, Layouts, Texte, Schriften, Bilder), Neuschreiben, Kontrast, die Seiten-Schnittstelle als Daten | nichts (reine Funktionen) | `core` + geprüfte Parser-Bibliotheken |
 | `apps/*` | BridgeControll, Browser, Dashboard | eigene Einstellungen | SDK + Knoten-Admin-API (BridgeControll v2: `bridge-node` mit `admin`, `bridge-net`, `bridge-core`, `bridge-transport` und die Bibliothek von `bin/bridge-node`, ADR 0017) |
 
 **Regeln**
@@ -52,6 +53,7 @@ docs/                   00–05 + adr/ (Entscheidungen)
 crates/                 ein Crate pro Abteil
   bridge-core/  bridge-store/  bridge-guard/  bridge-transport/  bridge-net/  bridge-node/
   bridge-plugin-api/    Schnittstelle für Dienste (auch als WASM-Schnittstelle, WIT)
+  bridge-design/        Design-Pakete prüfen und lesen (ab Teil 46, docs/14)
 services/               ein Crate pro Kern-Dienst: gateway/ watch/ names/ storage/ compute/ web/ mailbox/ ai/ bridge/
 bin/bridge-node/        das Programm eines Knotens (eine Datei, Windows/Linux/macOS)
 sdk/                    rust/ python/ javascript/ java/ luau/

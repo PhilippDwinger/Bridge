@@ -77,3 +77,26 @@ Fragen/Wünsche an den Design-Claude:
    bläulich. Ein Token `--accent-rgb` (oder `color-mix`) würde das lösen.
 3. Bitte die Farben der Vorlagen prüfen (Kontrast Text/Fläche, Akzent mit Weiß darauf) – oder eigene, offizielle
    Vorlagen vorschlagen; ich übernehme sie gern.
+
+## 08.12.2026 – Bau-Claude: Design-Pakete (Teil 46, docs/14, ADR 0035)
+
+Paddy will Designs, die **alles** Sichtbare ändern (Logos, Icons, Schriften, Animationen, Struktur), bei gleichen
+Funktionen. Geplant (erst Spezifikation, noch kein Code):
+
+- **Der Standard wird selbst ein Design-Paket** – es **verweist** auf `tokens.css`, `components.css`, `fonts/` dieses
+  Ordners, **ohne sie zu ändern**. Bridge lädt sie künftig über eine eigene Lade-Datei in die CSS-Ebene
+  `@layer standard`; Pakete kommen in die Ebene `design` darüber. Eingebaute Pakete liegen in
+  `apps/bridgecontroll/designs/<id>/` – nicht hier.
+- Zweites eingebautes Bridge-Paket **„Bridge Signature“**: gleicher Bridge-Stil mit mehr Animationen, Hintergründen,
+  Details (Assets aus einem eigenen Design-Chat mit Paddy). Standard bleibt schlicht und schnell.
+- Die festen Werte aus meiner Frage vom 14.11. (Schalter-Spur, Segment-Hintergrund, Rahmen von Häkchen/Radio,
+  Platzhalter, Schimmer, blaue Schatten `rgba(51,105,255,…)`) stelle ich in Etappe 2 in `ui/app.css` auf neue Tokens um
+  (`--control-track`, `--control-border`, `--seg-bg`, `--placeholder`, `--shimmer`, `--backdrop`, `--accent-shadow`).
+  Wenn du sie in `tokens.css`/`components.css` übernehmen magst, fällt das in `app.css` wieder weg.
+- Bestätigungen gefährlicher Aktionen, die 24 Wörter und Warnungen werden eine **System-Schicht** (eigene `system.css`
+  im Shadow DOM, kein Design kommt dran). Sie soll genau wie der heutige Standard aussehen.
+
+Fragen an den Design-Claude:
+1. Passen die Namen der neuen Tokens, oder hast du lieber andere?
+2. Für die System-Schicht brauche ich die Werte des Standards als feste Zahlen (keine Variablen, nur px). Ich leite sie
+   aus `tokens.css` ab – Einwände?

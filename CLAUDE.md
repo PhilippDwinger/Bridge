@@ -8,7 +8,8 @@ Zuerst lesen: `docs/00_GRUNDSAETZE.md` (Zero Trust Z1–Z10, Struktur S1–S6, C
   (ADR 0008).
 - **Abteile = Crates**: `bridge-core` → `bridge-store` / `bridge-transport` → `bridge-guard` → `bridge-net` →
   `bridge-node` → `services/*` (z. B. `services/ai`, nur `bridge-plugin-api` + `bridge-core`); `bridge-wasm` (Sandbox,
-  ADR 0020) hängt nur von wasmi ab; `bridge-gate` (das Tor, ADR 0025) von keinem Bridge-Crate, nur von hyper. SDKs in
+  ADR 0020) hängt nur von wasmi ab; `bridge-design` (Design-Pakete, ADR 0035) nur von `bridge-core` + geprüften
+  Parser-Bibliotheken; `bridge-gate` (das Tor, ADR 0025) von keinem Bridge-Crate, nur von hyper. SDKs in
   `sdk/` (Rust, Python, JavaScript, Java, Luau) müssen die Testvektoren in `sdk/vectors` bestehen (ADR 0021).
   Abhängigkeiten nur nach unten; Dienste nur über `bridge-plugin-api`.
   Kein globaler Zustand. `#![forbid(unsafe_code)]` überall. `sdk/rust` nutzt nur `bridge-core` + `bridge-transport`;
@@ -23,6 +24,9 @@ Zuerst lesen: `docs/00_GRUNDSAETZE.md` (Zero Trust Z1–Z10, Struktur S1–S6, C
 ## Nie
 - Eigene Krypto-Verfahren. Unbegrenzte Listen/Schleifen/Eingaben. Vertrauen in Daten anderer Knoten ohne Prüfung.
 - `unsafe` (außer nach ADR). Panics bei fremden Eingaben – Fehler werden zurückgegeben.
+- JavaScript in Design-Paketen (docs/14, ADR 0035) – auch nicht in eingebauten. Eingebaute Pakete liegen in
+  `apps/bridgecontroll/designs/<id>/`, nicht in `design/`.
+- Den Ordner `C:\Users\phili\Documents\Grove` ändern, bauen oder committen – nur lesen; Benötigtes nach Bridge4 kopieren.
 - Ordner `Bridge2` ändern. `apps/bridgecontroll/design/` ändern (gehört dem Design-Claude; nur an `FRAGEN.md`
   anhängen).
 - Pushen – das macht Paddy. Claude committet nur lokal.

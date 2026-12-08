@@ -329,6 +329,19 @@ freigegeben).
 - **Bridge Drive**: geteilte Ordner über die Speicher-Knoten, beim Besitzer verschlüsselt, mit anderen Konten teilbar.
 - Danach in Paddys Reihenfolge: Oracle-Dauer-Server, Anbindung an Grove ganz am Ende, eigene Domain nur optional.
 
+## Teil 46 – Design-Pakete (Paddy 06./08.12.2026, vor Oracle, `RELEASE_KEYS` und dem Rest von Phase 10)
+Spezifikation docs/14, ADR 0035. Ein Design-Paket darf alles ändern, was man sieht (Logos, Icons, Schriften, Farben,
+Animationen, Struktur der Oberflächen) – aber nichts, was passiert: kein JavaScript in Paketen, System-Schicht, an die
+kein Design herankommt, immer ein Weg zurück zum Standard. Eingebaut: „Standard“ (schlicht, schnell), „Bridge
+Signature“ (gleicher Stil mit Animationen, Hintergründen, Details), die 5 Farb-Vorlagen; Grove wird ein Design (keine
+Grove-Tools).
+- Etappen: 1 Ist-Stand + Spezifikation (erledigt 08.12.) · 2 Fundament (Ebenen, System-Schicht, Notausgänge,
+  eingebaute Pakete, „Motion“) · 3 Layouts (Schnittstelle 1.0 mit Animations-Bausteinen) · 4 Import/Export + Prüfungen ·
+  5 Bridge Signature · 6 Grove · 7 Bridge-Browser-Rahmen + Vorlagen-Websites · 8 Tray-Symbol.
+- **Abnahme**: Standard, Bridge Signature und Grove sehen völlig verschieden aus, alle Funktionen gehen in allen dreien
+  (UI-Rauchtest); jedes Angriffs-Paket aus docs/14 §13 wird abgelehnt oder bleibt wirkungslos; die System-Bestätigung
+  erscheint auch bei falsch beschrifteten Knöpfen; jeder Notausgang führt einzeln zurück zum Standard.
+
 ## Nebenher
 - Bridge 3 läuft weiter (Branch `bridge-3`), bekommt nur noch Fehlerbehebungen.
 - Jede größere Entscheidung als ADR in `docs/adr/`.
