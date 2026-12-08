@@ -119,8 +119,10 @@ async fn a_forged_log_from_entry_0_is_refused_with_an_anchor() -> TestResult {
     wait_for("the node without anchor took the forged log", || control.status().size > 0).await?;
     some_rounds().await;
     assert_eq!(anchored.status().size, 0, "the anchored node took the forged log");
-    assert!(warned("refused a network log that does not start with", &real.net), "no warning of the refusal");
-    assert!(warned("network log loaded without a join anchor", &real.net), "no warning of the node");
+    // The node shows the new size before it writes its warning: wait for the warnings, too.
+    wait_for("the warning of the refusal", || warned("refused a network log that does not start with", &real.net))
+        .await?;
+    wait_for("the warning of the node", || warned("network log loaded without a join anchor", &real.net)).await?;
 
     // The real log grows on: the anchored link still works for a client and a node.
     real.admin.invite(1, 1).await?;

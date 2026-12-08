@@ -148,8 +148,16 @@ async fn accounts_register_log_in_recover_and_reach_every_storage_node() -> Test
     .await?;
     assert_eq!(logged_b["name"], json!("Paddy"));
     assert_eq!(a.post("challenge", &json!({})).await?.0, 403, "A holds a copy now and takes no logins");
-    let info = a.info().await?;
-    assert_eq!(info["login_url"], json!("https://b.tail1234.ts.net/bridge4/testnetz"), "{info}");
+    // A learns the newest manifest (B the login node) a moment later.
+    eventually("A names B's login address", || async {
+        let info = a.info().await?;
+        if info["login_url"] == json!("https://b.tail1234.ts.net/bridge4/testnetz") {
+            Ok(())
+        } else {
+            Err(info.to_string())
+        }
+    })
+    .await?;
     // A session of the old login node counts no more anywhere.
     assert_eq!(b.post("app", &json!({"session": session, "app": shop.id().as_str()})).await?.0, 401);
 
