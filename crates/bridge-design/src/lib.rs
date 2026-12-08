@@ -2,13 +2,15 @@
 //! brings only data (`design.json`, CSS, declarative layouts, images, fonts, texts), never code.
 //!
 //! This compartment holds the package format and its checks as pure functions: no I/O, no clock, no randomness
-//! (like the core). Stage 2 of Teil 46 starts it with `design.json` ([`manifest`]); the reader of whole packages,
-//! the CSS/SVG/layout checks, the rewriting and the interface tables follow in stages 3 and 4 (docs/14 §15).
+//! (like the core). Stage 2 of Teil 46 starts it with `design.json` ([`manifest`]), stage 5 adds the first checks of
+//! CSS, SVG and WebP ([`check`], stricter than needed); the reader of whole packages, the tokenizer, the layout
+//! checks, the rewriting and the interface tables follow in stages 3 and 4 (docs/14 §15).
 //!
 //! Zero Trust (Z3, Z5): every field is checked, unknown fields are refused (fail closed), every input has a limit.
 
 #![forbid(unsafe_code)]
 
+pub mod check;
 pub mod manifest;
 
 pub use manifest::{Base, ColorScheme, Interface, Manifest, ManifestError, Preview, Target, Version};

@@ -36,7 +36,7 @@ async fn a_design_is_switched_kept_and_served() -> TestResult {
     assert_eq!(look["design"], "standard");
     assert_eq!(look["motion"], "auto", "the default follows Windows");
     let ids: Vec<&str> = look["designs"].as_array().ok_or("no list")?.iter().filter_map(|d| d["id"].as_str()).collect();
-    assert_eq!(&ids[..6], ["standard", "system", "nacht", "wald", "abendrot", "violett"]);
+    assert_eq!(ids, ["standard", "signature", "system", "nacht", "wald", "abendrot", "violett"]);
     assert!(start_page(&app).await?.contains("<html lang=\"en\" data-design=\"standard\" data-motion=\"auto\">"));
 
     // Standard: the loader brings the safeguards and Standard, no package file.

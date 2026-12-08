@@ -253,6 +253,10 @@ Nebenversion; was wegfällt oder sich ändert, die Hauptversion.
 | `settings` | `#/einstellungen` | Einstellungen (Aussehen, Start, Updates, Über) |
 | `browser` | `#/browser…` | Rahmen des Bridge-Browsers; die fremde Seite selbst und das Schloss bleiben unberührt |
 
+**Seiten-Kennung** (gibt es schon ab Etappe 5): Bridge setzt `body[data-page]` auf den Namen der Seite aus der Tabelle
+(`home`, `wizard`, `network-owner`, `network-member`, `settings`, `browser`) – das Dashboard erst, wenn es weiß, ob
+Owner oder Mitglied. So kann das CSS eines Pakets je Seite einen eigenen Hintergrund setzen, auch ohne Layout.
+
 Dialoge (Formulare, Protokoll, Speicher …) sind in Schnittstelle 1.0 **Bausteine**: per CSS gestaltbar, Texte
 überschreibbar, aber ohne eigenes Layout. Bestätigungen gefährlicher Aktionen gehören zur System-Schicht.
 
@@ -434,8 +438,8 @@ zwischen zwei Parsern.
 - **CSS** (Tokenizer nach CSS Syntax 3): erlaubt sind `@media`, `@supports`, `@layer`, `@keyframes`, `@font-face`,
   `@container`, `@property`, `@starting-style`; verboten `@import`, `@namespace`, `@page`, `@counter-style`,
   `@document` und alles Unbekannte; keine `expression()`, kein `behavior`, kein `-moz-binding`; `attr()` nur in
-  `content`; `url()` nicht in `cursor`; keine Schriftnamen `Bridge System…`; kein `@property` und keine Variablen mit
-  `--bridge-`/`--sys-`; keine Escapes, die Namen verstecken (`u\72l(` …).
+  `content`; `url()` nicht in `cursor`; keine Schriftnamen `Bridge System…`; keine Variablen `--sys-…` und kein `@property`
+  für `--bridge-…` (die Paletten-Tokens `--bridge-…` des Standards darf ein Paket setzen); keine Escapes, die Namen verstecken (`u\72l(` …).
 - **SVG** (XML, kein DOCTYPE/keine Entities): erlaubte Elemente (Formen, Gruppen, Verläufe, Muster, Masken,
   Clip-Pfade, Filter ohne `feImage`, `use` nur mit `#id`, `title`, `desc`); verboten `script`, `foreignObject`,
   `image`, `a`, `style`, `animate*`/`set` (SMIL – Grove nutzt ohnehin nur CSS-Animation), alle `on*`-Attribute,
@@ -487,7 +491,8 @@ zwischen zwei Parsern.
   `/designs/look.css` (immer frisch, `no-store`; nach einem Wechsel lädt die Seite sie mit `?e=<Epoche>` neu) setzt
   die Ebenen (§5.2), lädt `/ui/lock.css` in `bridge-lock`, Standard (bei `base: standard`) in `standard` und die
   Dateien des Pakets unter `/designs/<id>/<hash>/…` in `design`, danach außerhalb der Ebenen `color-scheme`.
-  `<hash>` wechselt mit dem Inhalt; ein falscher Hash oder Pfad → 404.
+  `<hash>` wechselt mit dem Inhalt; ein falscher Hash oder Pfad → 404. Bilder eines Pakets (SVG, WebP) gibt es nur
+  unter genau den Pfaden, die sein CSS nennt (eine Liste, kein Ordner dahinter); sie dürfen einen Tag gecacht werden.
 - API (Etappe 2): `GET /api/designs` (Liste mit Namen, Vorschau, aktiv, Countdown, Motion), `GET /api/designs/state`
   (nur Design, Motion, Epoche, Hinweis – klein, für die 2-s-Abfrage), `POST /api/designs/use` `{"design"}`, `/keep`,
   `/revert` (Countdown abbrechen → voriges Design), `/standard` `{"reason"?}` (Notausgang, Rückfall),
@@ -589,6 +594,15 @@ zwischen zwei Parsern.
 5. **Bridge Signature**, sobald das ZIP aus dem Design-Chat in `Bridge_Claude\design\bridge-signature\` liegt
    (Liste: `ICONS.md` dort): Assets prüfen und nach `apps/bridgecontroll/designs/signature/` übernehmen, fehlende
    Animations-Bausteine in Bridge bauen (Schnittstelle 1.x), **Vorschau an Paddy vor dem Einbau**.
+   **Teil 1 gebaut (08.12.2026, vor Etappe 3)** – Paddy hatte Stil A „Sticker“ im Design-Chat freigegeben und wollte
+   Signature gleich drin haben: ZIP geprüft (kein Skript, keine Adressen nach außen), Paket mit `tokens.css`,
+   `style.css` (auf die echten Klassen von BridgeControll abgestimmt – Knöpfe als Sticker mit weißem Rand, Karten mit
+   Stufen-Schatten, Amber-Punkt, Schalter/Häkchen/Segmente, Schritte, Toasts), Seiten-Hintergründe über
+   `body[data-page]`, schwebender Amber-Punkt (aus bei „Subtle“ und auf schwachen PCs), Vorschau-Bild. Erste Prüfung
+   der Paket-Dateien (`bridge_design::check`: CSS, SVG, WebP – strenger als §8.2, bis Etappe 4 sie ersetzt).
+   **Teil 2 (nach Etappe 3)**: Icons und Logos über die Plätze (§5.3), Illustrationen (leere Zustände, Assistent,
+   Erfolg), Ereignisse `data-event`, Bausteine `logo`, `split-text`, `signal`, `counter`, `ambient`,
+   `network-map` und die Wünsche aus `WUENSCHE.md` des Design-Chats (u. a. Konfetti bei `network.created`).
 6. **Grove-Paket**: Entwürfe **zuerst als Vorschau an Paddy**, erst nach Freigabe ins Paket. Quellen in Grove (nur
    lesen, kopieren): 52 SVGs in `src/public/bilder/` (marke/, zeichen/, dienste/, szenen/), `src/css/basis.css`
    (Palette „Lichtung“: Grund `#1C1420`, Amber `#E3A15A` …), `thema.css` (Bewegungsstufen), `animationen.css`, Presets

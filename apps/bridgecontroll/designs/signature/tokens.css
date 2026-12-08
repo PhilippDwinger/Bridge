@@ -1,0 +1,24 @@
+/* Bridge Signature - colours and sizes (from the Signature design chat, style A "Sticker"). */
+:root {
+  --sig-blau: #3369FF;
+  --sig-blau-tief: #1B42B8;
+  --sig-blau-hell: #8DACFF;
+  --sig-blau-hauch: #DCE6FF;
+  --sig-amber: #F5B544;
+  --sig-amber-tief: #C98A1C;
+  --sig-tinte: #0E1A33;
+  --sig-grau: #56657F;
+  --sig-linie: #D5DCE8;
+  --sig-grund: #F7F8FB;
+  --sig-flaeche: #FFFFFF;
+  --sig-toast: #0E1A33;
+  --sig-rand: #FFFFFF;
+  --sig-ok: #1F9D6B;
+  --sig-warn: #C98A1C;
+  --sig-err: #D2453A;
+  --sig-r: 12px;
+  --sig-r-l: 18px;
+  --sig-dur: .28s;
+  --sig-ease: cubic-bezier(.3, 1.6, .5, 1);
+  --sig-ease-soft: cubic-bezier(.6, 0, .4, 1);
+}

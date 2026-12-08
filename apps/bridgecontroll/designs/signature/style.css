@@ -1,0 +1,235 @@
+/* Bridge Signature (docs/14 §4.3) - the Bridge style with stickers, page backgrounds and more motion.
+   Made from the Signature design chat (style A "Sticker": Bridge blue, white sticker rim, amber dot) and matched to
+   BridgeControll's real markup (the b-… classes of the UI kit, bc-… of the app). Loaded in the layer `design` on top
+   of Standard. Motion: "Off" is Bridge's (bridge-lock stops everything); "Subtle" drops the decorations that move on
+   their own; weak PCs (html[data-weak]) get no floating decoration. Stage 3 adds icons, logos, page layouts and the
+   animation blocks (data-event, ambient, split-text, …) - their rules come with it. */
+
+/* ---------- Page backgrounds (body[data-page], docs/14 §5.6) ---------- */
+body[data-page]::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url("images/texture.svg") 0 0 / 256px repeat, url("images/bg-home.svg") center / cover no-repeat;
+}
+body[data-page="wizard"]::before {
+  background: url("images/texture.svg") 0 0 / 256px repeat, url("images/bg-wizard.svg") center / cover no-repeat;
+}
+body[data-page="network-owner"]::before,
+body[data-page="network-member"]::before {
+  background: url("images/texture.svg") 0 0 / 256px repeat, url("images/bg-network.svg") center / cover no-repeat;
+}
+body[data-page="settings"]::before {
+  background: url("images/texture.svg") 0 0 / 256px repeat, url("images/bg-settings.svg") center / cover no-repeat;
+}
+body[data-page="browser"]::before {
+  background: url("images/texture.svg") 0 0 / 256px repeat, url("images/bg-browser.svg") center / cover no-repeat;
+}
+
+/* The amber dot of the Signature: floats slowly in the corner of every page. */
+body[data-page]::after {
+  content: "";
+  position: fixed;
+  right: 9vw;
+  top: 22vh;
+  z-index: -1;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--sig-amber);
+  box-shadow: 0 0 0 3px var(--sig-rand);
+  opacity: .7;
+  pointer-events: none;
+  animation: sig-float 9s var(--sig-ease-soft) infinite alternate;
+}
+@keyframes sig-float {
+  to { transform: translate(-26px, 34px); }
+}
+:root[data-motion="subtle"] body[data-page]::after,
+:root[data-weak] body[data-page]::after { animation: none; }
+
+/* ---------- Buttons: stickers with a white rim and a lifted shadow ---------- */
+.b-btn {
+  transition: transform var(--sig-dur) var(--sig-ease), box-shadow var(--sig-dur) var(--sig-ease), background-color .2s, color .2s;
+}
+.b-btn--primary {
+  background: var(--sig-blau);
+  box-shadow: 0 0 0 2.5px var(--sig-rand), 0 3px 0 2.5px var(--sig-blau-tief);
+}
+.b-btn--primary:hover {
+  transform: translateY(-2px) rotate(-1.2deg);
+  box-shadow: 0 0 0 2.5px var(--sig-rand), 0 5px 0 2.5px var(--sig-blau-tief);
+}
+.b-btn--primary:active {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 2.5px var(--sig-rand), 0 1px 0 2.5px var(--sig-blau-tief);
+  transition-duration: .08s;
+}
+.b-btn--secondary {
+  background: var(--sig-flaeche);
+  border-color: transparent;
+  color: var(--sig-blau-tief);
+  box-shadow: 0 0 0 1.5px var(--sig-linie), 0 3px 0 1.5px var(--sig-linie);
+}
+.b-btn--secondary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 1.5px var(--sig-blau-hell), 0 5px 0 1.5px var(--sig-blau-hell);
+}
+.b-btn--secondary:active {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 1.5px var(--sig-linie), 0 1px 0 1.5px var(--sig-linie);
+  transition-duration: .08s;
+}
+.b-btn--ghost:hover { background: var(--sig-blau-hauch); }
+.b-btn:focus-visible,
+.b-go:focus-visible,
+.b-copy__btn:focus-visible {
+  outline: 3px solid var(--sig-amber);
+  outline-offset: 4px;
+  box-shadow: none;
+}
+
+/* The big "New BridgeNet" sticker gets the amber dot. */
+.b-btn--sticker {
+  box-shadow: 0 0 0 3px var(--sig-rand), 0 4px 0 3px var(--sig-blau-tief);
+}
+.b-btn--sticker::after {
+  content: "";
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--sig-amber);
+  box-shadow: 0 0 0 3px var(--sig-rand);
+  transition: transform var(--sig-dur) var(--sig-ease);
+}
+.b-btn--sticker:hover::after { transform: scale(1.25); }
+
+/* The round arrow of a row. */
+.b-go {
+  background: var(--sig-blau);
+  border-color: transparent;
+  color: #FFFFFF;
+  box-shadow: 0 0 0 2.5px var(--sig-rand), 0 3px 0 2.5px var(--sig-blau-tief);
+  transition: transform var(--sig-dur) var(--sig-ease), box-shadow var(--sig-dur) var(--sig-ease);
+}
+.b-go:hover,
+.srv:hover .b-go {
+  background: var(--sig-blau);
+  color: #FFFFFF;
+  transform: translateY(-2px) rotate(-8deg);
+}
+
+/* Spinners: an amber dot rides along. */
+.b-pill__spin { position: relative; }
+.b-pill__spin::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--sig-amber);
+}
+
+/* ---------- Cards, rows, numbers ---------- */
+.bc-card {
+  border-color: transparent;
+  border-radius: var(--sig-r-l);
+  box-shadow: 0 0 0 1px var(--sig-linie), 0 4px 0 1px var(--sig-linie);
+}
+.b-stat {
+  border-color: transparent;
+  border-radius: var(--sig-r-l);
+  box-shadow: 0 0 0 1px var(--sig-linie), 0 4px 0 1px var(--sig-linie);
+}
+.srv { transition: background-color .2s; }
+.srv:hover { background: color-mix(in srgb, var(--sig-blau-hauch) 45%, transparent); }
+
+/* ---------- Pills, switches, choices ---------- */
+.b-pill--ok { background: color-mix(in srgb, var(--sig-ok) 14%, transparent); color: var(--sig-ok); }
+.b-pill--warn { background: color-mix(in srgb, var(--sig-amber) 22%, transparent); color: var(--sig-warn); }
+.b-pill--err { background: color-mix(in srgb, var(--sig-err) 14%, transparent); color: var(--sig-err); }
+
+.b-switch__knob { transition: transform var(--sig-dur) var(--sig-ease); }
+.b-switch input:checked + .b-switch__track .b-switch__knob::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: var(--sig-amber);
+}
+.b-switch input:focus-visible + .b-switch__track,
+.b-check input:focus-visible + .b-check__box,
+.b-radio input:focus-visible + .b-radio__dot,
+.b-seg input:focus-visible + span {
+  outline: 3px solid var(--sig-amber);
+  outline-offset: 3px;
+  box-shadow: none;
+}
+
+.b-check__box { transition: transform var(--sig-dur) var(--sig-ease), background-color .2s; }
+.b-check input:checked + .b-check__box {
+  transform: rotate(-4deg);
+  box-shadow: 0 0 0 2px var(--sig-rand);
+}
+
+.b-seg { background: var(--sig-blau-hauch); border-radius: 14px; }
+.b-seg span { transition: transform var(--sig-dur) var(--sig-ease), background-color .2s; }
+.b-seg input:checked + span { box-shadow: 0 2px 0 var(--sig-linie); }
+/* Tilted only where the segments are short - a wide one would look crooked. */
+.b-seg:not(.b-seg--full) input:checked + span { transform: rotate(-1.5deg); }
+
+/* The design cards in the settings. */
+.bc-design__swatch { transition: transform var(--sig-dur) var(--sig-ease); }
+.bc-design:hover .bc-design__swatch { transform: translateY(-2px) rotate(-2deg); }
+.bc-design input:checked + .bc-design__swatch {
+  box-shadow: 0 0 0 2.5px var(--sig-rand), 0 0 0 5px var(--sig-blau);
+}
+
+/* ---------- Fields ---------- */
+.b-input:hover { border-color: var(--sig-blau-hell); }
+.b-input:focus {
+  border-color: var(--sig-blau);
+  box-shadow: 0 0 0 4px var(--sig-blau-hauch);
+}
+
+/* ---------- Wizard steps: the current one is the amber stone ---------- */
+.b-step-i.is-now .b-step-i__dot {
+  background: var(--sig-amber);
+  border-color: var(--sig-rand);
+  color: var(--sig-toast);
+  box-shadow: 0 0 0 2.5px var(--sig-rand);
+  transform: scale(1.12) rotate(-6deg);
+}
+.b-step-i.is-done .b-step-i__dot { box-shadow: 0 0 0 2.5px var(--sig-rand); }
+
+/* ---------- Banners and toasts ---------- */
+.b-banner--info { box-shadow: inset 4px 0 0 var(--sig-blau); }
+.b-banner--warn { box-shadow: inset 4px 0 0 var(--sig-amber); }
+.b-toast {
+  border-color: transparent;
+  box-shadow: 0 0 0 2.5px var(--sig-rand), 0 10px 24px rgba(12, 24, 56, .22);
+}
+.b-toast.is-in { animation: sig-toast .5s var(--sig-ease) both; }
+@keyframes sig-toast {
+  from { opacity: 0; transform: translateY(16px) rotate(-3deg) scale(.96); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---------- Small things ---------- */
+::selection { background: color-mix(in srgb, var(--sig-amber) 45%, transparent); }
+html { scrollbar-color: var(--sig-blau-hell) transparent; }
+
+/* "Subtle": no tilting and bouncing - colours and shadows still change. */
+:root[data-motion="subtle"] .b-btn:hover,
+:root[data-motion="subtle"] .b-go:hover,
+:root[data-motion="subtle"] .srv:hover .b-go,
+:root[data-motion="subtle"] .bc-design:hover .bc-design__swatch { transform: none; }
+:root[data-motion="subtle"] .b-toast.is-in { animation-name: b-toast-in; animation-timing-function: ease-out; }

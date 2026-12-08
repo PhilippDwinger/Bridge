@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "signature",
+  "name": "Bridge Signature",
+  "version": "1.0.0",
+  "author": "Bridge",
+  "description": "The Bridge style with stickers, backgrounds and more motion.",
+  "interface": "1.0",
+  "targets": [
+    "controll"
+  ],
+  "base": "standard",
+  "color_scheme": "light",
+  "preview": {
+    "bg": "#DCE6FF",
+    "surface": "#FFFFFF",
+    "text": "#0E1A33",
+    "accent": "#F5B544"
+  }
+}

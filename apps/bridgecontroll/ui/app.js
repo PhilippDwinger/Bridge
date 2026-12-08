@@ -362,6 +362,12 @@
 
   function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 
+  // Which page is shown (docs/14 §5.6): body[data-page] for the CSS of a design (backgrounds and the like).
+  function setPage(name) {
+    if (name) document.body.dataset.page = name;
+    else delete document.body.dataset.page;
+  }
+
   function route() {
     const hash = location.hash || '#/';
     const changed = hash !== lastRoute;
@@ -369,12 +375,14 @@
     lastKey = '';
     routeGen += 1;
     stopTimer();
-    if (hash === '#/neu') return wizardStart(changed);
-    if (hash === '#/einstellungen') return settingsScreen();
+    if (hash === '#/neu') { setPage('wizard'); return wizardStart(changed); }
+    if (hash === '#/einstellungen') { setPage('settings'); return settingsScreen(); }
     const dash = hash.match(/^#\/netz\/([0-9a-f]{8})$/);
+    // The dashboard says owner or member once it knows (until then: no page background change).
     if (dash) return dashboard(dash[1]);
     const browse = hash.match(/^#\/browser(?:\/([0-9a-f]{8})(?:\/([a-z0-9.-]{1,80}))?)?$/);
-    if (browse) return browserScreen(browse[1] || null, browse[2] || null);
+    if (browse) { setPage('browser'); return browserScreen(browse[1] || null, browse[2] || null); }
+    setPage('home');
     startPage(hash === '#/beitreten');
   }
 
@@ -1348,6 +1356,7 @@
           lastKey = key;
           const focused = document.activeElement && document.activeElement.id === 'member-search';
           const caret = focused ? document.activeElement.selectionStart : null;
+          setPage(data.node.role === 'owner' ? 'network-owner' : 'network-member');
           app.replaceChildren(data.node.role === 'owner' ? ownerView(data, id, (value) => { search = value; load(); }, search)
             : memberView(data));
           if (focused) {

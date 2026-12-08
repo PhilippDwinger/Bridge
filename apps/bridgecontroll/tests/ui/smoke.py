@@ -909,7 +909,7 @@ def main():
             page.wait_for_selector("label[data-design-id='nacht']")
             shot("58-einstellungen")
             plain = lambda name: page.screenshot(path=os.path.join(args.shots, name + ".png"), full_page=True)
-            for number, design in ((59, "nacht"), (60, "wald"), (61, "abendrot"), (62, "violett")):
+            for number, design in ((70, "signature"), (59, "nacht"), (60, "wald"), (61, "abendrot"), (62, "violett")):
                 page.goto(base + "/#/einstellungen")
                 page.wait_for_selector(f"label[data-design-id='{design}']")
                 page.click(f"label[data-design-id='{design}']")
@@ -924,6 +924,10 @@ def main():
                 page.goto(base + "/" + owner_hash)
                 page.wait_for_selector("h2:has-text('Nodes')", timeout=30000)
                 page.wait_for_timeout(700)
+                if design == "signature":
+                    # Its page background comes through body[data-page] (docs/14 §5.6).
+                    assert page.evaluate("document.body.dataset.page") == "network-owner"
+                    assert "bg-network.svg" in page.evaluate("getComputedStyle(document.body, '::before').backgroundImage")
                 plain(f"{number or 63}-dashboard-{design}")
             page.reload()
             page.wait_for_selector("h2:has-text('Nodes')", timeout=30000)

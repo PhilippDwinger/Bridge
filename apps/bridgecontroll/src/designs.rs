@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use bridge_design::{INTERFACE, Manifest, STANDARD, Target};
+use bridge_design::{INTERFACE, Manifest, STANDARD, Target, check};
 use bytes::Bytes;
 use serde_json::{Value, json};
 
@@ -111,6 +111,9 @@ impl Reason {
     }
 }
 
+/// A further file of a package: its path in the package and its bytes.
+type File = (&'static str, &'static [u8]);
+
 /// A built-in package (docs/14 §4.3): its files are part of the program and pass the same checks as any package.
 struct BuiltIn {
     id: &'static str,
@@ -118,6 +121,9 @@ struct BuiltIn {
     name: fn() -> &'static str,
     manifest: &'static [u8],
     tokens: Option<&'static [u8]>,
+    style: Option<&'static [u8]>,
+    /// The pictures its CSS names (served at their path, nothing else of the folder).
+    files: &'static [File],
 }
 
 macro_rules! built_in {
@@ -127,6 +133,8 @@ macro_rules! built_in {
             name: $name,
             manifest: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/designs/", $id, "/design.json")),
             tokens: None,
+            style: None,
+            files: &[],
         }
     };
     ($id:literal, $name:expr, tokens) => {
@@ -135,11 +143,34 @@ macro_rules! built_in {
             ..built_in!($id, $name)
         }
     };
+    ($id:literal, $name:expr, tokens, style, [$($file:literal),* $(,)?]) => {
+        BuiltIn {
+            style: Some(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/designs/", $id, "/style.css"))),
+            files: &[$(($file, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/designs/", $id, "/", $file)) as &[u8])),*],
+            ..built_in!($id, $name, tokens)
+        }
+    };
 }
 
 /// The built-in packages in the order they are offered; Standard first.
-const BUILT_IN: [BuiltIn; 6] = [
+const BUILT_IN: [BuiltIn; 7] = [
     built_in!("standard", || texts::t("theme.standard")),
+    // Bridge Signature (stage 5): icons, logos and illustrations of its folder come with stage 3 (slots, layouts).
+    built_in!(
+        "signature",
+        || texts::t("theme.signature"),
+        tokens,
+        style,
+        [
+            "images/bg-home.svg",
+            "images/bg-wizard.svg",
+            "images/bg-network.svg",
+            "images/bg-settings.svg",
+            "images/bg-browser.svg",
+            "images/texture.svg",
+            "preview.webp",
+        ]
+    ),
     built_in!("system", || texts::t("theme.system"), tokens),
     built_in!("nacht", || texts::t("theme.night"), tokens),
     built_in!("wald", || texts::t("theme.forest"), tokens),
@@ -153,6 +184,8 @@ pub struct Design {
     pub manifest: Manifest,
     name: &'static str,
     tokens: Option<&'static [u8]>,
+    style: Option<&'static [u8]>,
+    files: &'static [File],
     /// Hash of the checked files (in the URLs: a changed package gets new ones).
     hash: String,
 }
@@ -169,9 +202,39 @@ impl Design {
         if !manifest.targets(Target::Controll) {
             return Err("not made for BridgeControll".into());
         }
-        let digest = bridge_core::crypto::sha256_parts(&[built_in.manifest, built_in.tokens.unwrap_or_default()]);
+        // Every file passes the checks of docs/14 §8.2 - a built-in package is not trusted either.
+        let names: Vec<&str> = built_in.files.iter().map(|(path, _)| *path).collect();
+        let text =
+            |bytes: &[u8]| std::str::from_utf8(bytes).map(str::to_owned).map_err(|_| "CSS: not UTF-8".to_owned());
+        if let Some(tokens) = built_in.tokens {
+            check::css(&text(tokens)?, &[]).map_err(|error| format!("tokens.css: {error}"))?;
+        }
+        if let Some(style) = built_in.style {
+            check::css(&text(style)?, &names).map_err(|error| format!("style.css: {error}"))?;
+        }
+        for (path, bytes) in built_in.files {
+            let checked = match path.rsplit_once('.').map(|(_, kind)| kind) {
+                Some("svg") => check::svg(bytes),
+                Some("webp") => check::webp(bytes).map(|_| ()),
+                _ => Err(check::CheckError("file type not allowed")),
+            };
+            checked.map_err(|error| format!("{path}: {error}"))?;
+        }
+        let mut parts =
+            vec![built_in.manifest, built_in.tokens.unwrap_or_default(), built_in.style.unwrap_or_default()];
+        for (path, bytes) in built_in.files {
+            parts.extend([path.as_bytes(), bytes]);
+        }
+        let digest = bridge_core::crypto::sha256_parts(&parts);
         let hash = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
-        Ok(Self { manifest, name: (built_in.name)(), tokens: built_in.tokens, hash })
+        Ok(Self {
+            manifest,
+            name: (built_in.name)(),
+            tokens: built_in.tokens,
+            style: built_in.style,
+            files: built_in.files,
+            hash,
+        })
     }
 
     /// Its id.
@@ -197,6 +260,9 @@ impl Design {
         }
         if self.tokens.is_some() {
             css.push_str(&format!("@import url(\"{}/tokens.css\") layer(design);\n", self.base()));
+        }
+        if self.style.is_some() {
+            css.push_str(&format!("@import url(\"{}/style.css\") layer(design);\n", self.base()));
         }
         css.push_str(&format!(":root {{ color-scheme: {}; }}\n", self.manifest.color_scheme.css()));
         css
@@ -488,15 +554,25 @@ impl Designs {
             return self.active(&state).map(|design| css(design.loader()));
         }
         let rest = path.strip_prefix("/designs/")?;
-        let mut parts = rest.split('/');
+        let mut parts = rest.splitn(3, '/');
         let (id, hash, file) = (parts.next()?, parts.next()?, parts.next()?);
-        if parts.next().is_some() {
-            return None;
-        }
         let design = self.find(id).filter(|design| design.hash == hash)?;
         match file {
             "tokens.css" => design.tokens.map(|tokens| css(String::from_utf8_lossy(tokens).into_owned())),
-            _ => None,
+            "style.css" => design.style.map(|style| css(String::from_utf8_lossy(style).into_owned())),
+            _ => {
+                let (_, bytes) = design.files.iter().find(|(name, _)| *name == file)?;
+                let content_type = if file.ends_with(".svg") { "image/svg+xml" } else { "image/webp" };
+                // The hash is part of the path: the file never changes under it.
+                Some(Answer {
+                    status: 200,
+                    content_type,
+                    body: Bytes::from_static(bytes),
+                    headers: Vec::new(),
+                    cacheable: true,
+                    page: false,
+                })
+            }
         }
     }
 }
@@ -645,7 +721,7 @@ mod tests {
     fn only_known_designs_and_exact_paths() -> Result<(), String> {
         let dir = dir()?;
         let designs = Designs::load(dir.path(), false);
-        for bad in ["", "Nacht", "nacht\"><script>", "../x", "grove", "signature", "dunkel"] {
+        for bad in ["", "Nacht", "nacht\"><script>", "../x", "grove", "Signature", "dunkel"] {
             assert!(designs.use_design(bad, 0).is_err(), "{bad:?}");
         }
         for bad in ["fast", "", "OFF", "none"] {
@@ -654,6 +730,12 @@ mod tests {
         assert!(designs.serve("/designs/look.css").is_some());
         let nacht = designs.find("nacht").ok_or("no night")?;
         assert!(designs.serve(&format!("{}/tokens.css", nacht.base())).is_some());
+        let signature = designs.find("signature").ok_or("no signature")?;
+        assert!(designs.serve(&format!("{}/style.css", signature.base())).is_some());
+        let picture = designs.serve(&format!("{}/images/bg-home.svg", signature.base())).ok_or("no picture")?;
+        assert_eq!((picture.content_type, picture.cacheable), ("image/svg+xml", true));
+        let preview = designs.serve(&format!("{}/preview.webp", signature.base())).ok_or("no preview")?;
+        assert_eq!(preview.content_type, "image/webp");
         for bad in [
             format!("/designs/nacht/{}/tokens.css/x", nacht.hash),
             "/designs/nacht/0000000000000000/tokens.css".to_owned(),
@@ -661,6 +743,13 @@ mod tests {
             format!("/designs/standard/{}/tokens.css", designs.find(STANDARD).map_or("", |d| d.hash.as_str())),
             format!("/designs/nacht/{}/../../ui/app.js", nacht.hash),
             "/designs/".to_owned(),
+            // Bridge Signature: only the files its CSS names - not its folder.
+            format!("{}/design.json", signature.base()),
+            format!("{}/icons/arrow.svg", signature.base()),
+            format!("{}/images/../style.css", signature.base()),
+            format!("{}/images/bg-home.svg/", signature.base()),
+            format!("{}/IMAGES/bg-home.svg", signature.base()),
+            format!("{}/style.css", nacht.base()),
             "/designs/look.css/".to_owned(),
         ] {
             assert!(designs.serve(&bad).is_none(), "{bad}");
