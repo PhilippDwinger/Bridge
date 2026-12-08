@@ -222,7 +222,9 @@ async fn without_tailscale_the_node_is_made_anyway_in_the_lan() -> TestResult {
     let created =
         app.wizard_create(&wizard, json!({"tailscale": true, "public_url": "https://bridge.example.org/netz"})).await?;
     assert_eq!((created["public"].clone(), created["public_error"].clone()), (Value::Null, Value::Null));
-    let link = bridge_core::JoinLink::parse(created["link"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+    // Without a link the answer says why (a warning) - into the error, so a red CI run shows it.
+    let text = created["link"].as_str().ok_or_else(|| format!("no invite link: {created}"))?;
+    let link = bridge_core::JoinLink::parse(text).map_err(|e| e.to_string())?;
     assert_eq!(link.gateway, "https://bridge.example.org/netz");
     let own = app.row(created["node"].as_str().ok_or("no node")?).await?;
     assert_eq!(

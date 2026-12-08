@@ -84,8 +84,9 @@ pub fn ps_quote(path: &Path) -> Result<String, String> {
 /// `--standard`); with `rename_old`, a desktop shortcut `BridgeControll.lnk` to another program becomes
 /// `BridgeControll 3.lnk`. Prints `renamed` if it did.
 pub fn windows_script(menu: &Path, exe: &Path, icon: &Path, rename_old: bool) -> Result<String, String> {
-    let link = ps_quote(&entry_path(menu))?;
-    let standard = ps_quote(&standard_path(menu))?;
+    // The Windows shortcuts always (the script is for Windows; a test builds it on every system).
+    let link = ps_quote(&menu.join(format!("{ENTRY_NAME}.lnk")))?;
+    let standard = ps_quote(&menu.join(format!("{STANDARD_NAME}.lnk")))?;
     let menu_dir = ps_quote(menu)?;
     let target = ps_quote(exe)?;
     let work = ps_quote(exe.parent().ok_or(texts::t("startmenu.no_folder"))?)?;
