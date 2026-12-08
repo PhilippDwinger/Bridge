@@ -16,9 +16,26 @@
   --sig-ok: #1F9D6B;
   --sig-warn: #C98A1C;
   --sig-err: #D2453A;
-  --sig-r: 12px;
-  --sig-r-l: 18px;
+  --sig-r: 15px;
+  --sig-r-l: 24px;
   --sig-dur: .28s;
   --sig-ease: cubic-bezier(.3, 1.6, .5, 1);
   --sig-ease-soft: cubic-bezier(.6, 0, .4, 1);
+  /* Bigger and roomier than Standard: type, corners and spaces one step up. */
+  --fs-hero: clamp(34px, 3.6vw, 48px);
+  --fs-h1: 42px;
+  --fs-h2: 26px;
+  --fs-lead: 20px;
+  --fs-body: 17px;
+  --fs-small: 15px;
+  --r-s: 10px;
+  --r-m: 16px;
+  --r-l: 26px;
+  --space-1: 6px;
+  --space-2: 10px;
+  --space-3: 16px;
+  --space-4: 22px;
+  --space-5: 32px;
+  --space-6: 44px;
+  --space-7: 72px;
 }

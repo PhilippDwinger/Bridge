@@ -600,6 +600,11 @@ zwischen zwei Parsern.
    Stufen-Schatten, Amber-Punkt, Schalter/Häkchen/Segmente, Schritte, Toasts), Seiten-Hintergründe über
    `body[data-page]`, schwebender Amber-Punkt (aus bei „Subtle“ und auf schwachen PCs), Vorschau-Bild. Erste Prüfung
    der Paket-Dateien (`bridge_design::check`: CSS, SVG, WebP – strenger als §8.2, bis Etappe 4 sie ersetzt).
+   Nachgebessert (Paddy, 08.12.2026: „die Einzelteile sind gut, aber schlecht zusammengesetzt … größer, nicht so eng
+   wie Standard“): Signature ist eine Stufe größer und luftiger – Schrift, Knöpfe, Felder, Ecken und Abstände über die
+   Tokens und `style.css`; Netze, Knoten und Apps als Sticker-Karten statt Zeilen zwischen Linien, die Seitenspalte des
+   Dashboards als Kartenstapel, leere Listen als gestrichelte Felder, auf der Startseite die anderen Wege als weiße
+   Kacheln unter dem großen Sticker.
    **Teil 2 (nach Etappe 3)**: Icons und Logos über die Plätze (§5.3), Illustrationen (leere Zustände, Assistent,
    Erfolg), Ereignisse `data-event`, Bausteine `logo`, `split-text`, `signal`, `counter`, `ambient`,
    `network-map` und die Wünsche aus `WUENSCHE.md` des Design-Chats (u. a. Konfetti bei `network.created`).

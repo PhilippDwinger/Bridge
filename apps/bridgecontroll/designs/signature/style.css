@@ -1,4 +1,5 @@
-/* Bridge Signature (docs/14 §4.3) - the Bridge style with stickers, page backgrounds and more motion.
+/* Bridge Signature (docs/14 §4.3) - the Bridge style with stickers, page backgrounds and more motion, bigger and
+   roomier than Standard (type, buttons, fields and spaces one step up; cards instead of rows between lines).
    Made from the Signature design chat (style A "Sticker": Bridge blue, white sticker rim, amber dot) and matched to
    BridgeControll's real markup (the b-… classes of the UI kit, bc-… of the app). Loaded in the layer `design` on top
    of Standard. Motion: "Off" is Bridge's (bridge-lock stops everything); "Subtle" drops the decorations that move on
@@ -149,8 +150,6 @@ body[data-page]::after {
   border-radius: var(--sig-r-l);
   box-shadow: 0 0 0 1px var(--sig-linie), 0 4px 0 1px var(--sig-linie);
 }
-.srv { transition: background-color .2s; }
-.srv:hover { background: color-mix(in srgb, var(--sig-blau-hauch) 45%, transparent); }
 
 /* ---------- Pills, switches, choices ---------- */
 .b-pill--ok { background: color-mix(in srgb, var(--sig-ok) 14%, transparent); color: var(--sig-ok); }
@@ -161,7 +160,7 @@ body[data-page]::after {
 .b-switch input:checked + .b-switch__track .b-switch__knob::after {
   content: "";
   position: absolute;
-  inset: 6px;
+  inset: 7px;
   border-radius: 50%;
   background: var(--sig-amber);
 }
@@ -180,7 +179,7 @@ body[data-page]::after {
   box-shadow: 0 0 0 2px var(--sig-rand);
 }
 
-.b-seg { background: var(--sig-blau-hauch); border-radius: 14px; }
+.b-seg { background: var(--sig-blau-hauch); }
 .b-seg span { transition: transform var(--sig-dur) var(--sig-ease), background-color .2s; }
 .b-seg input:checked + span { box-shadow: 0 2px 0 var(--sig-linie); }
 /* Tilted only where the segments are short - a wide one would look crooked. */
@@ -227,9 +226,240 @@ body[data-page]::after {
 ::selection { background: color-mix(in srgb, var(--sig-amber) 45%, transparent); }
 html { scrollbar-color: var(--sig-blau-hell) transparent; }
 
+/* ==========================================================================
+   Size and room: Signature is one step bigger and roomier than Standard.
+   A rule in the layer "design" beats every rule of Standard, whatever its selector - so where Standard sizes a
+   variant (small buttons, mono fields, a narrow screen), the variant is named here again.
+   ========================================================================== */
+
+/* ---------- Buttons ---------- */
+.b-btn { height: 52px; padding: 0 24px; gap: 10px; border-radius: var(--sig-r); font-size: 17px; }
+.b-btn svg { width: 20px; height: 20px; }
+.b-btn--sm { height: 42px; padding: 0 18px; gap: 8px; border-radius: 13px; font-size: 15px; }
+.b-btn--sm svg { width: 17px; height: 17px; }
+.b-btn--lg { height: 60px; padding: 0 30px; border-radius: 17px; font-size: 19px; }
+.b-btn--sticker { height: 64px; padding: 0 30px; border-radius: 19px; font-size: 20px; }
+.srv__actions .b-btn { height: 46px; padding: 0 18px; border-radius: 13px; font-size: 16px; }
+.srv__actions .b-btn svg { width: 18px; height: 18px; }
+.b-icon { width: 48px; height: 48px; border-radius: 14px; }
+.b-icon svg { width: 20px; height: 20px; }
+.b-go { width: 52px; height: 52px; }
+.b-go svg { width: 20px; height: 20px; }
+.b-group > button { height: 48px; padding: 0 18px; font-size: 16px; }
+
+/* ---------- Fields ---------- */
+.b-field { gap: 9px; }
+.b-field > label, .b-flabel { font-size: 15px; }
+.b-hint { font-size: 14px; line-height: 1.45; }
+.b-input { height: 54px; padding: 0 18px; border-radius: var(--sig-r); font-size: 17px; }
+.b-input--mono { font-size: 16px; }
+.b-input.is-error, .b-input[aria-invalid="true"] { border-color: var(--err); }
+.bc-textarea { padding: 14px 18px; font-size: 15px; }
+.bc-tpl-area { padding: 14px 18px; }
+.b-selectwrap select { padding-right: 48px; }
+.b-selectwrap svg { top: 18px; right: 18px; }
+.b-wrap { height: 54px; border-radius: var(--sig-r); }
+.b-wrap > input { padding: 0 16px; font-size: 17px; }
+.b-wrap > input.mono { font-size: 16px; }
+.b-affix { padding: 0 16px; font-size: 15px; }
+.b-in-icon { width: 50px; }
+.b-step { width: 52px; }
+.b-copy { height: 58px; padding-left: 18px; border-radius: var(--sig-r); }
+.b-copy__val { font-size: 16px; }
+.b-copy__btn { gap: 8px; padding: 0 22px; font-size: 16px; }
+.b-copy__btn svg { width: 18px; height: 18px; }
+
+.b-switch, .b-check, .b-radio { gap: 14px; font-size: 17px; }
+.bc-foot .b-switch { font-size: var(--fs-small); }
+.b-switch__track { width: 54px; height: 32px; border-radius: 16px; }
+.b-switch__knob { width: 26px; height: 26px; }
+.b-switch input:checked + .b-switch__track .b-switch__knob { transform: translateX(22px); }
+.b-check__box, .b-radio__dot { width: 26px; height: 26px; }
+.b-check__box { border-radius: 8px; }
+.b-check__box svg { width: 19px; height: 19px; }
+.b-radio__dot::after { width: 12px; height: 12px; }
+.b-seg { padding: 5px; gap: 4px; border-radius: 17px; }
+.b-seg span { height: 44px; padding: 0 20px; border-radius: 12px; font-size: 16px; }
+.b-seg--sm span { height: 36px; padding: 0 14px; font-size: 14px; }
+
+.b-form { border-radius: var(--r-l); }
+.b-form__head { padding: 30px 32px 0; gap: 8px; }
+.b-form__head h2 { font-size: 30px; }
+.b-form__head p { font-size: 16px; line-height: 1.5; }
+.b-form__body { padding: 24px 32px; gap: 20px; }
+.b-form__foot { padding: 20px 32px; gap: 12px; }
+
+/* ---------- Status ---------- */
+.b-pill { height: 32px; padding: 0 14px; gap: 8px; font-size: 14px; }
+.b-pill__dot { width: 9px; height: 9px; }
+.b-chip { height: 30px; padding: 0 12px; border-radius: 10px; font-size: 14px; }
+.b-count { min-width: 26px; height: 26px; font-size: 13px; }
+.b-stats { gap: 14px; }
+.b-stat { padding: 18px 20px; gap: 4px; }
+.b-stat__val { font-size: 40px; }
+.b-stat__lbl { font-size: 14px; }
+
+/* ---------- Steps of the wizard ---------- */
+.b-step-i { gap: 10px; font-size: 15px; }
+.b-step-i::before { top: 21px; height: 4px; }
+.b-step-i__dot { width: 44px; height: 44px; border-width: 2.5px; font-size: 15px; }
+
+/* ---------- Notes, toasts, dialogs, empty states ---------- */
+.b-banner { gap: 16px; padding: 18px 22px; border-radius: 20px; }
+.b-banner > svg { width: 26px; height: 26px; }
+.b-banner__text { font-size: 16px; line-height: 1.5; }
+.b-toasts { right: 24px; bottom: 24px; gap: 12px; width: min(420px, calc(100vw - 48px)); }
+.b-toast { gap: 14px; padding: 18px 20px; border-radius: 20px; }
+.b-toast__ic { width: 36px; height: 36px; }
+.b-toast__title { font-size: 16px; }
+.b-toast__text { font-size: 15px; }
+.b-backdrop { padding: 24px; }
+.b-dialog { max-width: 480px; gap: 16px; padding: 30px; border-radius: var(--r-l); }
+.b-dialog h3 { font-size: 26px; }
+.b-dialog p { font-size: 16px; }
+.b-dialog__btns { gap: 12px; padding-top: 8px; }
+.bc-dialog-form { max-width: 700px; }
+.bc-dialog-wide { max-width: 820px; }
+.b-dialog.bc-dialog-log { max-width: 980px; }
+.b-empty { gap: 16px; padding: 48px 28px; }
+.b-empty h3 { font-size: 30px; }
+.b-empty p { max-width: 440px; font-size: 17px; }
+.b-log { font-size: 14px; }
+
+/* ---------- Text ---------- */
+.bc-head { gap: 14px; }
+.bc-lead { max-width: 780px; line-height: 1.55; }
+.bc-text { line-height: 1.6; }
+.bc-mono { font-size: 15px; }
+.bc-stack { gap: 24px; }
+.bc-h2.bc-list-title { margin-bottom: 14px; }
+.bc-section-gap { margin-top: 52px; }
+
+/* ---------- Start page: a calm column on the left, the networks as stickers on the right ---------- */
+.hs { max-width: 1340px; padding: 36px 56px 28px; gap: 44px 64px; }
+.hs__aside { flex: 1 1 320px; max-width: 420px; gap: 24px; }
+.hs__aside > .bc-stack { gap: 20px; }
+.start__wordmark.bc-wordmark { width: 250px; }
+.start__lead { max-width: 380px; margin-top: 0; }
+.hs__aside .b-stat { padding: 16px 18px; }
+.hs__aside .b-stat__val { font-size: 34px; }
+.hs__actions { align-items: stretch; gap: 12px; padding-top: 0; }
+.hs__actions .b-btn--sticker { margin: 0 0 8px; }
+/* The other ways in: white tiles, left-aligned, one under the other. */
+.hs__actions .b-btn--ghost {
+  justify-content: flex-start;
+  height: 50px;
+  padding: 0 20px;
+  background: var(--sig-flaeche);
+  color: var(--sig-tinte);
+  box-shadow: 0 0 0 1.5px var(--sig-linie), 0 3px 0 1.5px var(--sig-linie);
+}
+.hs__actions .b-btn--ghost svg { color: var(--sig-blau); }
+.hs__actions .b-btn--ghost:hover {
+  background: var(--sig-flaeche);
+  color: var(--sig-blau-tief);
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 1.5px var(--sig-blau-hell), 0 5px 0 1.5px var(--sig-blau-hell);
+}
+.bc-foot { gap: 16px; }
+.bc-foot__row { gap: 14px; }
+.start__mark { width: 40px; height: 40px; }
+.start__version { font-size: 13px; }
+
+.hs__list { flex: 2.4 1 480px; border-top: 0; gap: 18px; padding-top: 6px; }
+.hs__list > .b-empty {
+  padding: 72px 32px;
+  border: 2px dashed var(--sig-linie);
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--sig-flaeche) 65%, transparent);
+}
+
+/* A network, a node, an app: each a sticker card instead of a row between lines. */
+.srv {
+  gap: 14px 24px;
+  padding: 24px 28px;
+  border-bottom: 0;
+  border-radius: var(--sig-r-l);
+  background: var(--sig-flaeche);
+  box-shadow: 0 0 0 1px var(--sig-linie), 0 5px 0 1px var(--sig-linie);
+  transition: box-shadow .2s, transform var(--sig-dur) var(--sig-ease);
+}
+.srv:hover { box-shadow: 0 0 0 1.5px var(--sig-blau-hell), 0 6px 0 1.5px var(--sig-blau-hell); }
+.srv__nr { padding-top: 14px; font-size: 14px; }
+.srv__body { flex: 1 1 260px; gap: 12px; }
+.srv__name { font-size: 38px; }
+.srv__meta { gap: 10px; }
+.srv__actions { gap: 10px; }
+.bc-list { display: flex; flex-direction: column; gap: 14px; border-top: 0; }
+.bc-list .srv__name { font-size: 30px; }
+.bc-list .srv__name.bc-name, .bc-tpl .bc-tpl__name { font-size: var(--fs-h2); }
+.bc-tpls { gap: 12px; border-top: 0; }
+.bc-empty-line {
+  padding: 20px 24px;
+  border: 2px dashed var(--sig-linie);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--sig-flaeche) 60%, transparent);
+}
+.bc-member { padding: 14px 0; }
+.bc-report { padding: 18px 0; }
+
+/* ---------- Wizard, settings and other pages ---------- */
+.bc-main { max-width: 1160px; padding: 56px 48px 88px; gap: 36px; }
+.bc-top .b-steps { max-width: 820px; }
+.bc-card { gap: 20px; padding: 32px 36px; border-radius: var(--r-l); }
+.bc-card__title { margin: 0; }
+.bc-motion .b-seg { align-self: flex-start; }
+.bc-words {
+  gap: 18px 28px;
+  padding: 32px 36px;
+  border-color: transparent;
+  box-shadow: 0 0 0 1px var(--sig-linie), 0 5px 0 1px var(--sig-linie);
+}
+.bc-word { font-size: 19px; }
+.bc-word__nr { width: 28px; }
+.bc-grid3, .bc-grid2 { gap: 22px; }
+.bc-fieldrow { gap: 16px; }
+.bc-qr { width: 240px; height: 240px; padding: 12px; border-radius: 20px; }
+.bc-designs { gap: 20px; }
+.bc-design { gap: 10px; }
+.bc-design__swatch { width: 124px; height: 82px; border-radius: 18px; }
+.bc-design__card { width: 82px; height: 46px; gap: 8px; padding: 0 10px; border-radius: 8px; }
+.bc-design__line { height: 5px; }
+.bc-design__dot { width: 30px; height: 10px; border-radius: 5px; }
+.bc-design__name { font-size: 15px; }
+.bc-design__note { font-size: 14px; }
+
+/* ---------- Dashboard: the side column as a stack of cards ---------- */
+.bc-dash { max-width: 1340px; padding: 56px 48px 88px; gap: 44px; }
+.bc-dash__head { gap: 24px 48px; }
+.bc-dash__title { gap: 14px; }
+.bc-dash__head .b-stats { flex: 0 1 620px; }
+.bc-cols { gap: 40px 44px; }
+.bc-cols__side { flex: 1 1 320px; gap: 22px; }
+.bc-cols__side > * {
+  gap: 12px;
+  padding: 26px 28px;
+  border-radius: var(--sig-r-l);
+  background: var(--sig-flaeche);
+  box-shadow: 0 0 0 1px var(--sig-linie), 0 5px 0 1px var(--sig-linie);
+}
+.bc-facts { gap: 12px 16px; }
+.bc-warning { padding: 14px 16px; font-size: 15px; }
+
+@media (max-width: 920px) {
+  .hs__aside { max-width: none; }
+}
+@media (max-width: 760px) {
+  .hs, .bc-main, .bc-dash { padding: 28px 18px 56px; }
+  .srv { padding: 18px 20px; }
+  .srv__name { font-size: 30px; }
+  .bc-card, .bc-words, .bc-cols__side > * { padding: 22px 20px; }
+}
+
 /* "Subtle": no tilting and bouncing - colours and shadows still change. */
 :root[data-motion="subtle"] .b-btn:hover,
 :root[data-motion="subtle"] .b-go:hover,
 :root[data-motion="subtle"] .srv:hover .b-go,
-:root[data-motion="subtle"] .bc-design:hover .bc-design__swatch { transform: none; }
+:root[data-motion="subtle"] .bc-design:hover .bc-design__swatch,
+:root[data-motion="subtle"] .hs__actions .b-btn--ghost:hover { transform: none; }
 :root[data-motion="subtle"] .b-toast.is-in { animation-name: b-toast-in; animation-timing-function: ease-out; }
