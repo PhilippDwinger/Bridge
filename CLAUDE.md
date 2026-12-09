@@ -21,6 +21,16 @@ Zuerst lesen: `docs/00_GRUNDSAETZE.md` (Zero Trust Z1–Z10, Struktur S1–S6, C
   `cargo test` müssen grün sein.
 - Doku auf Deutsch, Code und Kommentare auf Englisch.
 
+## STAND.md und Pläne (Paddy, 09.12.2026)
+- `STAND.md` (Repo-Wurzel) = **was es im Code wirklich gibt**, eine Zeile pro Feature (Status geplant/halb/fertig/
+  getestet, Code, Tests, Teil, was fehlt). Gepflegt **aus dem Code**, nicht aus den Plänen. STAND.md liegt nur im Repo,
+  Pläne (`PLAN_TEIL…`, Übergabe, Gesamtplan) nur in `C:\Users\phili\Documents\Bridge_Claude`.
+- Jeder Vorschlag aus dem Planungs-Chat ist **nur ein Vorschlag**. Vor jedem neuen Teil: gegen Code und STAND.md
+  prüfen (gibt es schon / halb / neu) und das Ergebnis in den Plan schreiben.
+- Ein Feature ist erst **fertig**, wenn Spec, Code, Tests, UI (wo nötig) und „Paddy testet“ (Anleitung in der
+  Plan-Karte) erledigt sind; **getestet** erst, wenn Paddy es benutzt/freigegeben hat.
+- **Jeder Teil endet mit dem Update von STAND.md** (im selben Commit wie der Code).
+
 ## Nie
 - Eigene Krypto-Verfahren. Unbegrenzte Listen/Schleifen/Eingaben. Vertrauen in Daten anderer Knoten ohne Prüfung.
 - `unsafe` (außer nach ADR). Panics bei fremden Eingaben – Fehler werden zurückgegeben.

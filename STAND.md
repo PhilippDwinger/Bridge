@@ -1,0 +1,103 @@
+# STAND – was es in Bridge 4 wirklich gibt (aus dem Code, Stand 10.12.2026)
+
+Diese Datei beschreibt den **Code**, nicht die Pläne. Pläne liegen nur in `Bridge_Claude` (PLAN_TEIL…), STAND.md nur
+hier. Jeder Teil endet mit einem Update dieser Datei (CLAUDE.md).
+
+**Status**: `geplant` = nur Spec/Plan, kein Code · `halb` = Code da, aber Spec, Tests, UI oder Aktivierung fehlen ·
+`fertig` = Spec + Code + Tests + UI (wo nötig) + „Paddy testet“-Anleitung in der Plan-Karte, Paddy hat es noch nicht
+bestätigt · `getestet` = zusätzlich von Paddy benutzt/freigegeben. UI „–“ = keine Oberfläche nötig (Kern, Werkzeug).
+**Pfade**: core/net/node/gate/design = `crates/bridge-*/src`, bin = `bin/bridge-node/src`, bc =
+`apps/bridgecontroll/src`, sdk = `sdk/`. **Tests**: e2e = `tests/e2e/tests`, bc-t = `apps/bridgecontroll/tests`,
+net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase (docs/05), T = Teil (PLAN_TEIL).
+
+## Kern und Netz
+| Bereich | Feature | Status | Code | Tests | Teil | Was fehlt |
+|---|---|---|---|---|---|---|
+| Kern | Umschlag, Krypto B4-1, N1, kanonisches JSON | fertig | core `crypto`, `envelope`, `json` | U, core `envelope_attacks`, e2e `phase2_*` | P2 | – |
+| Kern | Nachrichten senden/abholen/ack, Replay-Schutz | fertig | node `lib.rs` (`/v4/send\|poll\|ack`), store | e2e `phase2_e2e`, `phase2_attacks` | P2 | Oberfläche kommt erst mit Chat (Phase 14) |
+| Kern | Grenzen, Kontingente, PoW unter Last | fertig | `bridge-guard` | U, e2e `phase2_attacks` | P2 | – |
+| Kern | Schlüsseldateien der Knoten verschlüsselt | geplant | node `keyfile.rs` (heute Klartext, Unix 0600) | – | P2 | Passphrase/OS-Schlüsselspeicher; Bridge-PIN |
+| Netz | Netz erstellen (24 Wörter, Manifest, Assistent) | getestet | net `state.rs`, bc `wizard.rs` | net-t `net_build`, bc-t `control`, `smoke.py` | P3 | – |
+| Netz | Beitreten per Link/QR, Einladungen | getestet | core `link.rs`, node `network/`, bc `ops.rs` | e2e `phase3_net`, bc-t `control` | P3 | Echttest mit zweitem PC (Paddy hat keinen) |
+| Netz | Beitritts-Anker im Link | fertig | core `link.rs`, `merkle.rs`, alle SDKs | e2e `join_anchor` | T37 | Paddy-Test (PLAN_TEIL37) |
+| Netz | Siegel, Stufen, Widerruf, Sperren | fertig | net `statements.rs`, bc `ops.rs` | net-t `net_attacks`, e2e `phase3_net`, bc-t `control` | P3 | – |
+| Netz | Transparenz-Log, Zeugen, Gossip, Split-View-Beweis | fertig | net `log.rs`, node `network/` | net-t `net_review4–6`, e2e `phase3_review4–6` | P3 | Test mit mehreren Log-Führern, sehr große Lücken (06 §10) |
+| Netz | Weiterleitung zwischen Empfängern (`home`) | fertig | node `network/relay.rs` | e2e `phase3_net` | P3 | – |
+| Netz | LAN (mDNS + TLS-Pinning) | fertig | transport `lan/`, node `lan.rs` | e2e `phase3_lan`, U (`--ignored` echt) | P3 | Echttest auf zwei PCs; Zertifikats-Rotation (geplant) |
+| Netz | Wächter (Stufe 1 automatisch) | fertig | node `network/watcher.rs`, net `state.rs` | net-t `net_watch`, e2e `phase3_watch` | P3 | Bürgen, Arbeit aufteilen, Aufnahme in `closed`-Netzen (06 §11.8) |
+| Netz | Not-Wiederherstellung `net rescue` | halb | bin `lib.rs`, `secret.rs` | e2e `phase3_review5/6`, U | P3 | nur CLI; Windows-Teil nur gelesen geprüft |
+| Netz | Log-Führer/Empfänger per Klick übergeben | geplant | – (heute `net rescue --file`) | – | T48 | alles |
+| Netz | Föderation (Netze verbinden) | halb | net `federation.rs`, node `network/federation.rs`, CLI `net federate` | e2e `phase6_federation`, net-t `net_federation` | P6 | keine UI; nur Nachrichten (keine Namen/Apps übers Netz hinaus) |
+| Netz | Sperrlisten fremder Herausgeber | halb | net `blocklist.rs`, node `blocklists.rs`, CLI `blocklist`, `net blocklists` | nur U + 1 CLI-Test | P4 | keine UI, kein e2e-Test |
+| Netz | Namen (`shop.netz`), Suche | fertig | net `names.rs`, node `names.rs`, bc `moderation.rs`, `browser.rs` | net-t `net_names`, `net_review9`, e2e `phase4_names`, bc-t `browser` | P4 | Namen nur am Owner-Knoten (Mitglieder → T47 Ziel 2) |
+| Netz | Meldungen, Meldeweg, 18+-Kennzeichnung | fertig | node `reports.rs`, bc `moderation.rs`, CLI `net label` | e2e `phase4_names`, bc-t `browser` | P4 | Melden von Mitglieds-Knoten in Einladungs-/geschlossenen Netzen (08 §11) |
+
+## Apps und Websites
+| Bereich | Feature | Status | Code | Tests | Teil | Was fehlt |
+|---|---|---|---|---|---|---|
+| Apps | Blobs (Dateien nach Inhalt, mehrere Quellen) | fertig | core `blob.rs`, store `blobs.rs`, node `blobs.rs` | e2e `phase4_apps`, `phase4_attacks`, `phase4_review7` | P4a | `Range`/`If-None-Match` (Video springen), paralleles Hochladen |
+| Apps | Website hochladen, neue Version, „View“ (Owner) | getestet | bc `sites.rs`, node `apps.rs` | bc-t `sites`, `hosts` | P4a/P8 | – |
+| Apps | Website aus Vorlage (13), Designs, Bearbeiten, Einträge | fertig | bc `templates.rs`, `templates/`, node `records.rs` | bc-t `templates`, e2e `phase9_records`, `smoke.py` | P9/T41 | Vorlagen Fotoalbum, Chat (geplant) |
+| Apps | Apps löschen (`retire`) | fertig | net `retire.rs`, CLI `app delete`, bc `sites.rs` | e2e `phase8_delete`, bc-t `sites` | P8.1 | – |
+| Apps | Server-Code (WASM) + Ereignis-Log je App | fertig | node `appserver.rs`, `bridge-wasm` | e2e `phase5_appserver` (1 Test) | P5 | API nur direkt am Host (Zeile unten) |
+| Apps | App-API über den Leser (Bridge-Browser, „View“) | geplant | – (`node/reader.rs` liefert nur Dateien) | – | T47 Z2 | Gästebuch & Co. gehen dort nur, wenn der eigene Knoten Host ist |
+| Apps | Websites voneinander trennen (Sandbox, Speicher) | fertig | node `apps.rs`, `public.rs`, sdk/javascript | e2e `phase10_sites`, `smoke.py` | T36 | – |
+| Apps | Mithosten: Owner wählt Hosts | getestet | bc `sites.rs` (`app-hosts`), node `apps.rs` | bc-t `hosts`, e2e `phase4_apps` | P8/T47 | Status je Host im Dialog (T47 Ziel 2) |
+| Apps | Mithost zeigt Websites, Tor weicht aus, „View“ über laufenden Knoten | fertig | node `public.rs`, gate `route.rs`, `proxy.rs`, bc `public.rs` | bc-t `hosts`, e2e `phase7_public`, gate-Tests | T47 Z1 | Paddy-Nachtest (PLAN_TEIL47) |
+| Apps | Eigene Websites/Apps von Mitglieds-Knoten | halb | node `/v4/app/publish` (Sitzung), sdk/rust `publish_folder` | e2e `phase4_apps` (nur Owner-Fälle) | T47 Z2 | CLI + BridgeControll nur am Owner; Mitglieds-Schlüssel in Einladungsnetzen; Knöpfe |
+| Apps | Mithost-Anfrage: annehmen, ablehnen, austreten | geplant | – (Host nimmt jede Version an, die ihn nennt) | – | T47 Z2 | alles |
+| Apps | Version vor Ablauf (1 Jahr) neu signieren | geplant | – | – | (07 §9) | Website erlischt nach 1 Jahr ohne „neue Version“ |
+| Apps | Verwaiste/fehlende Blob-Dateien aufräumen | geplant | – | – | (07 §9) | alles |
+
+## Öffentlich und Login
+| Bereich | Feature | Status | Code | Tests | Teil | Was fehlt |
+|---|---|---|---|---|---|---|
+| Öffentlich | Tor (ein Funnel-Port für alle Netze) | fertig | `bridge-gate` | gate-Tests, bc-t `public` | P7 | Echttest Tailscale (Pfad `/bridge4` abgeschnitten?) |
+| Öffentlich | Öffentlich/Erreichbar machen, Adresse automatisch | fertig | bc `public.rs` | bc-t `public`, `public_auto` | P7/P8.2/T38 | Echttest Tailscale |
+| Öffentlich | Startseite, Hülle, Status-Seite | fertig | node `public.rs` | e2e `phase7_public` | P7/P8.6 | – |
+| Öffentlich | Bridge-3-Server im Netz | fertig | bc `bridge3.rs`, `bridge3_runner.py` | bc-t `bridge3` | P7 | als Name im Netz / auf anderen PCs (geplant) |
+| Login | Bridge Login (Passkeys, ID je App, Wiederherstellungs-Code) | fertig | core `login.rs`, node `login.rs`, `login.js` | e2e `phase7_login`, U | P7 | Echttest mit Passkey über Tailscale |
+| Login | Anmelde-Knoten je Netz wählen | fertig | bc `public.rs` (`login-on`, `login-node`) | bc-t `login_node` | P8.6 | – |
+| Login | Geräte koppeln (Code/QR, Prüfzahl) | fertig | core `login.rs`, node `devices.rs`, `login.js` | e2e `phase8_devices` | P8.3 | Standardname „Gerät 1“ ist deutsch (steht in signierten Daten) |
+| Login | Angemeldet bleiben, Zustimmung je Website | fertig | node `remember.rs`, `login.rs` | e2e `phase8_remember`, `phase9_consent` | P8.6/T39 | – |
+| Login | Umzug des Anmelde-Knotens | fertig | node `login_move.rs`, `move.js` | e2e `phase7_login`, bc-t `login_node` | T45 | – |
+| Login | Anmelden im Bridge-Browser | halb | bc `browser.rs` (nur Hinweis `login_elsewhere`) | bc-t `browser` | P8.6 | Anmelden geht nur an der Adresse des Anmelde-Knotens |
+
+## Speicher, Rechnen, KI, SDKs
+| Bereich | Feature | Status | Code | Tests | Teil | Was fehlt |
+|---|---|---|---|---|---|---|
+| Speicher | Speicher fürs Netz (`--storage-gib`, Siegel) | fertig | node `storage.rs`, bc `storage.rs` | bc-t `storage` | P8.6 | – |
+| Speicher | Verteilter Speicher (Erasure 6+4, Proben, Reparatur) | halb | core `erasure.rs`, sdk/rust `storage.rs` | e2e `phase5_storage` | P5 | nur SDK, keine UI; Karte nur beim Besitzer (keine Sicherung) |
+| Speicher | Bridge Drive (geteilte Ordner) | geplant | – | – | P9 | alles |
+| Rechnen | WASM-Rechnen mit Stichproben | halb | `bridge-wasm`, node `compute.rs`, sdk/rust `compute.rs` | e2e `phase5_compute` | P5 | nur SDK/Siegel, keine UI |
+| Plugins | Fremde Plugins (Fähigkeiten, Not-Aus) | halb | node `plugins.rs`, CLI `plugin` | e2e `phase5_plugins` | P5 | nur CLI, keine UI |
+| KI | KI-Dienst lokal (`bridge-node ai`, Ollama) | halb | `services/ai`, bin `ai.rs` | bin `tests/ai.rs` | P6 | keine UI; nie mit echtem Ollama ausprobiert |
+| Agenten | Agenten-Ausweise | halb | core `agent.rs`, node `agents.rs`, CLI `agent` | e2e `phase6_agents` | P6 | nur CLI, keine UI |
+| SDK | Rust, Python, JavaScript, Java, Luau + Testvektoren | fertig | `sdk/*`, `sdk/vectors` | e2e `sdk_vectors`, je Sprache, CI `sdks` | P6 | v1 ohne LAN, Ströme, Dateien; Luau-Krypto ohne externe Prüfung |
+
+## BridgeControll
+| Bereich | Feature | Status | Code | Tests | Teil | Was fehlt |
+|---|---|---|---|---|---|---|
+| BC | Knoten verwalten (Start/Stop, Watchdog, Log, Einstellungen) | getestet | bc `supervisor.rs`, `ops.rs` | bc-t `control`, `supervision` | P3 | – |
+| BC | Owner-Dashboard (Mitglieder, Siegel, Log-Alarm, „Was kann mein Netz?“) | fertig | bc `ops.rs`, `ui/app.js` | bc-t `control`, `smoke.py` | P3/P7 | Mitglieds-Dashboard zeigt nur die eigene Stufe (T47 Z2) |
+| BC | Bridge-Browser | fertig | bc `browser.rs` | bc-t `browser`, `security` | P4 | Login und App-API (s. o.) |
+| BC | Selbst-Update | halb | bc `update.rs`, bin `release.rs`, `release.yml` | bc-t `update`, bin `tests/release.rs` | P8.4 | **inaktiv**: `RELEASE_KEYS` leer (T48) |
+| BC | Owner-Backup, Netz wiederherstellen | fertig | bc `backup.rs`, bin `backup.rs` | bc-t `backup`, e2e `phase8_backup`, net-t `net_backup` | P8.5 | – |
+| BC | Installieren, Startmenü, Autostart | fertig | bc `startmenu.rs`, `autostart.rs` | bc-t `startmenu` | P8 | – |
+| BC | Alles Sichtbare Englisch, Text-Katalog | fertig | `texts/en.json` (bc, node, gate), core `text.rs` | Katalog-Tests je Programm | T40–44 | „Gerät 1“ (s. o.) |
+| BC | Windows-Benachrichtigungen (Meldung, Knoten aus) | geplant | – | – | P8.6 | alles |
+| BC | Tray-Symbol / Tauri-Hülle | geplant | – | – | T46 E8 | alles |
+| Design | Design-Pakete: Fundament, Standard, System-Schicht | fertig | `bridge-design`, bc `designs.rs`, `ui/system.*` | bc-t `designs`, U | T46 E2 | – |
+| Design | Bridge Signature | halb | `apps/bridgecontroll/designs/signature` | bc-t `designs` | T46 E5 | Teil 2 (Icons, Logos, Illustrationen) braucht Etappe 3 |
+| Design | Grove-Familie (9 Stile) | getestet | `apps/bridgecontroll/designs/grove*` | bc-t `designs` | T46 E6 | – |
+| Design | Layouts, Import/Export, Browser-Rahmen + Vorlagen-Websites | geplant | – (design `lib.rs`: „follow in stages 3 and 4“) | – | T46 E3/4/7 | pausiert seit 09.12. |
+| Betrieb | Oracle-Dauer-Knoten, Konsole `bridge` | geplant | – | – | T48/P10 | alles |
+
+## Bekannte Fehler und Testlücken
+- **Reader-Port belegt** (bc `config.rs`, `reader_port` wird einmal vergeben): belegt ein fremdes Programm ihn, startet
+  der Knoten nie, BridgeControll vergibt keinen neuen.
+- `phase4_attacks::manifests_types_signatures_hosts_and_rollback` lokal unter Windows rot (os error 10053), CI grün.
+- UI-Rauchtest (`smoke.py`) läuft nur unter Linux (Fake-Tailscale ist ein sh-Skript).
+- Dünn getestet (je 1 e2e-Test): App-Server-Code, Föderation, Owner-Backup, Records, Zustimmung je Website.
+- Bewusste Grenzen der Specs (nicht als Feature geführt): docs/06 §10, 07 §9, 08 §11, 09 §9, 10 §8, 11 §12, 12 §10.6,
+  14 §16.
