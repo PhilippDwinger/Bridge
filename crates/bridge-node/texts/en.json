@@ -266,7 +266,7 @@
   "page.lang": "en",
   "page.no_contact": "no report channel given",
   "page.no_websites": "No websites here",
-  "page.no_websites_text": "This node can only be reached for the Bridge protocol. The websites of its network are shown by the owner's entrances.",
+  "page.no_websites_text": "There is no start page here. This node shows at most the websites it hosts itself; the other websites of its network are shown by the owner's entrances.",
   "page.no_websites_title": "No websites",
   "page.not_found": "Not found",
   "page.not_found_text": "This page does not exist here (any more).",

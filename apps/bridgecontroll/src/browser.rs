@@ -235,6 +235,17 @@ async fn locals(app: &App) -> Vec<Local> {
     out
 }
 
+/// The nodes of this PC whose reader can serve this PC's browser now, with their network (docs/11 §22: "View" takes
+/// one of them when the owner node is off). Reads every node's view - never call it while holding one.
+pub(crate) async fn usable_readers(app: &App) -> Vec<(Id, NodeEntry)> {
+    locals(app)
+        .await
+        .into_iter()
+        .filter(|local| local.blocker.is_none())
+        .map(|local| (local.net, local.entry))
+        .collect()
+}
+
 /// `GET /api/browser`: the networks of this PC with the node the browser uses for each (or why none can).
 pub async fn nodes(app: &App) -> Value {
     let locals = locals(app).await;

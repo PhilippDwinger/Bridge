@@ -14,6 +14,24 @@ pub const PREFIX: &str = "bridge4";
 pub const MAX_BRIDGE3: usize = 32;
 /// Longest Bridge 3 server ID.
 pub const MAX_BRIDGE3_ID: usize = 40;
+/// Most websites of one route (docs/11 §22).
+pub const MAX_SITES: usize = 256;
+/// Most names of one website in a route.
+pub const MAX_SITE_NAMES: usize = 8;
+/// Most other routes tried when the node of a route can not be reached (docs/11 §22).
+pub const MAX_FALLBACKS: usize = 8;
+/// Largest route file.
+pub const MAX_FILE: usize = 512 * 1024;
+
+/// A website the node of a route hosts and may show to visitors (docs/11 §22, ADR 0036): where the gate turns when
+/// another node of the same network is down. Only a hint of BridgeControll - the node decides what it shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Site {
+    /// The app ID: 1-64 of `a-z 0-9 -`.
+    pub app: String,
+    /// Its names (at most [`MAX_SITE_NAMES`]), each 1-64 of `a-z 0-9 -`.
+    pub names: Vec<String>,
+}
 
 /// A Bridge 3 server of a network (docs/11 §8): `/bridge4/<key>/bridge3/<id>/…` → `127.0.0.1:<port>/…`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +60,8 @@ pub struct Route {
     pub web: bool,
     /// Its Bridge 3 servers (at most [`MAX_BRIDGE3`]).
     pub bridge3: Vec<Bridge3Route>,
+    /// The websites its node hosts and shows (at most [`MAX_SITES`], docs/11 §22).
+    pub sites: Vec<Site>,
 }
 
 /// The routes of the gate (from the file BridgeControll writes).
@@ -118,17 +138,27 @@ impl Routes {
                     return Err(format!("route {index}: Bridge 3 server {} twice", server.id));
                 }
             }
+            if route.sites.len() > MAX_SITES {
+                return Err(format!("route {index}: at most {MAX_SITES} websites"));
+            }
+            for (number, site) in route.sites.iter().enumerate() {
+                let names_ok = site.names.len() <= MAX_SITE_NAMES && site.names.iter().all(|name| valid_part(name));
+                if !valid_part(&site.app) || !names_ok {
+                    return Err(format!("route {index}: website {number} is bad"));
+                }
+            }
         }
         Ok(Self { routes })
     }
 
-    /// `{"routes":[{"key":"testnetz","port":7401,"web":true,"bridge3":[{"id":"spiel","port":7801}]}, …]}` - nothing
-    /// else; `bridge3` may be left out (none). A further node of a network: `"key":"testnetz/laptop"`.
+    /// `{"routes":[{"key":"testnetz","port":7401,"web":true,"bridge3":[{"id":"spiel","port":7801}],
+    /// "sites":[{"app":"<id>","names":["shop"]}]}, …]}` - nothing else; `bridge3` and `sites` may be left out (none).
+    /// A further node of a network: `"key":"testnetz/laptop"`.
     ///
     /// # Errors
     /// Not this form, or [`Routes::new`] refuses it.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() > 64 * 1024 {
+        if bytes.len() > MAX_FILE {
             return Err("routes file too large".into());
         }
         let value: Value = serde_json::from_slice(bytes).map_err(|e| format!("routes file: {e}"))?;
@@ -138,8 +168,9 @@ impl Routes {
         let mut routes = Vec::with_capacity(list.len().min(MAX_ROUTES));
         for item in list.iter().take(MAX_ROUTES + 1) {
             let item = item.as_object().ok_or("Route: key, port, web")?;
-            if item.len() < 3 || item.keys().any(|k| !["key", "port", "web", "bridge3"].contains(&k.as_str())) {
-                return Err("Route: key, port, web (bridge3)".into());
+            if item.len() < 3 || item.keys().any(|k| !["key", "port", "web", "bridge3", "sites"].contains(&k.as_str()))
+            {
+                return Err("Route: key, port, web (bridge3, sites)".into());
             }
             let key = item.get("key").and_then(Value::as_str).ok_or("Route: key")?;
             let port = port_of(item.get("port")).ok_or("Route: port")?;
@@ -153,7 +184,18 @@ impl Routes {
                     bridge3.push(Bridge3Route { id: id.to_owned(), port });
                 }
             }
-            routes.push(Route { key: key.to_owned(), port, web, bridge3 });
+            let mut sites = Vec::new();
+            if let Some(list) = item.get("sites") {
+                for site in list.as_array().ok_or("Route: sites")?.iter().take(MAX_SITES + 1) {
+                    let site = site.as_object().filter(|o| o.len() == 2).ok_or("Website: app, names")?;
+                    let app = site.get("app").and_then(Value::as_str).ok_or("Website: app")?;
+                    let names = site.get("names").and_then(Value::as_array).ok_or("Website: names")?;
+                    let names: Option<Vec<String>> =
+                        names.iter().take(MAX_SITE_NAMES + 1).map(|name| name.as_str().map(str::to_owned)).collect();
+                    sites.push(Site { app: app.to_owned(), names: names.ok_or("Website: names")? });
+                }
+            }
+            routes.push(Route { key: key.to_owned(), port, web, bridge3, sites });
         }
         Self::new(routes)
     }
@@ -167,7 +209,13 @@ impl Routes {
             .map(|r| {
                 let bridge3: Vec<Value> =
                     r.bridge3.iter().map(|b| serde_json::json!({"id": b.id, "port": b.port})).collect();
-                serde_json::json!({"key": r.key, "port": r.port, "web": r.web, "bridge3": bridge3})
+                let mut route = serde_json::json!({"key": r.key, "port": r.port, "web": r.web, "bridge3": bridge3});
+                if !r.sites.is_empty() {
+                    let sites: Vec<Value> =
+                        r.sites.iter().map(|s| serde_json::json!({"app": s.app, "names": s.names})).collect();
+                    route["sites"] = Value::from(sites);
+                }
+                route
             })
             .collect();
         serde_json::json!({ "routes": list }).to_string()
@@ -199,6 +247,9 @@ pub enum Decision {
         port: u16,
         /// Path (starting with `/`) and query.
         target: String,
+        /// Ports of other nodes of the same network that host this website, tried in order when the node can not be
+        /// reached (docs/11 §22) - empty for everything but websites.
+        fallbacks: Vec<u16>,
     },
     /// The network's websites are switched off (Not-Aus): `503`.
     Off,
@@ -248,17 +299,18 @@ pub fn decide(routes: &Routes, target: &str) -> Decision {
         if valid_node_key(node) {
             if let Some(route) = routes.get(&format!("{key}/{node}")) {
                 let Some(after) = after else { return Decision::Redirect(format!("{node}/")) };
-                return forward_in(route, after, query);
+                return forward_in(routes, key, route, after, query);
             }
         }
     }
     let Some(route) = routes.get(key) else { return Decision::NotFound };
     let Some(tail) = tail else { return Decision::Redirect(format!("{key}/")) };
-    forward_in(route, tail, query)
+    forward_in(routes, key, route, tail, query)
 }
 
 /// `<tail>` (the path after the route's key, without its `/`) to the route's node - or its Bridge 3 server, or `Off`.
-fn forward_in(route: &Route, tail: &str, query: Option<&str>) -> Decision {
+/// `net`: the network's key (for the fallbacks).
+fn forward_in(routes: &Routes, net: &str, route: &Route, tail: &str, query: Option<&str>) -> Decision {
     if let Some(rest) = tail.strip_prefix("bridge3/").or_else(|| (tail == "bridge3").then_some("")) {
         return bridge3(route, rest, query);
     }
@@ -266,11 +318,54 @@ fn forward_in(route: &Route, tail: &str, query: Option<&str>) -> Decision {
     if !route.web && web_path(&forwarded) {
         return Decision::Off;
     }
+    let fallbacks = fallbacks(routes, net, route, tail);
     let target = match query {
         Some(query) => format!("{forwarded}?{query}"),
         None => forwarded,
     };
-    Decision::Forward { port: route.port, target }
+    Decision::Forward { port: route.port, target, fallbacks }
+}
+
+/// Which website a path of a node asks for (docs/11 §22): the frame of a name, an app, or the frame's script.
+enum Wanted<'a> {
+    Name(&'a str),
+    App(&'a str),
+    Script,
+}
+
+/// Other routes of the network `net` whose node hosts the website `tail` asks for, with websites on, in the order of
+/// the file - only for `web/<name>/…`, `app/<id>/…` and `login.js` (never `/`, the protocol or Bridge 3).
+fn fallbacks(routes: &Routes, net: &str, primary: &Route, tail: &str) -> Vec<u16> {
+    let part =
+        |prefix: &str| tail.strip_prefix(prefix).and_then(|rest| rest.split('/').next()).filter(|p| valid_part(p));
+    let wanted = if tail == "login.js" {
+        Wanted::Script
+    } else if let Some(name) = part("web/") {
+        Wanted::Name(name)
+    } else if let Some(app) = part("app/") {
+        Wanted::App(app)
+    } else {
+        return Vec::new();
+    };
+    let same_net = |key: &str| key == net || key.strip_prefix(net).is_some_and(|rest| rest.starts_with('/'));
+    let mut ports: Vec<u16> = Vec::new();
+    for route in routes.all() {
+        if ports.len() >= MAX_FALLBACKS {
+            break;
+        }
+        if route.key == primary.key || !route.web || !same_net(&route.key) || route.port == primary.port {
+            continue;
+        }
+        let hosts = match wanted {
+            Wanted::Script => !route.sites.is_empty(),
+            Wanted::Name(name) => route.sites.iter().any(|site| site.names.iter().any(|n| n == name)),
+            Wanted::App(app) => route.sites.iter().any(|site| site.app == app),
+        };
+        if hosts && !ports.contains(&route.port) {
+            ports.push(route.port);
+        }
+    }
+    ports
 }
 
 /// `/<key>/bridge3/<rest>`: to the Bridge 3 server `<id>` of the route with `/<after the id>` (docs/11 §8).
@@ -288,7 +383,7 @@ fn bridge3(route: &Route, rest: &str, query: Option<&str>) -> Decision {
         Some(query) => format!("/{after}?{query}"),
         None => format!("/{after}"),
     };
-    Decision::Forward { port: server.port, target }
+    Decision::Forward { port: server.port, target, fallbacks: Vec::new() }
 }
 
 /// Paths of websites and apps (switched off by the Not-Aus): the start page, `/web/…`, `/app/…` and the frame's
@@ -371,19 +466,21 @@ mod tests {
                 port: 7401,
                 web: true,
                 bridge3: vec![Bridge3Route { id: "spiel".into(), port: 7801 }],
+                sites: Vec::new(),
             },
             Route {
                 key: "zu".into(),
                 port: 7402,
                 web: false,
                 bridge3: vec![Bridge3Route { id: "s".into(), port: 7802 }],
+                sites: Vec::new(),
             },
         ])
         .unwrap_or_default()
     }
 
     fn forward(port: u16, target: &str) -> Decision {
-        Decision::Forward { port, target: target.into() }
+        Decision::Forward { port, target: target.into(), fallbacks: Vec::new() }
     }
 
     #[test]
@@ -433,7 +530,13 @@ mod tests {
     /// `/testnetz/laptop/` - each with its own protocol, websites, Not-Aus and Bridge 3 servers.
     #[test]
     fn further_nodes_of_a_network() -> Result<(), String> {
-        let route = |key: &str, port: u16, web: bool| Route { key: key.into(), port, web, bridge3: Vec::new() };
+        let route = |key: &str, port: u16, web: bool| Route {
+            key: key.into(),
+            port,
+            web,
+            bridge3: Vec::new(),
+            sites: Vec::new(),
+        };
         let mut laptop = route("testnetz/laptop", 7403, false);
         laptop.bridge3.push(Bridge3Route { id: "spiel".into(), port: 7803 });
         let r = Routes::new(vec![
@@ -495,7 +598,7 @@ mod tests {
         bad.push(format!("testnetz/{}", "a".repeat(MAX_KEY + 1)));
         for key in &bad {
             assert!(!valid_key(key), "{key}");
-            let route = Route { key: key.clone(), port: 7401, web: true, bridge3: Vec::new() };
+            let route = Route { key: key.clone(), port: 7401, web: true, bridge3: Vec::new(), sites: Vec::new() };
             assert!(Routes::new(vec![route]).is_err(), "{key}");
         }
         assert!(valid_key(&format!("{}/{}", "a".repeat(MAX_KEY), "b".repeat(MAX_KEY))));
@@ -573,9 +676,110 @@ mod tests {
             assert!(Routes::parse(bad.as_bytes()).is_err(), "{bad}");
         }
         let many: Vec<Route> = (0..=MAX_ROUTES)
-            .map(|n| Route { key: format!("n{n}"), port: 7401, web: true, bridge3: Vec::new() })
+            .map(|n| Route { key: format!("n{n}"), port: 7401, web: true, bridge3: Vec::new(), sites: Vec::new() })
             .collect();
         assert!(Routes::new(many).is_err());
+        Ok(())
+    }
+
+    fn site(app: &str, names: &[&str]) -> Site {
+        Site { app: app.into(), names: names.iter().map(|name| (*name).to_owned()).collect() }
+    }
+
+    fn route(key: &str, port: u16, web: bool, sites: Vec<Site>) -> Route {
+        Route { key: key.into(), port, web, bridge3: Vec::new(), sites }
+    }
+
+    fn fallback(port: u16, target: &str, fallbacks: &[u16]) -> Decision {
+        Decision::Forward { port, target: target.into(), fallbacks: fallbacks.to_vec() }
+    }
+
+    /// Teil 47 (docs/11 §22): the network's other nodes that host a website are the fallbacks for its frame, its app
+    /// and the frame's script - nothing else, never another network, never a route with websites off.
+    #[test]
+    fn fallbacks_are_the_hosts_of_the_website() -> Result<(), String> {
+        let r = Routes::new(vec![
+            route("testnetz", 7401, true, vec![site("appa", &["shop"]), site("appb", &[])]),
+            route("testnetz/laptop", 7402, true, vec![site("appa", &["shop", "laden"])]),
+            route("testnetz/pc", 7403, true, vec![site("appc", &["markt"])]),
+            route("testnetz/aus", 7404, false, vec![site("appa", &["shop"])]),
+            route("testnetzwerk", 7405, true, vec![site("appa", &["shop"])]),
+            route("anderes", 7406, true, vec![site("appa", &["shop"])]),
+            route("anderes/x", 7407, true, vec![site("appa", &["shop"])]),
+        ])?;
+        let d = |target: &str| decide(&r, target);
+        assert_eq!(d("/testnetz/web/shop/"), fallback(7401, "/web/shop/", &[7402]), "only its hosts of this network");
+        assert_eq!(d("/bridge4/testnetz/web/laden/x?y=1"), fallback(7401, "/web/laden/x?y=1", &[7402]));
+        assert_eq!(d("/testnetz/app/appa/style.css"), fallback(7401, "/app/appa/style.css", &[7402]));
+        assert_eq!(d("/testnetz/app/appc/"), fallback(7401, "/app/appc/", &[7403]));
+        assert_eq!(d("/testnetz/login.js"), fallback(7401, "/login.js", &[7402, 7403]), "any node with a website");
+        // From a further node back to the first one (and the others).
+        assert_eq!(d("/testnetz/laptop/app/appb/"), fallback(7402, "/app/appb/", &[7401]));
+        assert_eq!(d("/testnetz/pc/web/shop/"), fallback(7403, "/web/shop/", &[7401, 7402]));
+        // Never: the start page, the protocol, other paths, unknown websites, bad parts.
+        for target in [
+            "/testnetz/",
+            "/testnetz/v4/info",
+            "/testnetz/web/",
+            "/testnetz/web/nichts/",
+            "/testnetz/app/fremd/",
+            "/testnetz/status",
+            "/testnetz/web/Shop/",
+            "/testnetz/login.jsx",
+        ] {
+            match d(target) {
+                Decision::Forward { fallbacks, .. } => assert!(fallbacks.is_empty(), "{target}: {fallbacks:?}"),
+                other => assert!(!matches!(other, Decision::Forward { .. }), "{target}: {other:?}"),
+            }
+        }
+        // A route with websites off stays off (no fallback around the Not-Aus).
+        assert_eq!(d("/testnetz/aus/web/shop/"), Decision::Off);
+        // The other network has its own hosts.
+        assert_eq!(d("/anderes/web/shop/"), fallback(7406, "/web/shop/", &[7407]));
+        // At most MAX_FALLBACKS, each port once.
+        let mut many = vec![route("n", 7400, true, Vec::new())];
+        for number in 0..20u16 {
+            many.push(route(&format!("n/k{number}"), 7500 + number % 12, true, vec![site("appa", &["shop"])]));
+        }
+        let many = Routes::new(many)?;
+        match decide(&many, "/n/web/shop/") {
+            Decision::Forward { fallbacks, .. } => {
+                assert_eq!(fallbacks.len(), MAX_FALLBACKS);
+                let mut unique = fallbacks.clone();
+                unique.dedup();
+                assert_eq!(unique.len(), fallbacks.len(), "{fallbacks:?}");
+            }
+            other => return Err(format!("{other:?}")),
+        }
+        Ok(())
+    }
+
+    /// Route files with websites: read back exactly; bad websites refused (attack: a file that names paths, too many).
+    #[test]
+    fn route_files_with_websites() -> Result<(), String> {
+        let r = Routes::new(vec![route("a", 7401, true, vec![site("appa", &["shop"]), site("appb", &[])])])?;
+        assert_eq!(Routes::parse(r.to_json().as_bytes())?, r);
+        assert!(!routes().to_json().contains("sites"), "no websites: no field");
+        let names: Vec<String> = (0..=MAX_SITE_NAMES).map(|n| format!("\"n{n}\"")).collect();
+        let too_many_names = format!(
+            r#"{{"routes":[{{"key":"a","port":7401,"web":true,"sites":[{{"app":"x","names":[{}]}}]}}]}}"#,
+            names.join(",")
+        );
+        for bad in [
+            r#"{"routes":[{"key":"a","port":7401,"web":true,"sites":[{"app":"../x","names":[]}]}]}"#.to_owned(),
+            r#"{"routes":[{"key":"a","port":7401,"web":true,"sites":[{"app":"x","names":["Shop"]}]}]}"#.to_owned(),
+            r#"{"routes":[{"key":"a","port":7401,"web":true,"sites":[{"app":"x","names":["a/b"]}]}]}"#.to_owned(),
+            r#"{"routes":[{"key":"a","port":7401,"web":true,"sites":[{"app":"x"}]}]}"#.to_owned(),
+            r#"{"routes":[{"key":"a","port":7401,"web":true,"sites":[{"app":"x","names":[1]}]}]}"#.to_owned(),
+            r#"{"routes":[{"key":"a","port":7401,"web":true,"sites":[{"app":"x","names":[],"y":1}]}]}"#.to_owned(),
+            r#"{"routes":[{"key":"a","port":7401,"web":true,"sites":{}}]}"#.to_owned(),
+            r#"{"routes":[{"key":"a","port":7401,"web":true,"sites":[{"app":"","names":[]}]}]}"#.to_owned(),
+            too_many_names,
+        ] {
+            assert!(Routes::parse(bad.as_bytes()).is_err(), "{bad}");
+        }
+        let sites = (0..=MAX_SITES).map(|n| site(&format!("app{n}"), &[])).collect();
+        assert!(Routes::new(vec![route("a", 7401, true, sites)]).is_err(), "too many websites");
         Ok(())
     }
 }

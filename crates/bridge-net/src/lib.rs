@@ -37,7 +37,7 @@ pub mod retire;
 pub mod state;
 pub mod statements;
 
-pub use apps::{CheckedApp, check_app, check_standing, is_web_host, valid_hosts};
+pub use apps::{CheckedApp, check_app, check_standing, is_web_host, shows_hosted_apps, valid_hosts};
 pub use backup::Backup;
 pub use blocklist::{BlockEntry, Blocklist, Blocklists};
 /// Agent cards live in the core (the SDK checks them too, docs/10 §3).
@@ -58,9 +58,9 @@ pub use state::{
     Search, Transition, Transitions,
 };
 pub use statements::{
-    AppRules, Approvals, Ban, Body, Cosign, Delegation, GatewayEntry, HeadBody, Home, Invite, Join, JoinMode, Kind,
-    Limits, LogRules, Manifest, Member, Revoke, RevokeTarget, Right, Rights, Seal, Service, Services, WATCH_SERVICES,
-    WatchRules,
+    AppRules, Approvals, Ban, Body, Cosign, DEFAULT_PUBLIC_LEVEL, Delegation, GatewayEntry, HeadBody, Home, Invite,
+    Join, JoinMode, Kind, Limits, LogRules, Manifest, Member, Revoke, RevokeTarget, Right, Rights, Seal, Service,
+    Services, WATCH_SERVICES, WatchRules,
 };
 
 /// Name of this compartment (Abteil), used in logs and diagnostics.

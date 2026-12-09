@@ -49,6 +49,15 @@ pub fn is_web_host(state: &NetState, id: &Id, at: i64) -> bool {
     state.seals(id, at).iter().any(|(level, services)| *level >= 1 && services.has(Service::Web))
 }
 
+/// Whether host `id` shows the apps it hosts - and only those - to visitors from the Internet at `at` (docs/11 §22,
+/// ADR 0036): an active seal of at least `apps.public_level` (default 2) with the service `web`. Which apps that are
+/// the node knows (the versions that list it); a seal of level 3 makes it an entrance for every website anyway.
+#[must_use]
+pub fn shows_hosted_apps(state: &NetState, id: &Id, at: i64) -> bool {
+    let min = state.manifest().app_public_level();
+    state.seals(id, at).iter().any(|(level, services)| *level >= min && services.has(Service::Web))
+}
+
 /// The network's rules for an app version at `at`: the owner is a member with at least `apps.min_level` and not
 /// banned, neither the app ID nor the owner is banned (`ban` in the log works on app IDs as well), the app was not
 /// deleted (`retire`, docs/07 §10), and the app ID is not labeled 18+ in a network that forbids it.

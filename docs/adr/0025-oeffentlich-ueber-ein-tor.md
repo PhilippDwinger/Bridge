@@ -29,3 +29,6 @@
   vorhandene Links und Siegel bleiben gültig. Alternative (verworfen): ein eigener Netz-Schlüssel je Knoten
   (`/bridge4/<netz-id>`) – Adressen desselben Netzes sähen fremd aus. Port-Wahl und Adresse beim Anlegen/Beitreten
   automatisch (docs/11 §19); Funnel nie auf einem Port, der Einträge nur fürs Tailnet hat.
+- **Nachtrag 3 (Teil 47, 09.12.2026)**: Mithosts ab Stufe 2 mit `web` zeigen die Websites, die sie hosten; das Tor
+  weicht beim Verbindungsfehler für `/web/<name>/…`, `/app/<id>/…` und `/login.js` auf eine Route desselben Netzes aus,
+  deren Knoten genau diese Website hostet (je Route `sites` in der Routen-Datei). Siehe ADR 0036, docs/11 §3 und §13.

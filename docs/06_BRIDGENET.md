@@ -219,7 +219,8 @@ Alle sind Aussagen nach 04 §3 mit `net` = Netz-ID. `exp` ist zugleich das Ablau
 - Grenzen: `name` 1–64 Zeichen, `description` max. 500 (Zeilenumbruch erlaubt), `pow_bits` ≤ 28, `approvals`
   je 1–16, `limits.members` 1–1.000.000, `limits.log_entries_per_day` 1–100.000. Alle Felder sind Pflicht – außer
   dem optionalen `apps` (Phase 4a, 07 §3): `{"min_level":0-3}`, die Stufe, die ein Owner zum Veröffentlichen von Apps
-  braucht (ohne das Feld: 0), und dem optionalen `watch` (Regeln der Wächter, §11.3; ohne das Feld: die
+  braucht (ohne das Feld: 0) – *Teil 47* dazu optional `"public_level":2|3`, ab welcher Stufe ein Host mit `web` die
+  Websites, die er hostet, Besuchern aus dem Internet zeigt (ohne das Feld: 2; 3 = nur Stufe 3, docs/11 §13, ADR 0036), und dem optionalen `watch` (Regeln der Wächter, §11.3; ohne das Feld: die
   Standardwerte dort) und – *Phase 4* – `short`, `contact`, `names`, `adult`, `blocklists` (08 §2). Fehlen sie,
   bleiben sie weg (ältere Manifeste behalten ihre Bytes und ihren Hash).
 - Das neueste Manifest gilt bis zur nächsten Version; sein `exp` zählt nur beim Annehmen.

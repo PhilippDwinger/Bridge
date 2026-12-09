@@ -210,6 +210,7 @@ async fn node_action(app: &App, id: &str, action: &str, body: &Map<String, Value
         "site-publish" => result(crate::sites::publish(app, id, body).await),
         "site-delete" => result(crate::sites::delete(app, id, body).await),
         "app-hosts" => result(crate::sites::change_hosts(app, id, body).await),
+        "apps-public" => result(crate::sites::set_public_hosts(app, id, body).await),
         "storage" => result(crate::storage::set(app, id, body).await),
         "storage-seal" => result(crate::storage::seal(app, id).await),
         "template-publish" => result(crate::templates::publish(app, id, body).await),

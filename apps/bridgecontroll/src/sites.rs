@@ -21,7 +21,7 @@ use bridge_core::app::{
 use bridge_net::names::check_name;
 use bridge_net::statements::check_text;
 use bridge_net::{Service, Services, is_web_host};
-use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient};
+use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient, YEAR_MS};
 use bridge_node::keyfile::KEY_FILE;
 use bridge_node_cli::apps::{APPS_DIR, OWNER_KEY_FILE};
 use serde_json::{Map, Value, json};
@@ -477,6 +477,32 @@ pub async fn change_hosts(app: &App, id: &str, body: &Map<String, Value>) -> Res
         "ok": true, "changed": true, "version": done.version, "hosts": ids(&done.hosts),
         "unreached": ids(&done.unreached),
     }))
+}
+
+/// `POST /api/nodes/<owner>/apps-public` `{"on":bool}` (docs/11 §22, ADR 0036): whether co-hosts (level 2 or higher
+/// with `web`) show the websites they host to visitors from the Internet - the network rule `apps.public_level` (2 or
+/// 3) in a new manifest version, signed with the admin key like the report channel. At 2 the field stays away (the
+/// default; older nodes keep reading the manifest).
+pub async fn set_public_hosts(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
+    let on = body.get("on").and_then(Value::as_bool).ok_or(texts::t("api.on_bool"))?;
+    let entry = entry_of(app, id).await?;
+    let admin = admin_client(app, &entry)?;
+    let (_, state) = patient(|| admin.load_state()).await?;
+    let wanted = if on { bridge_net::DEFAULT_PUBLIC_LEVEL } else { 3 };
+    if state.manifest().app_public_level() == wanted {
+        return Ok(json!({"ok": true, "changed": false, "on": on}));
+    }
+    let mut manifest = state.manifest().next_version();
+    let min_level = manifest.app_min_level();
+    let public_level = (!on).then_some(3);
+    manifest.apps =
+        (min_level > 0 || public_level.is_some()).then_some(bridge_net::AppRules { min_level, public_level });
+    let statement = admin.sign(&manifest, YEAR_MS)?;
+    state
+        .validate_candidate(&statement, now_ms())
+        .map_err(|e| texts::fill("cohost.refused", &[("error", &e.to_string())]))?;
+    let submitted = patient(|| admin.submit(&statement)).await?;
+    Ok(json!({"ok": true, "changed": true, "on": on, "version": manifest.version, "index": submitted.index}))
 }
 
 fn ids(list: &[Id]) -> Vec<&str> {

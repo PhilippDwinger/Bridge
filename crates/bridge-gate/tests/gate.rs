@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use bridge_gate::{Limits, Route, Routes, serve};
+use bridge_gate::{Limits, Route, Routes, Site, serve};
 use bytes::Bytes;
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Frame, Incoming};
@@ -25,7 +25,12 @@ fn e(error: impl std::fmt::Display) -> String {
 /// A stand-in node: `/echo…` answers method, target, headers and body size as JSON; `/big` streams 3 MiB in pieces;
 /// `/slow` answers after 1.5 s.
 async fn backend() -> Result<u16, String> {
-    let listener = TcpListener::bind("127.0.0.1:0").await.map_err(e)?;
+    backend_on(0).await
+}
+
+/// [`backend`] on a given port (0: any).
+async fn backend_on(port: u16) -> Result<u16, String> {
+    let listener = TcpListener::bind(("127.0.0.1", port)).await.map_err(e)?;
     let port = listener.local_addr().map_err(e)?.port();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -96,8 +101,8 @@ async fn get(url: &str, headers: &[(&str, &str)]) -> Result<(u16, reqwest::heade
 async fn the_gate_routes_and_sets_its_own_headers() -> TestResult {
     let port = backend().await?;
     let routes = Routes::new(vec![
-        Route { key: "testnetz".into(), port, web: true, bridge3: Vec::new() },
-        Route { key: "zu".into(), port, web: false, bridge3: Vec::new() },
+        Route { key: "testnetz".into(), port, web: true, bridge3: Vec::new(), sites: Vec::new() },
+        Route { key: "zu".into(), port, web: false, bridge3: Vec::new(), sites: Vec::new() },
     ])?;
     let url = gate(routes, Limits::default()).await?;
     // Forwarded with the prefix removed, the caller's forwarding headers dropped, the gate's own set.
@@ -153,8 +158,8 @@ async fn the_gate_routes_and_sets_its_own_headers() -> TestResult {
 async fn the_gates_own_pages_are_sandboxed() -> TestResult {
     let port = backend().await?;
     let routes = Routes::new(vec![
-        Route { key: "testnetz".into(), port, web: true, bridge3: Vec::new() },
-        Route { key: "zu".into(), port, web: false, bridge3: Vec::new() },
+        Route { key: "testnetz".into(), port, web: true, bridge3: Vec::new(), sites: Vec::new() },
+        Route { key: "zu".into(), port, web: false, bridge3: Vec::new(), sites: Vec::new() },
     ])?;
     let url = gate(routes, Limits::default()).await?;
     for (path, status) in [
@@ -181,7 +186,7 @@ async fn the_gates_own_pages_are_sandboxed() -> TestResult {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn answers_stream_and_limits_hold() -> TestResult {
     let port = backend().await?;
-    let routes = Routes::new(vec![Route { key: "n".into(), port, web: true, bridge3: Vec::new() }])?;
+    let routes = Routes::new(vec![Route { key: "n".into(), port, web: true, bridge3: Vec::new(), sites: Vec::new() }])?;
     let limits = Limits { per_client: 2, max_body: 1024, ..Limits::default() };
     let url = gate(routes, limits).await?;
     // A large answer streams through whole.
@@ -204,13 +209,21 @@ async fn answers_stream_and_limits_hold() -> TestResult {
     assert_eq!(second.await.map_err(e)??, 200);
     assert_eq!(get(&format!("{url}/n/v4/info"), &[("x-forwarded-for", "8.8.8.8")]).await?.0, 200, "free again");
     // A node that is down: 502 with the gate's page.
-    let routes = Routes::new(vec![Route { key: "weg".into(), port: 1, web: true, bridge3: Vec::new() }]).map_err(e);
+    let routes =
+        Routes::new(vec![Route { key: "weg".into(), port: 1, web: true, bridge3: Vec::new(), sites: Vec::new() }])
+            .map_err(e);
     assert!(routes.is_err(), "ports below 1024 are refused");
     let free = TcpListener::bind("127.0.0.1:0").await.map_err(e)?;
     let gone_port = free.local_addr().map_err(e)?.port();
     drop(free);
     let url = gate(
-        Routes::new(vec![Route { key: "weg".into(), port: gone_port, web: true, bridge3: Vec::new() }])?,
+        Routes::new(vec![Route {
+            key: "weg".into(),
+            port: gone_port,
+            web: true,
+            bridge3: Vec::new(),
+            sites: Vec::new(),
+        }])?,
         Limits::default(),
     )
     .await?;
@@ -230,7 +243,10 @@ async fn the_gate_takes_new_routes_without_a_restart() -> TestResult {
     let port = backend().await?;
     let dir = tempfile::tempdir().map_err(e)?;
     let file = dir.path().join("routes.json");
-    write_routes(&file, &Routes::new(vec![Route { key: "eins".into(), port, web: true, bridge3: Vec::new() }])?)?;
+    write_routes(
+        &file,
+        &Routes::new(vec![Route { key: "eins".into(), port, web: true, bridge3: Vec::new(), sites: Vec::new() }])?,
+    )?;
     let free = TcpListener::bind("127.0.0.1:0").await.map_err(e)?;
     let addr = free.local_addr().map_err(e)?;
     drop(free);
@@ -252,7 +268,10 @@ async fn the_gate_takes_new_routes_without_a_restart() -> TestResult {
     let (status, _, _) = get(&format!("{url}/bridge4/zwei/v4/info"), &[]).await?;
     assert_eq!(status, 404);
     // A second network: the same gate (no restart) routes it within a moment; the first one is gone.
-    write_routes(&file, &Routes::new(vec![Route { key: "zwei".into(), port, web: true, bridge3: Vec::new() }])?)?;
+    write_routes(
+        &file,
+        &Routes::new(vec![Route { key: "zwei".into(), port, web: true, bridge3: Vec::new(), sites: Vec::new() }])?,
+    )?;
     eventually(format!("{url}/bridge4/zwei/v4/info"), 200).await?;
     eventually(format!("{url}/bridge4/eins/v4/info"), 404).await?;
     // A broken file changes nothing.
@@ -260,5 +279,70 @@ async fn the_gate_takes_new_routes_without_a_restart() -> TestResult {
     tokio::time::sleep(bridge_gate::RELOAD_EVERY * 3).await;
     let (status, _, _) = get(&format!("{url}/bridge4/zwei/v4/info"), &[]).await?;
     assert_eq!(status, 200, "the old routes stay");
+    Ok(())
+}
+
+/// Teil 47 (docs/11 §22): the network's first node is down - its website still comes, from the other node of the
+/// network that hosts it; everything else stays `502` (the protocol, the start page, websites the other node does not
+/// host), and another network's host is never asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_gate_falls_back_to_the_hosts_of_a_website() -> TestResult {
+    let laptop = backend().await?;
+    let stranger = backend().await?;
+    let free = TcpListener::bind("127.0.0.1:0").await.map_err(e)?;
+    let down = free.local_addr().map_err(e)?.port();
+    drop(free);
+    let site =
+        |app: &str, names: &[&str]| Site { app: app.into(), names: names.iter().map(|n| (*n).to_owned()).collect() };
+    let routes = Routes::new(vec![
+        Route {
+            key: "testnetz".into(),
+            port: down,
+            web: true,
+            bridge3: Vec::new(),
+            sites: vec![site("appa", &["shop"])],
+        },
+        Route {
+            key: "testnetz/laptop".into(),
+            port: laptop,
+            web: true,
+            bridge3: Vec::new(),
+            sites: vec![site("appa", &["shop"])],
+        },
+        Route {
+            key: "fremd".into(),
+            port: stranger,
+            web: true,
+            bridge3: Vec::new(),
+            sites: vec![site("appb", &["markt"])],
+        },
+    ])?;
+    let url = gate(routes, Limits::default()).await?;
+    for path in ["/web/shop/", "/app/appa/", "/app/appa/style.css?v=2", "/login.js"] {
+        let (status, headers, body) = get(&format!("{url}/bridge4/testnetz{path}"), &[]).await?;
+        assert_eq!(status, 200, "{path}");
+        let answer: Value = serde_json::from_slice(&body).map_err(e)?;
+        assert_eq!(answer["target"], json!(path), "the same path at the other node");
+        assert_eq!(answer["headers"]["host"], json!(format!("127.0.0.1:{laptop}")), "{path}");
+        assert_eq!(headers.get("x-node").and_then(|v| v.to_str().ok()), Some("ja"));
+    }
+    // A POST to the app's server code goes there too (nothing was sent to the node that is down).
+    let client = reqwest::Client::new();
+    let answer = client.post(format!("{url}/testnetz/app/appa/api/eintrag")).body("hallo").send().await.map_err(e)?;
+    assert_eq!(answer.status().as_u16(), 200);
+    let answer: Value = serde_json::from_slice(&answer.bytes().await.map_err(e)?).map_err(e)?;
+    assert_eq!((answer["method"].clone(), answer["size"].clone()), (json!("POST"), json!(5)));
+    for path in ["/", "/v4/info", "/web/markt/", "/app/appb/", "/status"] {
+        assert_eq!(get(&format!("{url}/testnetz{path}"), &[]).await?.0, 502, "{path}");
+    }
+    // The first node is back: for a short while a website still comes from the host that answered (a refused node is
+    // tried last - on Windows a refusal takes seconds), the protocol goes to the first node at once.
+    backend_on(down).await?;
+    let (_, _, body) = get(&format!("{url}/testnetz/web/shop/"), &[]).await?;
+    let answer: Value = serde_json::from_slice(&body).map_err(e)?;
+    assert_eq!(answer["headers"]["host"], json!(format!("127.0.0.1:{laptop}")), "the host that answered");
+    let (status, _, body) = get(&format!("{url}/testnetz/v4/info"), &[]).await?;
+    let answer: Value = serde_json::from_slice(&body).map_err(e)?;
+    assert_eq!((status, answer["headers"]["host"].clone()), (200, json!(format!("127.0.0.1:{down}"))));
     Ok(())
 }

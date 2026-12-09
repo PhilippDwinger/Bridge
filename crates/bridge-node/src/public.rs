@@ -16,10 +16,14 @@
 //! - Only a node sealed with **level 3** shows websites to the Internet ([`Node::website_entrance`], docs/11 §13): the
 //!   owner node, or a node the owner trusts that much. Any other public node (a member's PC behind its gate) is
 //!   reachable for the protocol only; its `/` says so, `/web/…` and `/app/…` are `404` for visitors from the Internet.
+//! - Teil 47 (docs/11 §22, ADR 0036): a **co-host** - sealed with at least `apps.public_level` (default 2) and `web` -
+//!   shows visitors from the Internet the websites whose signed host list names it and that it serves: the frame
+//!   `/web/<name>/`, `/app/<id>/…` and the frame's `/login.js`. Its `/` and every other website stay as above.
 
 use bridge_core::Id;
+use bridge_core::app::AppManifest;
 use bridge_core::encoding::b64;
-use bridge_net::{Category, NameKind};
+use bridge_net::{Category, NameKind, shows_hosted_apps};
 use bridge_transport::{Method, Request, Response};
 use rand_core::{OsRng, RngCore};
 
@@ -84,6 +88,34 @@ impl Node {
         self.with_core(|core| core.state.level(me, now).is_some_and(|level| level >= 3)).unwrap_or(false)
     }
 
+    /// Whether this node shows the websites it hosts to visitors from the Internet (docs/11 §22): a seal of at least
+    /// `apps.public_level` with `web`.
+    pub(crate) fn cohost_entrance(&self, now: i64) -> bool {
+        let me = self.inner.identity.id();
+        self.with_core(|core| shows_hosted_apps(&core.state, me, now)).unwrap_or(false)
+    }
+
+    /// Whether the hosted version `manifest` may go to this request (docs/11 §4, §22): like [`Node::public_visible`];
+    /// through the trusted proxy also at a co-host - the signed host list of the version names this node.
+    pub(crate) fn hosted_visible(&self, request: &Request, manifest: &AppManifest, now: i64) -> bool {
+        if self.public_visible(request, &manifest.owner, now) {
+            return true;
+        }
+        let me = self.inner.identity.id();
+        manifest.hosts.contains(me)
+            && self.cohost_entrance(now)
+            && self.with_core(|core| core.state.public_owner(&manifest.owner, now)).unwrap_or(false)
+    }
+
+    /// Whether this node shows the website `app` as a co-host (docs/11 §22): it serves a version that names it, the
+    /// version still holds, and the node may show its hosted websites.
+    fn cohosts(&self, app: &Id, now: i64) -> bool {
+        let Some(version) = self.inner.apps.current(app) else { return false };
+        version.manifest.hosts.contains(self.inner.identity.id())
+            && self.still_valid(&version, now).is_ok()
+            && self.cohost_entrance(now)
+    }
+
     /// Whether `path` is one of the public pages (only with the reader `public`).
     pub(crate) fn is_public_page(&self, path: &str) -> bool {
         self.inner.reader.access() == ReaderAccess::Public
@@ -116,7 +148,12 @@ impl Node {
         if request.path == "/move.js" {
             return script(crate::texts::move_script());
         }
-        if !self.website_entrance(now) {
+        let entrance = self.website_entrance(now);
+        // A co-host (docs/11 §22) answers only its frames and their script - the frame itself checks the website.
+        let cohost = !entrance
+            && (request.path == "/login.js" || request.path.starts_with("/web/"))
+            && self.cohost_entrance(now);
+        if !entrance && !cohost {
             return page(
                 404,
                 &html_text("page.no_websites_title"),
@@ -138,7 +175,7 @@ impl Node {
             None if valid_web_name(rest) => {
                 Response { status: 308, ..Response::ok(Vec::new()) }.with_header("location", format!("{rest}/"))
             }
-            Some((name, "")) if valid_web_name(name) => self.frame_page(name, now),
+            Some((name, "")) if valid_web_name(name) => self.frame_page(name, entrance, now),
             _ => not_found_page(),
         }
     }
@@ -241,7 +278,9 @@ impl Node {
         }
     }
 
-    fn frame_page(&self, name: &str, now: i64) -> Response {
+    /// The frame of the website `name`; at a node that is no website entrance (`entrance` false) only for a website it
+    /// co-hosts (docs/11 §22).
+    fn frame_page(&self, name: &str, entrance: bool, now: i64) -> Response {
         let blocklists = self.blocklists();
         let found = self.with_core(|core| {
             let resolved = core.state.resolve_name(name, now).ok()?;
@@ -262,7 +301,7 @@ impl Node {
             })
         });
         let Ok(Some((name, app, owner, net, contact))) = found else { return not_found_page() };
-        if self.app_blocked(&app, &owner, now) {
+        if self.app_blocked(&app, &owner, now) || (!entrance && !self.cohosts(&app, now)) {
             return not_found_page();
         }
         let (name, net) = (escape(&name), escape(&net));

@@ -504,7 +504,14 @@ pub struct GatewayEntry {
 pub struct AppRules {
     /// Lowest level an owner needs to publish apps (0-3; without the field: 0).
     pub min_level: u8,
+    /// Teil 47 (docs/11 §22, ADR 0036): lowest level of a host with `web` that shows the apps it hosts to visitors
+    /// from the Internet (2 or 3; `None`: the field is absent - [`DEFAULT_PUBLIC_LEVEL`]).
+    pub public_level: Option<u8>,
 }
+
+/// Level from which a host with `web` shows the apps it hosts to visitors from the Internet when the manifest does not
+/// say (`apps.public_level`, ADR 0036).
+pub const DEFAULT_PUBLIC_LEVEL: u8 = 2;
 
 /// Rules of the watchers (docs/06 §11.3): optional manifest field `watch`, all times in seconds. Without the field
 /// the defaults ([`WatchRules::default`]) hold. The state checks `member_age_s`, `seal_s` and `seals_per_day`; the other
@@ -775,6 +782,13 @@ impl Manifest {
         self.apps.map_or(0, |apps| apps.min_level)
     }
 
+    /// Lowest level of a host with `web` that shows the apps it hosts to visitors from the Internet
+    /// (`apps.public_level`, default [`DEFAULT_PUBLIC_LEVEL`]; 3 = only website entrances, docs/11 §22).
+    #[must_use]
+    pub fn app_public_level(&self) -> u8 {
+        self.apps.and_then(|apps| apps.public_level).unwrap_or(DEFAULT_PUBLIC_LEVEL)
+    }
+
     /// Rules of the watchers (`watch`, or the defaults without the field).
     #[must_use]
     pub fn watch_rules(&self) -> WatchRules {
@@ -861,10 +875,18 @@ impl Body for Manifest {
             return Err(NetError::format("logs/witnesses: the net key can not be log operator or witness"));
         }
         let apps = if object.contains_key("apps") {
-            let apps = sub_object(object, "apps", &["min_level"])?;
+            let apps = self::object(object.get("apps").unwrap_or(&Value::Null), "apps")?;
+            fields(apps, &["min_level"], &["public_level"], "apps")?;
             let min_level =
                 u8::try_from(number(apps, "min_level", 0, 3)?).map_err(|_| NetError::format("apps.min_level"))?;
-            Some(AppRules { min_level })
+            let public_level = match apps.get("public_level") {
+                None => None,
+                Some(_) => Some(
+                    u8::try_from(number(apps, "public_level", 2, 3)?)
+                        .map_err(|_| NetError::format("apps.public_level"))?,
+                ),
+            };
+            Some(AppRules { min_level, public_level })
         } else {
             None
         };
@@ -961,6 +983,9 @@ impl Body for Manifest {
         });
         if let Some(apps) = self.apps {
             body["apps"] = json!({"min_level": apps.min_level});
+            if let Some(level) = apps.public_level {
+                body["apps"]["public_level"] = json!(level);
+            }
         }
         if let Some(watch) = self.watch {
             body["watch"] = watch.to_value();
@@ -1576,6 +1601,16 @@ mod tests {
         r(&with_apps, &["apps", "min_level"], Value::Null);
         r(&with_apps, &["apps", "max"], json!(1));
         r(&with_apps, &["apps"], json!(1));
+        // Teil 47: the optional `public_level` (2 or 3, default 2), kept exactly; older manifests stay as they were.
+        assert_eq!(Manifest::from_body(&with_apps)?.app_public_level(), 2, "without the field: 2");
+        assert_eq!(Manifest::from_body(&valid)?.app_public_level(), 2, "without apps: 2");
+        let mut strict = with_apps.clone();
+        strict["apps"]["public_level"] = json!(3);
+        assert_eq!(Manifest::from_body(&strict)?.app_public_level(), 3);
+        assert_eq!(Manifest::from_body(&strict)?.to_body()?, strict, "kept exactly");
+        for bad in [json!(1), json!(4), json!(0), json!("3"), json!(-2), json!(2.5)] {
+            r(&with_apps, &["apps", "public_level"], bad);
+        }
         // The optional `watch` field: exactly the eight fields, each within its bounds, renew below seal.
         let mut with_watch = valid.clone();
         with_watch["watch"] = WatchRules::default().to_value();

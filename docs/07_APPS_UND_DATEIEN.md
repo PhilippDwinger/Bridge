@@ -367,6 +367,9 @@ Owner-Knotens **„Neue Version“** (Version + 1, dieselben Hosts). Dahinter di
   Owner-Backup (docs/12 §10); IDs geprüft, doppelte zählen einmal. Mehr Hosts heißt: die Website ist auch erreichbar,
   wenn ein PC aus ist, der Bridge-Browser anderer PCs findet mehr Quellen, und `builtin:records` läuft auf jedem Host
   (Einträge über das Ereignis-Log, docs/13 §4).
+- *Teil 47* (docs/11 §22, ADR 0036): Ein Mithost ab Stufe 2 mit `web` zeigt die Website auch Besuchern aus dem
+  Internet (unter seiner Adresse; auf demselben PC weicht das Tor beim Link des Owner-Knotens auf ihn aus). „View“
+  nimmt einen laufenden Knoten dieses PCs, nicht fest den Owner-Knoten.
 
 ## 9. Grenzen und offene Punkte von Phase 4a
 - Kein `Range` und kein `If-None-Match` beim Ausliefern (der `ETag` ist da; Videos spielen, Springen geht noch nicht).

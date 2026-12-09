@@ -5,7 +5,7 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
@@ -27,6 +27,13 @@ type Body = BoxBody<Bytes, BoxError>;
 
 /// Most client addresses counted at once (beyond that new addresses wait for a free entry: `503`).
 const MAX_CLIENTS: usize = 100_000;
+
+/// How long a node that refused a connection is tried last when a website has other hosts (docs/11 §22): on Windows a
+/// refused connection takes about two seconds - without this, every file of a website would wait that long while one
+/// node of its network is off.
+const DOWN_FOR: Duration = Duration::from_secs(10);
+/// Most ports remembered as down (only ports of the route file come here).
+const MAX_DOWN: usize = 1024;
 
 /// CSP of the gate's own pages (no scripts, and an opaque origin of their own: nothing of the page is the node's).
 const PAGE_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox";
@@ -127,6 +134,8 @@ struct State {
     routes: SharedRoutes,
     limits: Limits,
     clients: Mutex<HashMap<IpAddr, usize>>,
+    /// Ports whose node refused a connection lately (see [`DOWN_FOR`]).
+    down: Mutex<HashMap<u16, Instant>>,
 }
 
 /// One request of one client address; frees its count when dropped.
@@ -148,6 +157,28 @@ impl Drop for Slot {
 }
 
 impl State {
+    /// Whether the node on `port` refused a connection within [`DOWN_FOR`].
+    fn is_down(&self, port: u16) -> bool {
+        let down = self.down.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        down.get(&port).is_some_and(|since| since.elapsed() < DOWN_FOR)
+    }
+
+    /// Remembers whether the node on `port` answered (bounded: old entries go first, at worst all).
+    fn mark(&self, port: u16, reached: bool) {
+        let mut down = self.down.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if reached {
+            down.remove(&port);
+            return;
+        }
+        if down.len() >= MAX_DOWN {
+            down.retain(|_, since| since.elapsed() < DOWN_FOR);
+            if down.len() >= MAX_DOWN {
+                down.clear();
+            }
+        }
+        down.insert(port, Instant::now());
+    }
+
     fn enter(self: &Arc<Self>, client: IpAddr) -> Option<Slot> {
         let mut clients = self.clients.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !clients.contains_key(&client) && clients.len() >= MAX_CLIENTS {
@@ -174,7 +205,8 @@ pub async fn serve_shared(
     limits: Limits,
     shutdown: impl Future<Output = ()>,
 ) {
-    let state = Arc::new(State { routes, limits, clients: Mutex::new(HashMap::new()) });
+    let state =
+        Arc::new(State { routes, limits, clients: Mutex::new(HashMap::new()), down: Mutex::new(HashMap::new()) });
     let connections = Arc::new(Semaphore::new(limits.max_connections));
     tokio::pin!(shutdown);
     loop {
@@ -235,7 +267,7 @@ async fn handle(request: Request<Incoming>, peer: SocketAddr, state: Arc<State>)
         Decision::NotFound => page(StatusCode::NOT_FOUND, t("gate.not_found"), t("gate.not_found_text")),
         Decision::Off => page(StatusCode::SERVICE_UNAVAILABLE, t("gate.off"), t("gate.off_text")),
         Decision::Bad => page(StatusCode::BAD_REQUEST, t("gate.invalid"), t("gate.invalid_address")),
-        Decision::Forward { port, target } => {
+        Decision::Forward { port, target, fallbacks } => {
             let too_large = request
                 .headers()
                 .get(CONTENT_LENGTH)
@@ -245,10 +277,10 @@ async fn handle(request: Request<Incoming>, peer: SocketAddr, state: Arc<State>)
             if too_large {
                 return page(StatusCode::PAYLOAD_TOO_LARGE, t("gate.too_large"), t("gate.too_large_text"));
             }
-            match forward(request, port, &target, client, &state.limits).await {
+            match forward(request, port, &fallbacks, &target, client, &state).await {
                 Ok(response) => response,
                 Err(error) => {
-                    tracing::debug!(%error, port, "forward");
+                    tracing::debug!(%error, port, ?fallbacks, %target, "forward");
                     page(StatusCode::BAD_GATEWAY, t("gate.down"), t("gate.down_text"))
                 }
             }
@@ -284,16 +316,41 @@ fn bucket(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// Connects to the node on `port` - or, if that fails, to the first of `fallbacks` that answers (docs/11 §22: other
+/// nodes of the network hosting this website); a node that refused lately is tried last. Returns the port reached.
+/// Nothing is sent before a connection stands, so no request ever goes out twice.
+async fn connect(port: u16, fallbacks: &[u16], state: &State) -> Result<(u16, TcpStream), BoxError> {
+    let mut order: Vec<u16> = std::iter::once(port).chain(fallbacks.iter().copied()).collect();
+    if !fallbacks.is_empty() && state.is_down(port) {
+        order.rotate_left(1);
+    }
+    let mut last: BoxError = "connect: no node".into();
+    for candidate in order {
+        let address = (IpAddr::from([127, 0, 0, 1]), candidate);
+        let attempt = tokio::time::timeout(state.limits.connect_timeout, TcpStream::connect(address)).await;
+        match attempt {
+            Ok(Ok(stream)) => {
+                state.mark(candidate, true);
+                return Ok((candidate, stream));
+            }
+            Ok(Err(error)) => last = error.into(),
+            Err(_) => last = "connect: timeout".into(),
+        }
+        state.mark(candidate, false);
+    }
+    Err(last)
+}
+
 async fn forward(
     request: Request<Incoming>,
     port: u16,
+    fallbacks: &[u16],
     target: &str,
     client: IpAddr,
-    limits: &Limits,
+    state: &State,
 ) -> Result<Response<Body>, BoxError> {
-    let stream = tokio::time::timeout(limits.connect_timeout, TcpStream::connect((IpAddr::from([127, 0, 0, 1]), port)))
-        .await
-        .map_err(|_| "connect: timeout")??;
+    let limits = &state.limits;
+    let (port, stream) = connect(port, fallbacks, state).await?;
     let _ = stream.set_nodelay(true);
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
     tokio::spawn(async move {
@@ -436,7 +493,12 @@ mod tests {
     #[test]
     fn slots_are_bounded_per_client_and_freed() {
         let limits = Limits { per_client: 2, ..Limits::default() };
-        let state = Arc::new(State { routes: SharedRoutes::default(), limits, clients: Mutex::new(HashMap::new()) });
+        let state = Arc::new(State {
+            routes: SharedRoutes::default(),
+            limits,
+            clients: Mutex::new(HashMap::new()),
+            down: Mutex::new(HashMap::new()),
+        });
         let ip = IpAddr::from([1, 2, 3, 4]);
         let first = state.enter(ip);
         let second = state.enter(ip);
@@ -447,5 +509,30 @@ mod tests {
         assert!(state.enter(ip).is_some(), "freed");
         drop(second);
         assert!(state.clients.lock().map(|c| c.len()).unwrap_or(9) <= 1);
+    }
+
+    /// The memory of refused ports is bounded and forgets after a while.
+    #[test]
+    fn down_ports_are_remembered_briefly_and_bounded() {
+        let state = State {
+            routes: SharedRoutes::default(),
+            limits: Limits::default(),
+            clients: Mutex::new(HashMap::new()),
+            down: Mutex::new(HashMap::new()),
+        };
+        assert!(!state.is_down(7401));
+        state.mark(7401, false);
+        assert!(state.is_down(7401));
+        state.mark(7401, true);
+        assert!(!state.is_down(7401), "answered again");
+        for port in 0..=u16::try_from(MAX_DOWN).unwrap_or(u16::MAX) {
+            state.mark(port, false);
+        }
+        let len = state.down.lock().map(|down| down.len()).unwrap_or(usize::MAX);
+        assert!(len <= MAX_DOWN, "{len}");
+        if let Some(old) = Instant::now().checked_sub(DOWN_FOR * 2) {
+            state.down.lock().map(|mut down| down.insert(9000, old)).ok();
+            assert!(!state.is_down(9000), "forgotten after DOWN_FOR");
+        }
     }
 }

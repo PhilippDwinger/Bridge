@@ -83,6 +83,10 @@ den Knoten-Ports dieses PCs auf `127.0.0.1`.
 - Antworten des Tors selbst: kleine HTML-Seiten auf Deutsch, `no-store`, CSP `default-src 'none'; style-src
   'unsafe-inline'`, `frame-ancestors 'none'`, `nosniff`, kein Referrer.
 - **Nie ein offener Proxy**: Ziele nur aus der Routen-Datei, nur `127.0.0.1`.
+- *Teil 47* – **Ausweichen auf die Hosts einer Website** (§22, ADR 0036): Eine Route darf `sites` tragen – die Websites,
+  die ihr Knoten hostet und Besuchern zeigen darf. Scheitert der Verbindungsaufbau zum Knoten einer Route, nimmt das
+  Tor für `/web/<name>/…` und `/app/<id>/…` eine andere Route desselben Netzes, deren `sites` genau diese Website
+  nennen, für `/login.js` eine mit irgendeiner Website. Sonst `502` wie bisher.
 
 ## 4. Knoten (Schritt 1)
 
@@ -348,6 +352,8 @@ Knoten ihn erreichen. Dafür braucht er eine eigene öffentliche Adresse – Web
   läuft auch an solchen Speicher-Knoten – Konten anlegen und anmelden lässt die Hülle aber nur an Website-Eingängen.
   Ein Mitglied, das seinen Knoten von Hand anders startet, umgeht das nur auf dem eigenen PC (er hat die Daten ja);
   das Netz zeigt seine Adresse erst, wenn der Owner sie siegelt.
+  *Teil 47* (§22): Ausnahme für **Mithosts** – ein Knoten ab Stufe `apps.public_level` (Standard 2) mit `web` zeigt die
+  Websites, in deren signierter Host-Liste er steht.
 - **Das Tor lädt seine Routen ohne Neustart**: BridgeControll schreibt die Routen-Datei ganz (umbenennen), das laufende
   Tor nimmt sie binnen einer halben Sekunde (laufende Anfragen behalten ihre Routen); eine kaputte Datei ändert nichts.
   Neu gestartet wird es nur, wenn es nicht läuft.
@@ -765,3 +771,64 @@ Geräte der Nutzer mit „Dieses Gerät umziehen“ mit. Ist er weg, hilft nur n
   Angriffe: Bestätigung für ein anderes Ziel, abgelaufen, zweimal, Ursprung kein Konten-Halter, Start an B selbst,
   Eintrag an einem Knoten, der nicht Anmelde-Knoten ist.
 - Katalog-Test (`move.*`), Sichtprüfung der Seiten im Browser.
+
+## 22. Mithosten: Die Website bleibt da, solange ein Host läuft (Teil 47, 09.12.2026, ADR 0036)
+Paddy (08.12.): zwei Knoten auf einem PC, Website auf dem Owner-Knoten, zweiter Knoten als Mithost, Owner-Knoten aus →
+die Website ging nicht. Nachgestellt: „View“ und der öffentliche Link hingen fest am Owner-Knoten, die eigene Adresse
+des Mithosts zeigte als Stufe-2-Knoten keine Websites (§13); nur der Bridge-Browser ging.
+
+### 22.1 Mithosts zeigen ihre Websites
+- Ein Knoten, der für Besucher aus dem Internet kein Website-Eingang ist (unter Stufe 3), zeigt ihnen trotzdem eine
+  Website, wenn **alles** gilt (`NetState::shows_hosted_apps` + Knoten):
+  - sein Siegel hat Stufe ≥ `apps.public_level` des Manifests (2 oder 3; ohne das Feld 2) und den Dienst `web`;
+  - er hostet die App und liefert die aktuelle Version aus, die ihn in ihrer **signierten Host-Liste** nennt;
+  - die üblichen Regeln: Inhaber ab Stufe 2, Netz ohne 18+, Name löst auf (Hülle), keine Sperre, kein Rückzug, keine
+    Sperrliste – geprüft bei jeder Anfrage, eine Sperre wirkt sofort.
+- Das gilt für die Hülle `/web/<name>/` (der Name muss auf eine solche App zeigen), `/app/<id>/…` (Dateien und
+  Server-Code) und `/login.js` (das Skript der Hülle, wenn der Knoten überhaupt so eine Website hat). `/` bleibt „No
+  websites here“, andere Websites (über den Leser) bleiben `404` – beides nur an Stufe-3-Knoten.
+- **Regel des Owners**: `apps.public_level` im Manifest (docs/06 §4). BridgeControll, Owner-Dashboard bei „Apps“:
+  „Co-hosts show the websites they host to visitors from the internet“ – an (ab Stufe 2, Standard) / aus (nur
+  Stufe 3). `POST /api/nodes/<owner>/apps-public {"on":bool}` – neue Manifest-Version, signiert vom Admin-Schlüssel
+  (Recht `rules`), wie der Meldeweg. Steht der Wert auf 2, bleibt das Feld weg (ältere Knoten lesen das Manifest
+  weiter).
+
+### 22.2 Das Tor weicht auf die Hosts aus
+- Routen-Datei: je Route optional `"sites":[{"app":"<app-id>","names":["<name>",…]},…]` – höchstens 256 Websites je
+  Route, je höchstens 8 Namen; App-ID und Namen nur `a-z 0-9 -` (1–64 Zeichen). BridgeControll schreibt sie für
+  jeden öffentlichen Knoten mit Websites an: die Apps, die er ausliefert (seine Datenbank), mit ihren gültigen Namen,
+  nur wenn der Knoten sie zeigen darf (Stufe 3 oder §22.1). Ändert sich etwas, schreibt BridgeControll die Datei im
+  nächsten Status-Takt neu (das Tor lädt sie ohne Neustart).
+- Ausweichen nur, wenn der **Verbindungsaufbau** zum Knoten der Route scheitert (Knoten aus): für `/web/<name>/…` zu
+  Routen desselben Netzes (`<netz>` und `<netz>/<knoten>`), Websites an, deren `sites` den Namen nennen; für
+  `/app/<id>/…` die die App nennen; für `/login.js` jede mit `sites`. In der Reihenfolge der Datei, höchstens 8
+  Versuche. Nie für `/`, `/v4/…`, `bridge3/…`, nie bei Not-Aus der gewählten Route.
+- Ein Knoten, der eine Verbindung verweigert hat, kommt **10 s** lang als letzter dran, wenn die Website andere Hosts
+  hat (unter Windows dauert eine Verweigerung rund 2 s – sonst wartete jede Datei so lange). Höchstens 1.024 gemerkte
+  Ports. Das Protokoll geht weiter sofort zu seinem Knoten.
+- Ist die Datenbank eines Knotens gerade belegt, bleibt die Routen-Datei, wie sie ist (keine Runde ohne seine
+  Websites); der nächste Takt versucht es wieder.
+- Der Pfad bleibt derselbe (alle Knoten haben dieselben Pfade); die Hülle verlinkt relativ (`../../app/<id>/`), jede
+  Anfrage weicht für sich aus.
+
+### 22.3 „View“ und Bridge-Browser
+- „View“ (Owner-Dashboard): der Leser des Owner-Knotens, wenn er läuft; sonst eines laufenden Knotens dieses PCs im
+  selben Netz, der die Website ausliefert; sonst irgendeines laufenden mit Leser. Läuft keiner, gibt es keinen Link.
+- Der Bridge-Browser nahm schon vorher einen laufenden Knoten (docs/08 §12).
+
+### 22.4 Was nicht geht (echter Grund)
+Eine öffentliche Adresse gehört einem Gerät (Tailscale Funnel). Ist ein PC ganz aus, geht sein Link nicht; die Website
+bleibt über die Adressen der anderen Hosts und den Bridge-Browser erreichbar. Auf einem PC läuft das Tor weiter, auch
+wenn der Owner-Knoten aus ist – dort geht sogar sein Link weiter. Ein Link für jeden Ausfall braucht einen
+Dauer-Eingang (Oracle, Teil 48) oder eine eigene Domain.
+
+### 22.5 Abnahme
+- e2e (BridgeControll, echte Knoten, Tor, Tailscale-Attrappe): Owner + Mithost (Stufe 2, `web`) auf einem PC, beide
+  öffentlich, Owner-Knoten aus → „View“, öffentlicher Link, Adresse des Mithosts und Bridge-Browser liefern die
+  Website; Startseite des Mithosts bleibt „No websites“; eine fremde Website über den Mithost `404`; Sperre wirkt
+  sofort; Regel auf „nur Stufe 3“ → Mithost zeigt nichts mehr.
+- Knoten: Hülle/App/`login.js` am Stufe-2-Host nur für eigene Websites; Angriffe (fremde App, nicht ausgeliefert,
+  Stufe 1, ohne `web`, Regel 3, Inhaber unter Stufe 2, gesperrt).
+- Tor: Ausweichen nur bei Verbindungsfehler, nur gleiches Netz, nur passende `sites`, nie `/`, `/v4/`, `bridge3`,
+  Not-Aus; kaputte `sites` in der Datei abgelehnt.
+

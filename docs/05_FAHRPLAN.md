@@ -341,6 +341,15 @@ Grove-Tools).
 - **Abnahme**: Standard, Bridge Signature und Grove sehen völlig verschieden aus, alle Funktionen gehen in allen dreien
   (UI-Rauchtest); jedes Angriffs-Paket aus docs/14 §13 wird abgelehnt oder bleibt wirkungslos; die System-Bestätigung
   erscheint auch bei falsch beschrifteten Knöpfen; jeder Notausgang führt einzeln zurück zum Standard.
+- **Pausiert seit 09.12.2026** (Paddy): Teil 47 kommt vor. Stand: Etappen 1, 2, 5 (Signature Teil 1) und 6 fertig.
+
+## Teil 47 – Mithosten und Websites von Mitgliedern (Paddy 09.12.2026, vor Oracle und `RELEASE_KEYS` = Teil 48)
+1. **Mithosten**: Solange ein Host läuft, ist die Website erreichbar – „View“ über einen laufenden Knoten, Mithosts
+   ab Stufe 2 mit `web` zeigen ihre Websites (Regel `apps.public_level`), das Tor weicht auf die Hosts aus
+   (docs/11 §22, ADR 0036).
+2. **Jeder Knoten** lädt eigene Websites/Apps hoch, wählt Mithosts und fragt andere Knoten an (Annehmen, Ablehnen,
+   Austreten in BridgeControll); Mitglieder veröffentlichen im Netz ab Stufe 1, öffentlich ab Stufe 2; ohne Rückfrage
+   hosten nur eigene Knoten (Spezifikation folgt mit Ziel 2).
 
 ## Nebenher
 - Bridge 3 läuft weiter (Branch `bridge-3`), bekommt nur noch Fehlerbehebungen.

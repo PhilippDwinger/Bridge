@@ -18,6 +18,7 @@
     "nodes/*/public",
     "nodes/*/public-web",
     "nodes/*/public-off",
+    "nodes/*/apps-public",
     "restore"
   ],
   "safe": [

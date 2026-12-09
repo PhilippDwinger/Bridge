@@ -6,7 +6,9 @@
 //! - **The gate** runs as its own supervised process (`bridgecontroll gate`, id [`GATE_ID`]) with the routes this app
 //!   writes (`gate/routes.json`, owner-only): one route per public node (`key` → its port, `web`) - `<network>` for the
 //!   first node of a network on this PC, `<network>/<node>` for each further one (§19.4). Any change writes the file;
-//!   without public nodes the gate is stopped.
+//!   without public nodes the gate is stopped. Teil 47 (§22): each route also names the websites its node serves and
+//!   may show (`sites`) - where the gate turns when another node of the network is down; the status rounds keep
+//!   them current ([`refresh_routes`]).
 //! - **Tailscale**: only `tailscale status --json` (the PC's name, whether Funnel is allowed), `tailscale serve status
 //!   --json` (which Funnel port can take `/bridge4`, §19.1) and `tailscale funnel` for exactly `/bridge4` on the chosen
 //!   port - set when the first node goes public, removed when the last one stops (only if this app set it). Never
@@ -27,8 +29,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bridge_core::{Id, KeyCard};
+use bridge_gate::route::{MAX_SITE_NAMES, MAX_SITES};
 use bridge_gate::route::{valid_key, valid_net_key};
-use bridge_gate::{Bridge3Route, Route, Routes};
+use bridge_gate::{Bridge3Route, Route, Routes, Site};
 use bridge_net::{AdultPolicy, Service, Services};
 use bridge_node::admin::AdminClient;
 use serde_json::{Map, Value, json};
@@ -532,9 +535,98 @@ pub fn routes_of(config: &AppConfig) -> Vec<Route> {
                 .filter(|server| server.node == node.id)
                 .map(|server| Bridge3Route { id: server.id.clone(), port: server.port })
                 .collect();
-            Some(Route { key: key.clone(), port: node.listen_port, web: node.public_web, bridge3 })
+            Some(Route { key: key.clone(), port: node.listen_port, web: node.public_web, bridge3, sites: Vec::new() })
         })
         .collect()
+}
+
+/// The websites a public node serves and may show to visitors from the Internet (docs/11 §22): every app it serves
+/// now with its names - if it is a website entrance (level 3) or shows the apps it hosts (`shows_hosted_apps`), and
+/// its websites are on. Read from its own database and this PC's view of the network. `None`: its database could not
+/// be read right now (busy) - then the routes stay as they are rather than lose the node's websites for a round.
+async fn sites_of(app: &App, entry: &NodeEntry) -> Option<Vec<Site>> {
+    if !entry.public_web {
+        return Some(Vec::new());
+    }
+    let now = now_ms();
+    let shows = {
+        let cache = app.poller.cache(&entry.id);
+        let cache = cache.read().await;
+        let (Some(view), Some(info)) = (&cache.net, &cache.info) else { return Some(Vec::new()) };
+        let (state, me) = (&view.state, info.card.id());
+        state.level(me, now).is_some_and(|level| level >= 3) || bridge_net::shows_hosted_apps(state, me, now)
+    };
+    if !shows {
+        return Some(Vec::new());
+    }
+    // Its database without holding the view (a blocking read).
+    let dir = app.node_dir(entry);
+    let hosted = match tokio::task::spawn_blocking(move || bridge_node::admin::hosted_apps(&dir, MAX_SITES)).await {
+        Ok(Ok(hosted)) => hosted,
+        Ok(Err(error)) => {
+            tracing::debug!(node = %entry.id, %error, "websites of the node not readable now");
+            return None;
+        }
+        Err(_) => return None,
+    };
+    let serving: Vec<Id> =
+        hosted.into_iter().filter(|hosted| hosted.state == "serving").map(|hosted| hosted.app).collect();
+    let cache = app.poller.cache(&entry.id);
+    let cache = cache.read().await;
+    let Some(view) = &cache.net else { return Some(Vec::new()) };
+    let sites = serving
+        .iter()
+        .map(|id| Site {
+            app: id.as_str().to_owned(),
+            names: view
+                .state
+                .names_for(id, now)
+                .iter()
+                .map(|resolved| resolved.info.name.name.clone())
+                .take(MAX_SITE_NAMES)
+                .collect(),
+        })
+        .collect();
+    Some(sites)
+}
+
+/// The gate's routes as they are now: [`routes_of`] with the websites of each node ([`sites_of`]). `None`: a node's
+/// websites could not be read right now.
+pub async fn routes_now(app: &App) -> Option<Vec<Route>> {
+    let (mut routes, nodes) = {
+        let config = app.config.lock().await;
+        (routes_of(&config), config.nodes.clone())
+    };
+    for route in &mut routes {
+        if let Some(entry) = nodes.iter().find(|node| node.public_key.as_deref() == Some(route.key.as_str())) {
+            route.sites = sites_of(app, entry).await?;
+        }
+    }
+    Some(routes)
+}
+
+/// Rewrites the route file when the websites of the public nodes changed (docs/11 §22) - the running gate takes it
+/// by itself. Nothing else: starting and stopping the gate stays with [`apply_gate`].
+pub async fn refresh_routes(app: &App) {
+    if !matches!(app.supervisor.status(GATE_ID).state, RunState::Running | RunState::Waiting) {
+        return;
+    }
+    // A database busy right now: the file stays as it is (the next round tries again).
+    let Some(routes) = routes_now(app).await else { return };
+    if routes.is_empty() {
+        return;
+    }
+    let routes = match Routes::new(routes) {
+        Ok(routes) => routes,
+        Err(error) => return tracing::warn!(%error, "gate routes"),
+    };
+    let (file, json) = (routes_file(app), routes.to_json());
+    if std::fs::read(&file).ok().as_deref() == Some(json.as_bytes()) {
+        return;
+    }
+    if let Err(error) = config::write_private(&file, json.as_bytes()) {
+        tracing::warn!(%error, "gate routes");
+    }
 }
 
 /// The gate's route file.
@@ -545,9 +637,11 @@ pub fn routes_file(app: &App) -> PathBuf {
 
 /// Writes the routes and (re)starts the gate - or stops it when no node is public.
 pub async fn apply_gate(app: &App) -> Result<(), String> {
-    let (routes, gate_port) = {
-        let config = app.config.lock().await;
-        (routes_of(&config), config.public.gate_port)
+    let gate_port = app.config.lock().await.public.gate_port;
+    // Without the websites if a database is busy right now - the status rounds add them ([`refresh_routes`]).
+    let routes = match routes_now(app).await {
+        Some(routes) => routes,
+        None => routes_of(&*app.config.lock().await),
     };
     let Some(gate_port) = gate_port.filter(|_| !routes.is_empty()) else {
         app.supervisor.stop(GATE_ID).await;
@@ -902,6 +996,7 @@ async fn make_login_node(app: &App, entry: &NodeEntry, node: Id) -> Result<Value
 
 /// After each status round: a public network that allows 18+ now gets its websites switched off (docs/11 §5).
 pub async fn housekeeping(app: &App) {
+    refresh_routes(app).await;
     let public: Vec<NodeEntry> = app
         .config
         .lock()
@@ -1212,8 +1307,8 @@ mod tests {
         assert_eq!(
             routes,
             vec![
-                Route { key: "testnetz".into(), port: 7401, web: false, bridge3: Vec::new() },
-                Route { key: "testnetz/laptop".into(), port: 7402, web: false, bridge3: Vec::new() },
+                Route { key: "testnetz".into(), port: 7401, web: false, bridge3: Vec::new(), sites: Vec::new() },
+                Route { key: "testnetz/laptop".into(), port: 7402, web: false, bridge3: Vec::new(), sites: Vec::new() },
             ]
         );
         assert_eq!(node_view(&config.nodes[0])["web"], json!(false));

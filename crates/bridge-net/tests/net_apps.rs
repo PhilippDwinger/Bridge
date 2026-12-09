@@ -7,6 +7,7 @@ mod common;
 use bridge_core::{AppFile, AppManifest, FileType, HashList, Identity, Role, Statement};
 use bridge_net::{
     AppRules, Ban, Body, JoinMode, Kind, Member, NetError, NetResult, Seal, Service, Services, check_app, is_web_host,
+    shows_hosted_apps,
 };
 use common::{DAY, MIN, Net, T0, identity, node_card};
 
@@ -21,7 +22,7 @@ struct Apps {
 /// A network with a member (owner), a web host (level 1, `web`) and a gateway without `web`.
 fn setup(min_level: Option<u8>) -> NetResult<Apps> {
     let mut net = Net::with(JoinMode::Open, |manifest| {
-        manifest.apps = min_level.map(|min_level| AppRules { min_level });
+        manifest.apps = min_level.map(|min_level| AppRules { min_level, public_level: None });
     })?;
     net.seal_owner(T0 + MIN)?;
     let owner = identity(40);
@@ -204,5 +205,52 @@ fn a_deleted_app_is_gone_with_its_names() -> NetResult<()> {
     // A year later the deletion ends - every version from before has expired by then.
     assert!(!apps.net.state.is_retired(apps.app.id(), T0 + 15 * MIN + 367 * DAY));
     let _ = Kind::Retire;
+    Ok(())
+}
+
+/// A seal for `who` by the master key at `at`.
+fn seal(net: &mut Net, who: &Identity, level: u8, services: &[Service], at: i64) -> NetResult<()> {
+    let seal = Seal {
+        subject: who.id().clone(),
+        level,
+        services: Services::of(services),
+        card: Some(node_card(who, "https://host.example")?),
+    };
+    let statement = net.sign(&seal, &net.master, at)?;
+    net.accept(&statement)
+}
+
+/// Teil 47 (docs/11 §22, ADR 0036): which hosts show the apps they host to visitors from the Internet - a seal of at
+/// least `apps.public_level` (default 2) with `web`; level 1, a seal without `web` or the rule "only level 3" do not.
+#[test]
+fn hosts_that_show_their_apps_to_the_internet() -> NetResult<()> {
+    for (rule, two_shows) in [(None, true), (Some(2), true), (Some(3), false)] {
+        let mut net = Net::with(JoinMode::Open, |manifest| {
+            manifest.apps = rule.map(|level| AppRules { min_level: 0, public_level: Some(level) });
+        })?;
+        net.seal_owner(T0 + MIN)?;
+        assert_eq!(net.state.manifest().app_public_level(), rule.unwrap_or(2));
+        let (one, two, three, no_web) = (identity(50), identity(51), identity(52), identity(53));
+        seal(&mut net, &one, 1, &[Service::Web], T0 + 2 * MIN)?;
+        seal(&mut net, &two, 2, &[Service::Web, Service::Gateway], T0 + 3 * MIN)?;
+        seal(&mut net, &three, 3, &[Service::Web], T0 + 4 * MIN)?;
+        seal(&mut net, &no_web, 3, &[Service::Gateway], T0 + 5 * MIN)?;
+        let state = &net.state;
+        assert!(!shows_hosted_apps(state, one.id(), NOW), "level 1 never ({rule:?})");
+        assert_eq!(shows_hosted_apps(state, two.id(), NOW), two_shows, "level 2 ({rule:?})");
+        assert!(shows_hosted_apps(state, three.id(), NOW), "level 3 with web always ({rule:?})");
+        assert!(!shows_hosted_apps(state, no_web.id(), NOW), "without web it hosts nothing ({rule:?})");
+        assert!(!shows_hosted_apps(state, identity(54).id(), NOW), "no seal ({rule:?})");
+    }
+    // Attack: a banned host shows nothing (its seals do not count any more).
+    let mut net = Net::with(JoinMode::Open, |_| {})?;
+    net.seal_owner(T0 + MIN)?;
+    let host = identity(55);
+    seal(&mut net, &host, 2, &[Service::Web], T0 + 2 * MIN)?;
+    assert!(shows_hosted_apps(&net.state, host.id(), NOW));
+    let ban = Ban { subject: host.id().clone(), reason: "test".into() };
+    let statement = net.sign(&ban, &net.master, T0 + 3 * MIN)?;
+    net.accept(&statement)?;
+    assert!(!shows_hosted_apps(&net.state, host.id(), NOW), "banned");
     Ok(())
 }

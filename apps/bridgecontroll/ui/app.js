@@ -1585,6 +1585,7 @@
               h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', onclick: () => siteDialog(id, data, null) }, icon('plus'), t('site.upload')),
               h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', onclick: (event) => templateChooser(id, data, event.currentTarget) }, icon('plus'), t('template.title')))),
           h('div', { class: 'bc-list' }, appRows),
+          cohostRow(net, id),
           bridge3Section(data, id),
           reportsSection(data, id),
           namesSection(data, id)),
@@ -2501,6 +2502,20 @@
         toast('ok', t('names.revoked'), n.address);
         refresh();
       } });
+  }
+
+  // Co-hosts show the websites they host to visitors from the internet (docs/11 §22): the network rule, switched by
+  // the owner through the system layer's confirmation.
+  function cohostRow(net, ownerId) {
+    const on = net.cohosts_public !== false;
+    const path = '/api/nodes/' + ownerId + '/apps-public';
+    const change = (want) => SYS.confirm({
+      title: want ? sys('cohost.on_title') : sys('cohost.off_title'), text: want ? sys('cohost.on_text') : sys('cohost.off_text'),
+      ok: want ? sys('cohost.on_button') : sys('cohost.off_button'), danger: !want, path,
+      run: (pass) => api('POST', path, { on: want }, pass).then(() => { toast('ok', want ? t('cohost.on_done') : t('cohost.off_done')); refresh(); }) });
+    return h('div', { class: 'bc-row bc-list-after', 'data-cohosts': on ? 'on' : 'off' },
+      h('span', { class: 'bc-muted', text: on ? t('cohost.state_on') : t('cohost.state_off') }),
+      h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: on ? t('cohost.off_button') : t('cohost.on_button'), onclick: () => change(!on) }));
   }
 
   function contactDialog(ownerId, current) {

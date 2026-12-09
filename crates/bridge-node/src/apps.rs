@@ -1382,7 +1382,7 @@ impl Node {
             self.inner.apps.wake(); // the loop stops it for good
             return Err(not_found());
         }
-        if !self.public_visible(request, &version.manifest.owner, now) {
+        if !self.hosted_visible(request, &version.manifest, now) {
             return Err(not_found());
         }
         if api {

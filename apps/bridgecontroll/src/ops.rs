@@ -1212,6 +1212,8 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
     let now = now_ms();
     let dir = app.node_dir(&entry);
     let locals = local_nodes(app).await;
+    // Before the owner node's view is held (this reads every node's view).
+    let readers = crate::browser::usable_readers(app).await;
     let search = query_value(query, "q").to_lowercase();
     let cache = app.poller.cache(id);
     let cache = cache.read().await;
@@ -1333,8 +1335,37 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
         .map(|ban| json!({"id": ban.subject.as_str(), "exp": ban.exp}))
         .collect();
 
-    // Apps hosted by the owner node (with where this PC's browsers see them), the watcher's status.
-    let reader = crate::browser::reader_origin(&entry);
+    // Apps hosted by the owner node (with where this PC's browsers see them), the watcher's status. "View" (docs/11
+    // §22): the owner node's reader while it runs, else a running node of this PC in the network that serves the
+    // website, else any running one - never a node that is off.
+    let owner_reads = readers.iter().any(|(_, local)| local.id == entry.id);
+    let reader = if owner_reads { crate::browser::reader_origin(&entry) } else { None };
+    let mut others: Vec<(String, BTreeSet<Id>)> = Vec::new();
+    if !owner_reads {
+        for (_, local) in readers.iter().filter(|(net, local)| net == &view.net && local.id != entry.id) {
+            let Some(origin) = crate::browser::reader_origin(local) else { continue };
+            let local_dir = app.node_dir(local);
+            let serving: BTreeSet<Id> =
+                tokio::task::spawn_blocking(move || admin::hosted_apps(&local_dir, 1000).unwrap_or_default())
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|hosted| hosted.state == "serving")
+                    .map(|hosted| hosted.app)
+                    .collect();
+            others.push((origin, serving));
+        }
+    }
+    let view_of = |app_id: &Id| -> Option<String> {
+        let origin = reader.clone().or_else(|| {
+            others
+                .iter()
+                .find(|(_, serving)| serving.contains(app_id))
+                .or_else(|| others.first())
+                .map(|(origin, _)| origin.clone())
+        })?;
+        Some(format!("{origin}/app/{app_id}/"))
+    };
     let apps_dir = dir.clone();
     let apps = tokio::task::spawn_blocking(move || admin::hosted_apps(&apps_dir, 100))
         .await
@@ -1369,7 +1400,7 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
                 "owner": hosted.owner.as_str(),
                 "state": hosted.state,
                 "banned": state.is_banned(&hosted.app, now),
-                "view": reader.as_ref().map(|origin| format!("{origin}/app/{}/", hosted.app)),
+                "view": view_of(&hosted.app),
             })
         })
         .collect();
@@ -1418,6 +1449,7 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
         "gateways": state.gateways(now).len(),
         "short": manifest.short,
         "contact": manifest.contact,
+        "cohosts_public": manifest.app_public_level() == bridge_net::DEFAULT_PUBLIC_LEVEL,
         "adult": manifest.adult_policy().as_str(),
         "join_mode": manifest.join.mode.as_str(),
     });

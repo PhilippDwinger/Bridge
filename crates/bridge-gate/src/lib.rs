@@ -19,7 +19,7 @@ pub mod route;
 mod texts;
 
 pub use proxy::{Limits, SharedRoutes, serve, serve_shared};
-pub use route::{Bridge3Route, Decision, Route, Routes, decide};
+pub use route::{Bridge3Route, Decision, Route, Routes, Site, decide};
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -80,7 +80,8 @@ pub async fn run(arguments: &[String], shutdown: impl std::future::Future<Output
             }
             match Routes::parse(&now) {
                 Ok(routes) => {
-                    tracing::info!(routes = routes.all().len(), "Gate: routes reloaded");
+                    let sites: usize = routes.all().iter().map(|route| route.sites.len()).sum();
+                    tracing::info!(routes = routes.all().len(), sites, "Gate: routes reloaded");
                     watched.set(routes);
                 }
                 Err(error) => tracing::warn!(%error, "Gate: routes file not readable - the old routes stay"),
