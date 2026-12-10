@@ -239,7 +239,6 @@ pub async fn revoke(data: &Path, name: &str, reason: &str, node_url: Option<&str
 
 #[cfg(test)]
 mod tests {
-    use bridge_net::{Seal, Services};
     use bridge_tests::apps::{app_folder, served};
     use bridge_tests::net::{TestNet, eventually};
 
@@ -263,9 +262,10 @@ mod tests {
         Request { name, target, description: "Test", tags: vec!["laden".into()], category: Category::General, days: 30 }
     }
 
-    /// The commands end to end in the owner node's folder: a level-0 owner is refused for its level; sealed at
-    /// level 1 it names its app; a confusable is refused; the node names itself with a reserved word (level 3); list
-    /// and revoke (as owner key and as node).
+    /// The commands end to end in the owner node's folder: the owner node names the owner key as its keeper (docs/07
+    /// §11.1), so it has level 2 without a seal of its own and names its app; a confusable is refused; the node names
+    /// itself with a reserved word (level 3); list and revoke (as owner key and as node). The refusal for a level too
+    /// low: `only_the_level_refusal_is_one` and `bridge-net` (`net_names`).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn register_list_and_revoke() -> Result<(), String> {
         let net = TestNet::create(bridge_net::JoinMode::Invite).await?;
@@ -277,13 +277,14 @@ mod tests {
         let app = apps::create(&data, "Laden")?;
         apps::publish(&data, &app, folder.path(), Vec::new(), None, None, url).await?;
         served(&format!("{}/app/{app}/", net.owner.url), b"<!doctype html><h1>Hallo Bridge-App</h1>").await?;
-        let refused = register(&data, request("shop", Target::App(app.clone())), url).await;
-        assert!(refused.as_ref().err().is_some_and(|error| is_level_refusal(error)), "{:?}", refused.as_ref().err());
-        let owner = apps::owner(&data)?;
-        let seal = Seal { subject: owner.id().clone(), level: 1, services: Services::NONE, card: None };
-        net.admin.submit(&net.admin.sign(&seal, YEAR_MS)?).await?;
-        let done = eventually("level 1", || register(&data, request("shop", Target::App(app.clone())), url)).await?;
+        // Until the keeper entry is in, the name is refused for the level (and tried again).
+        let done =
+            eventually("keeper entry", || register(&data, request("shop", Target::App(app.clone())), url)).await?;
         assert_eq!(done.address, "shop.testnetz");
+        let owner = apps::owner(&data)?;
+        let (_, state) = net.admin.load_state().await?;
+        assert_eq!(state.keeper_of(&net.owner.id(), now()).map(|(keeper, _)| keeper), Some(owner.id().clone()));
+        assert_eq!(state.level(owner.id(), now()), Some(2), "the level of its node, at most 2");
         let confusable = register(&data, request("sh0p", Target::Member), url).await;
         assert!(confusable.as_ref().err().is_some_and(|error| error.contains("similar")), "{:?}", confusable.err());
         let reserved = register(&data, request("support", Target::Node), url).await?;
