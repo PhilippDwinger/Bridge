@@ -13,9 +13,13 @@ async fn first_start_makes_the_entry_and_the_button_renews_it() -> TestResult {
     let app = start_with(|options| options.menu_dir = Some(place.clone())).await?;
     let entry = place.join(if cfg!(windows) { "BridgeControll.lnk" } else { "bridgecontroll.desktop" });
     if !cfg!(windows) {
-        wait_for(20, "entry made at the first start", || async { Ok(entry.is_file().then_some(())) }).await?;
-        let (_, overview) = app.get("/api/overview").await?;
-        assert_eq!(overview["startmenu"], json!({"supported": true, "exists": true}));
+        // Two files are written one after the other: wait until the overview sees both (not only the first file).
+        let shown = wait_for(20, "entry made at the first start", || async {
+            let (_, overview) = app.get("/api/overview").await?;
+            Ok((entry.is_file() && overview["startmenu"]["exists"] == true).then_some(overview))
+        })
+        .await?;
+        assert_eq!(shown["startmenu"], json!({"supported": true, "exists": true}));
         std::fs::remove_file(&entry).map_err(|e| e.to_string())?;
         let done = app.ok("/api/startmenu", &json!({})).await?;
         assert_eq!(done, json!({"ok": true, "renamed_old": false}));
