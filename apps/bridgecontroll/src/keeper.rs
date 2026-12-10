@@ -19,14 +19,19 @@ const MAX_FOLDERS: usize = 256;
 /// Longest join link file read.
 const MAX_LINK_BYTES: u64 = 8 * 1024;
 
-/// The network of a node folder: from its admin key (owner node) or its join link (a member's node).
+/// The network of a node folder: from its admin key (owner node), its join link (a member's node before it joined),
+/// else from its database (a member's node that joined: BridgeControll drops the link then, it may hold a code).
 fn net_of(dir: &Path) -> Option<Id> {
     if dir.join(ADMIN_KEY_FILE).exists() {
         return AdminClient::load(dir, None).ok().map(|admin| admin.net().clone());
     }
     let mut text = String::new();
-    std::fs::File::open(dir.join(JOIN_LINK_FILE)).ok()?.take(MAX_LINK_BYTES).read_to_string(&mut text).ok()?;
-    JoinLink::parse(text.trim()).ok().map(|link| link.net)
+    let linked = std::fs::File::open(dir.join(JOIN_LINK_FILE))
+        .ok()
+        .and_then(|file| file.take(MAX_LINK_BYTES).read_to_string(&mut text).ok())
+        .and_then(|_| JoinLink::parse(text.trim()).ok())
+        .map(|link| link.net);
+    linked.or_else(|| bridge_node::admin::stored_net(dir).ok().flatten())
 }
 
 /// When a node folder was made: its node key file's creation (or change) time.

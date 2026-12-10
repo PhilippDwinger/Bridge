@@ -456,7 +456,8 @@ Rückfrage hosten nur die eigenen Knoten. Gebaut in drei Schritten: **2a** Betre
 - **Ein Mitglieds-Schlüssel je Netz und PC**: BridgeControll legt vor dem Start eines Knotens `owner-key.json` in seinen
   Ordner, falls dort keiner liegt – den des Owner-Knotens dieses Netzes auf diesem PC, sonst den des ältesten Knotens
   dieses Netzes hier, sonst einen neuen. Ein vorhandener Schlüssel wird nie ersetzt. So hosten alle Knoten eines PCs in
-  einem Netz die Websites derselben Person.
+  einem Netz die Websites derselben Person. Das Netz eines Ordners erkennt BridgeControll am Admin-Schlüssel, am
+  Beitrittslink oder – bei längst beigetretenen Knoten, deren Link schon gelöscht ist – an der Datenbank des Knotens.
 
 ### 11.2 Hochladen beim eigenen Knoten
 - Anmelden geht sonst nur an Empfängern (06 §8). Neu: Ein Knoten nimmt die Anmeldung **seines eigenen Betreibers**

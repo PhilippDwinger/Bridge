@@ -260,6 +260,14 @@ async fn a_member_on_another_pc_publishes_at_its_own_node() -> TestResult {
     let keys = bridge_node_cli::apps::list(&member_dir, 10)?;
     assert_eq!(keys.iter().map(|(id, _)| id.as_str().to_owned()).collect::<Vec<_>>(), vec![book_id]);
 
+    // A node that joined before member keys existed (its join link is long gone - it may hold a code): the restart
+    // puts a member key into its folder - the network comes from the node's database.
+    away.ok(&format!("/api/nodes/{member}/stop"), &json!({})).await?;
+    std::fs::remove_file(member_dir.join("owner-key.json")).map_err(|e| e.to_string())?;
+    away.ok(&format!("/api/nodes/{member}/start"), &json!({})).await?;
+    assert!(!member_dir.join("join-link.txt").exists(), "no join link any more");
+    assert!(member_dir.join("owner-key.json").exists(), "the member key, again from the start");
+
     away.shutdown().await;
     home.shutdown().await;
     Ok(())

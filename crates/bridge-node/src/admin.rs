@@ -1088,6 +1088,14 @@ pub fn known_cards(data_dir: &Path, ids: &[Id]) -> Result<Vec<KeyCard>, String> 
     Ok(cards)
 }
 
+/// The network the node in `data_dir` belongs to, as stored in its database (`None`: no network yet) - also for a
+/// member's node whose join link is long gone (BridgeControll drops it once the node holds the log). Read while the
+/// node runs or not; creates nothing.
+pub fn stored_net(data_dir: &Path) -> Result<Option<Id>, String> {
+    let store = open_existing(data_dir)?;
+    Ok(crate::network::stored_membership(&store)?.map(|stored| stored.net))
+}
+
 /// The database of an existing node folder (refused when key or database are missing - nothing is created).
 fn open_existing(data_dir: &Path) -> Result<Store, String> {
     let (key, db) = (data_dir.join(keyfile::KEY_FILE), data_dir.join(DB_FILE));
@@ -1223,6 +1231,19 @@ pub fn parse_ids(text: &str) -> Result<Vec<Id>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stored_network_of_a_node_folder() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        assert!(stored_net(dir.path()).is_err(), "no node folder");
+        keyfile::load_or_create(dir.path())?;
+        let store = Store::open(&dir.path().join(DB_FILE)).map_err(|e| e.to_string())?;
+        assert_eq!(stored_net(dir.path())?, None, "no network yet");
+        let net = Id::of_sign_key(&[7; 32]);
+        crate::network::store_membership(&store, &net, &[], None, None)?;
+        assert_eq!(stored_net(dir.path())?, Some(net));
+        Ok(())
+    }
 
     /// The messages come from the node's catalog (ADR 0034) - and what a user typed stays what it is: a value that
     /// looks like a placeholder is never filled (attack: `{dir}` in an ID list).
