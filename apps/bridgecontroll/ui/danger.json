@@ -19,6 +19,7 @@
     "nodes/*/public-web",
     "nodes/*/public-off",
     "nodes/*/apps-public",
+    "nodes/*/apps-min-level",
     "restore"
   ],
   "safe": [

@@ -81,6 +81,9 @@ pub struct NetOptions {
     pub contact: Option<String>,
     /// 18+ allowed (`false`: forbidden, the default).
     pub adult: bool,
+    /// The level members need to publish websites (`apps.min_level`, docs/06 §4; `None`: no rule, i.e. 0).
+    /// BridgeControll gives new networks 1 (docs/07 §11.3).
+    pub apps_min_level: Option<u8>,
 }
 
 /// A short name from a network name: lower-case ASCII letters and digits, everything else one `-`, at most 24
@@ -180,6 +183,9 @@ pub fn create_network_with_options(
         manifest.contact = Some(contact.clone());
     }
     manifest.adult = Some(if options.adult { AdultPolicy::Allowed } else { AdultPolicy::Forbidden });
+    if let Some(min_level) = options.apps_min_level {
+        manifest.apps = Some(bridge_net::AppRules { min_level, public_level: None });
+    }
     manifest.to_body().map_err(|e| fill("admin.manifest_invalid", &[("error", &e.to_string())]))?;
     let admin = Identity::generate(&mut OsRng);
     let delegation = Delegation {
@@ -319,17 +325,28 @@ impl AdminClient {
     /// The log of `net` at `url` - checked (entry 0 = genesis of `net`) and replayed - without any key: reading the
     /// log needs none (docs/12 §10.4: a new PC with only the 24 words).
     pub async fn load_state_from(url: &str, net: &Id) -> Result<(Log, NetState), String> {
+        Self::reader(url, net, net)?.load_state().await
+    }
+
+    /// A client that signs with `identity` - no admin key: for the requests a member may make at a node, e.g.
+    /// moderating the entries of its own app (docs/07 §11.4). Everything that needs an admin is refused.
+    pub fn signer(identity: Identity, url: &str, net: &Id, node: &Id) -> Result<Self, String> {
+        Ok(Self { identity, ..Self::reader(url, net, node)? })
+    }
+
+    /// A reader of the network `net` at the node `node` (`url`) without any key: it loads the log and the apps, its
+    /// requests that need an admin are refused (a member's folder has no admin key, docs/07 §11.4).
+    pub fn reader(url: &str, net: &Id, node: &Id) -> Result<Self, String> {
         let http = HttpClient::new(url, Duration::from_secs(30))
             .map_err(|e| fill("admin.address", &[("url", url), ("error", &e.to_string())]))?;
-        // Never signs anything: a throwaway key only fills the field.
-        let reader = Self {
+        // Never signs anything an admin would: a throwaway key only fills the field.
+        Ok(Self {
             identity: Identity::generate(&mut OsRng),
             net: net.clone(),
-            node: net.clone(),
+            node: node.clone(),
             url: url.to_owned(),
             http,
-        };
-        reader.load_state().await
+        })
     }
 
     /// The admin's ID.
@@ -1233,8 +1250,12 @@ mod tests {
         assert_eq!(derive_short(&"x".repeat(40)).len(), 24);
         let now = crate::SystemClock.now_ms();
         let words = Mnemonic::generate(&mut OsRng);
-        let options =
-            NetOptions { short: Some("meinnetz".into()), contact: Some("abuse@example.org".into()), adult: true };
+        let options = NetOptions {
+            short: Some("meinnetz".into()),
+            contact: Some("abuse@example.org".into()),
+            adult: true,
+            ..NetOptions::default()
+        };
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let created = create_network_with_options(
             dir.path(),

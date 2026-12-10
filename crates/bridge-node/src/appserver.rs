@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use bridge_core::encoding::{b64, b64_var};
 use bridge_core::json::parse_strict;
-use bridge_core::{Draft, Id, Identity, KeyCard, Statement};
+use bridge_core::{Draft, Id, Identity, KeyCard, SignedRequest, Statement};
 use bridge_store::{EventRow, Store};
 use bridge_transport::{Request, Response};
 use bridge_wasm::{Grants, Host, Limits};
@@ -144,10 +144,43 @@ impl Node {
         })
     }
 
-    /// `POST /v4/admin/app-entries` `{"app","before"?}` (admin with `bans` or `seals`): the newest live entries of every
+    /// Who moderates the entries of an app: an admin with `bans` or `seals` (like every `/v4/admin/…` request), or the
+    /// owner of the app (docs/07 §11.4) - its card from the version hosted here, still a member, not banned.
+    fn moderator_request(&self, body: &[u8], op: &str, now: i64) -> NodeResult<(Id, serde_json::Map<String, Value>)> {
+        let request = SignedRequest::parse(body)?;
+        let owner = request
+            .body()
+            .get("app")
+            .and_then(Value::as_str)
+            .and_then(|text| Id::parse(text).ok())
+            .and_then(|app| self.inner.apps.current(&app))
+            .map(|version| version.manifest.owner_card.clone())
+            .filter(|card| card.id() == request.iss());
+        let Some(card) = owner else { return self.admin_request(body, op, now) };
+        request.check(self.inner.identity.id(), now)?;
+        if request.op() != op {
+            return Err(NodeError::bad_format(format!("op: expected {op}")));
+        }
+        if !self.with_core(|core| core.state.level(card.id(), now).is_some())? {
+            return Err(NodeError::new(403, "NOT_MEMBER", "the owner is no member any more"));
+        }
+        request.verify(&card)?;
+        self.inner.guard.remember_nonce(
+            request.iss(),
+            request.nonce(),
+            request.iat().saturating_add(bridge_core::CLOCK_SKEW_MS),
+            now,
+        )?;
+        let Value::Object(fields) = request.body().clone() else {
+            return Err(NodeError::bad_format("body: not an object"));
+        };
+        Ok((request.iss().clone(), fields))
+    }
+
+    /// `POST /v4/admin/app-entries` `{"app","before"?}` (admin with `bans` or `seals`, or the app's owner): the newest live entries of every
     /// collection of an app with `records` hosted here.
     pub(crate) async fn admin_app_entries(&self, body: &[u8], now: i64) -> NodeResult<Vec<u8>> {
-        let (_, fields) = self.admin_request(body, "app-entries", now)?;
+        let (_, fields) = self.moderator_request(body, "app-entries", now)?;
         if let Some(unknown) = fields.keys().find(|key| !["app", "before"].contains(&key.as_str())) {
             return Err(NodeError::bad_format(format!("unknown field {unknown}")));
         }
@@ -162,10 +195,11 @@ impl Node {
         Ok(answer.to_string().into_bytes())
     }
 
-    /// `POST /v4/admin/app-entry-remove` `{"app","c","id"}` (admin with `bans` or `seals`): removes anybody's entry - an
+    /// `POST /v4/admin/app-entry-remove` `{"app","c","id"}` (admin with `bans` or `seals`, or the app's owner): removes
+    /// anybody's entry - an
     /// event `mod` on the app's log that every host applies.
     pub(crate) async fn admin_app_entry_remove(&self, body: &[u8], now: i64) -> NodeResult<Vec<u8>> {
-        let (admin, fields) = self.admin_request(body, "app-entry-remove", now)?;
+        let (admin, fields) = self.moderator_request(body, "app-entry-remove", now)?;
         if fields.len() != 3 {
             return Err(NodeError::bad_format("body: exactly app, c and id"));
         }

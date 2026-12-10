@@ -168,6 +168,7 @@ Alle sind Aussagen nach 04 §3 mit `net` = Netz-ID. `exp` ist zugleich das Ablau
 | `label` | `{"target":"<name oder id>","category":"adult\|general","reason":"…"}` (08 §5) | Admin mit `seals` (Phase 4) |
 | `retire` | `{"app":"<app-id>","owner":"<mitglied-id>","card":<karte des app-schlüssels>,"owner_card":<karte des owners>}` – eine App löschen (07 §10, ADR 0028) | App-Schlüssel **und** Owner (`sigs`; der Owner ist Mitglied, keiner gesperrt), Laufzeit ≥ 1 Jahr; nicht widerrufbar (nur Hauptschlüssel) |
 | `backup` | `{"app":"<app-id>"}` – wo das verschlüsselte Owner-Backup liegt (12 §10) | Hauptschlüssel oder Admin mit `rules`, Laufzeit ≤ 1 Jahr + 1 Tag; der neueste gilt; widerrufbar von Hauptschlüssel, Unterzeichner oder Admin mit `rules` |
+| `keeper` | `{"node":"<knoten-id>","keeper":"<mitglieds-id>","node_card":<karte des knotens>,"card":<karte des betreibers>}` – der Mitglieds-Schlüssel des PCs hinter einem Knoten (07 §11, ADR 0037) | Knoten **und** Betreiber (`sigs`); der Knoten hat eine Stufe, keiner gesperrt, nicht in geschlossenen Netzen, Laufzeit ≤ 1 Jahr; je Knoten der neueste, je Betreiber ≤ 16 Knoten, je Knoten ≤ 4 am Tag, Topf der Namens-Einträge. Wirkung: der Betreiber ist Mitglied mit der Stufe seines besten Knotens, höchstens 2; widerrufbar von Knoten, Betreiber oder Admin mit `members` |
 
 - **Hash einer Aussage** = Base64url(SHA-256(kanonische Bytes der Aussage **ohne** `sig` bzw. `sigs`)). Er ist die
   Identität der Aussage für Widerruf (`revoke` mit `statement`), Ersetzen („neuer ersetzt älter“), Doppelte und
@@ -177,7 +178,8 @@ Alle sind Aussagen nach 04 §3 mit `net` = Netz-ID. `exp` ist zugleich das Ablau
 - **Karten im Log**: Das Manifest trägt die Karte des Hauptschlüssels (`card`, Rolle `net`), jede Delegation die
   Karte des Admins (`card`, Rolle `admin`, Pflicht), ein Siegel optional die Karte des Inhabers (Pflicht bei
   `gateway`, mit `urls`). So kann jeder, der das Log hat, alle Signaturen prüfen.
-- **Mehr-Augen** (`sigs`) nur bei `manifest` und `seal` (dazu `name` einer App und `retire`: App-Schlüssel + Inhaber); alle
+- **Mehr-Augen** (`sigs`) nur bei `manifest` und `seal` (dazu `name` einer App und `retire`: App-Schlüssel + Inhaber;
+  `keeper`: Knoten + Betreiber); alle
   anderen Arten haben genau einen Aussteller. Jeder
   Unterzeichner muss selbst berechtigt sein. `sigs` ist streng aufsteigend nach `iss` sortiert (derselbe
   Unterzeichner zweimal ist damit ungültig), jeder Eintrag ist genau `{"iss","sig"}` – sonst ist die Aussage ungültig
@@ -562,6 +564,9 @@ selben Ergebnis.
   (`{"node":"<id>"}`, `exp` max. 30 Tage), signiert von sich selbst, bei jedem Login an seinen Empfänger: Feld
   `home` im `body` der Login-Anfrage (04 §7). Der Empfänger prüft es (Signatur, Netz, `node` = er selbst) und speichert
   es samt Karte.
+- Anmelden (`/v4/auth/login`) geht nur an Empfängern – mit einer Ausnahme (*Teil 47*, 07 §11.2): Ein Knoten nimmt die
+  Anmeldung **seines eigenen Betreibers** (`keeper`-Eintrag) auch an, wenn er kein Empfänger ist; diese Sitzung dient
+  nur dem Hochladen und Veröffentlichen von Apps, `home` wird dort nicht gespeichert.
 - Empfänger tauschen `home`-Einträge untereinander aus: `POST /v4/node/homes` mit `rq` (`op:"homes"`,
   `body:{"since":n}`, nur von Empfängern) → `{"homes":[{"card":<karte>,"home":<aussage>,"seq":n},…],"next":n}` –
   nur Einträge von Mitgliedern, die bei **diesem** Empfänger wohnen, max. 256 je Antwort, `seq` steigt mit jeder

@@ -23,6 +23,11 @@ pub const KEY_FILE: &str = "node-key.json";
 pub const TLS_FILE: &str = "node-tls.pem";
 /// Upper bound for reading the TLS file (certificate + P-256 key are about 1 KiB).
 const MAX_TLS_FILE_BYTES: u64 = 16 * 1024;
+/// The member key of the person behind the node in its data folder (docs/07 §11.1): the node names it as its keeper.
+/// The same file is the owner key of the CLI and BridgeControll.
+pub const KEEPER_KEY_FILE: &str = "owner-key.json";
+/// Upper bound for reading a secret file (about 150 bytes).
+const MAX_SECRET_FILE_BYTES: u64 = 4 * 1024;
 
 /// Loads the node identity, or creates it if there is none yet.
 pub fn load_or_create(data_dir: &Path) -> Result<Identity, String> {
@@ -80,6 +85,23 @@ pub fn load_or_create_tls(data_dir: &Path) -> Result<TlsIdentity, String> {
     let identity = TlsIdentity::generate().map_err(|e| format!("TLS certificate: {e}"))?;
     write_new_secret(&path, identity.to_pem().as_bytes())?;
     Ok(identity)
+}
+
+/// Loads an identity from a secret file if there is one (`Ok(None)` if not) - never creates one.
+pub fn load_existing(path: &Path) -> Result<Option<Identity>, String> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+    };
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
+    file.take(MAX_SECRET_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if bytes.len() as u64 > MAX_SECRET_FILE_BYTES {
+        return Err(format!("{} is damaged (too large)", path.display()));
+    }
+    parse(&bytes).map(Some).map_err(|e| format!("{} is damaged ({e})", path.display()))
 }
 
 /// The identity in the bytes of a secret file (`{"v":4,"t":"secret","sign","box"}`) - e.g. a restored backup.

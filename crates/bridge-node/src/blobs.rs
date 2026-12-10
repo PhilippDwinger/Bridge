@@ -132,7 +132,7 @@ impl Node {
     /// `{"size","parts","known","complete","missing":[…]}` (`known`: hashes received; `missing`: up to 4,096 part
     /// numbers still to send).
     async fn blob_begin(&self, request: &Request, now: i64) -> NodeResult<Vec<u8>> {
-        let caller = self.session(request, now)?;
+        let caller = self.session_for(request, crate::agents::Use::Publish, now)?;
         self.uploads_allowed()?;
         let body = body_object(&request.body, MAX_BEGIN_BYTES)?;
         let id = BlobId::parse(text(&body, "blob")?)?;
@@ -225,7 +225,7 @@ impl Node {
     /// `POST /v4/blob/chunk` `{"blob","i","data"}` (session): one part of a blob the caller began - checked against
     /// its hash, then written. Answer `{"ok":true,"complete":bool}`.
     async fn blob_chunk(&self, request: &Request, now: i64) -> NodeResult<Vec<u8>> {
-        let caller = self.session(request, now)?;
+        let caller = self.session_for(request, crate::agents::Use::Publish, now)?;
         self.uploads_allowed()?;
         if request.body.len() > MAX_CHUNK_BYTES {
             return Err(NodeError::new(413, "TOO_LARGE", "chunk too large"));

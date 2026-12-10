@@ -5,6 +5,9 @@
 //! - The owner is a client identity of the data folder (`owner-key.json`, made on first use). The admin key of the
 //!   same folder (`admin-key.json`, from `net create`) admits it as a member if it is none yet - so `app publish`
 //!   runs in the owner node's folder.
+//! - A member's node folder has no admin key (docs/07 §11.4): its node names the owner key as its keeper in the log
+//!   by itself; the keeper logs in at that node (`--node <its address>`) and publishes there, the node must stay a
+//!   host. Deleting goes through a gateway (`/v4/names/submit`).
 //! - Hosts must be sealed with the service `web`; the version is handed to the first host that is also a gateway
 //!   (the owner logs in there, uploads what is missing, publishes); the other hosts fetch it themselves.
 //! - Hosts the new version no longer lists get it too (`/v4/app/update`, no login): they stop at once. A completely
@@ -18,7 +21,7 @@ use bridge_core::encoding::{b64, b64_fixed};
 use bridge_core::json::parse_strict;
 use bridge_core::{Id, Identity, Statement};
 use bridge_net::{Member, NetState, Retire, is_web_host};
-use bridge_node::admin::{AdminClient, YEAR_MS};
+use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient, Submitted, YEAR_MS};
 use bridge_node::keyfile;
 use bridge_node::texts::{fill, t};
 use bridge_sdk::{AppDraft, AppVersion, BlobSource, Client, SdkError};
@@ -28,8 +31,8 @@ use zeroize::Zeroizing;
 
 /// Folder of the app keys inside the data folder.
 pub const APPS_DIR: &str = "apps";
-/// The owner's client identity inside the data folder.
-pub const OWNER_KEY_FILE: &str = "owner-key.json";
+/// The owner's client identity inside the data folder (the keeper of the folder's node, docs/07 §11.1).
+pub const OWNER_KEY_FILE: &str = keyfile::KEEPER_KEY_FILE;
 /// How long `app publish` waits until the owner is a member at the publishing host.
 const MEMBER_WAIT: Duration = Duration::from_secs(30);
 /// Most hosts asked for the current version.
@@ -42,6 +45,36 @@ fn now() -> i64 {
 
 fn app_key_path(data: &Path, app: &Id) -> PathBuf {
     data.join(APPS_DIR).join(format!("{app}.json"))
+}
+
+fn version_path(data: &Path, app: &Id) -> PathBuf {
+    data.join(APPS_DIR).join(format!("{app}.version"))
+}
+
+/// The last version of `app` published from this folder (`apps/<id>.version`, 0: none known). A host that stopped an
+/// app (owner below `apps.min_level`, docs/07 §4) still knows its rank but shows no version any more - the next one
+/// counts on from here instead of being refused as old.
+fn last_published(data: &Path, app: &Id) -> u64 {
+    use std::io::Read as _;
+    let mut text = String::new();
+    let Ok(file) = std::fs::File::open(version_path(data, app)) else { return 0 };
+    if file.take(32).read_to_string(&mut text).is_err() {
+        return 0;
+    }
+    text.trim().parse().unwrap_or(0)
+}
+
+/// Notes the version just published (best effort: without the note only the hosts tell the next number).
+fn remember_published(data: &Path, app: &Id, version: u64) {
+    if let Err(error) = std::fs::write(
+        version_path(data, app),
+        format!(
+            "{version}
+"
+        ),
+    ) {
+        tracing::warn!(%error, %app, "the last published version is not noted");
+    }
 }
 
 /// Makes a new app key in `apps/<app-id>.json`. Returns the app ID.
@@ -133,10 +166,15 @@ pub(crate) struct Owner {
     data: PathBuf,
     pub(crate) admin: AdminClient,
     pub(crate) state: NetState,
+    /// A member's folder without admin key: `admin` only reads, publishing happens at the folder's node as its keeper.
+    member: bool,
 }
 
 impl Owner {
     pub(crate) async fn open(data: &Path, node_url: Option<&str>) -> Result<Self, String> {
+        if !data.join(ADMIN_KEY_FILE).exists() && data.join(keyfile::KEY_FILE).exists() {
+            return Self::open_member(data, node_url).await;
+        }
         let admin = AdminClient::load(data, node_url)?;
         let (_, mut state) = admin.load_state().await?;
         let owner_id = owner(data)?.id().clone();
@@ -150,13 +188,46 @@ impl Owner {
                 return Err(t("apps.owner_not_member").into());
             }
         }
-        Ok(Self { data: data.to_path_buf(), admin, state })
+        Ok(Self { data: data.to_path_buf(), admin, state, member: false })
     }
 
-    /// Every host must be sealed with `web` (level ≥ 1).
+    /// A member's node folder (docs/07 §11.4): the node of the folder (reached at `node_url`, checked against its key
+    /// file) and the network state it holds. The owner key must be its keeper in the log, with the level the network
+    /// asks for apps.
+    async fn open_member(data: &Path, node_url: Option<&str>) -> Result<Self, String> {
+        let url = node_url.ok_or(t("apps.member_node_url"))?;
+        let node = keyfile::load_existing(&data.join(keyfile::KEY_FILE))?.ok_or(t("apps.member_node_url"))?;
+        let keeper = owner(data)?;
+        let keeper_id = keeper.id().clone();
+        let mut client = Client::new(keeper, url, Some(node.id().clone())).map_err(|e| e.to_string())?;
+        client.node_info().await.map_err(|e| {
+            fill("apps.login_at_host", &[("host", node.id().as_str()), ("url", url), ("error", &e.to_string())])
+        })?;
+        let net = client.net().cloned().ok_or(t("apps.member_node_url"))?;
+        let admin = AdminClient::reader(url, &net, node.id())?;
+        let (_, state) = admin.load_state().await?;
+        let at = now();
+        if state.keeper_of(node.id(), at).is_none_or(|(kept_by, _)| kept_by != keeper_id) {
+            return Err(t("apps.member_no_keeper").into());
+        }
+        let needed = state.manifest().app_min_level();
+        let level = state.level(&keeper_id, at).unwrap_or(0);
+        if level < needed {
+            return Err(fill("apps.member_level", &[("level", &level.to_string()), ("needed", &needed.to_string())]));
+        }
+        Ok(Self { data: data.to_path_buf(), admin, state, member: true })
+    }
+
+    /// Every host must be sealed with `web` (level ≥ 1); a member's own node must be one of them.
     fn check_hosts(&self, hosts: &[Id]) -> Result<(), String> {
+        if self.member && !hosts.contains(self.admin.node_id()) {
+            return Err(t("apps.member_own_node").into());
+        }
         for host in hosts {
             if !is_web_host(&self.state, host, now()) {
+                if self.member && host == self.admin.node_id() {
+                    return Err(t("apps.member_host_without_web").into());
+                }
                 return Err(fill(
                     "apps.host_without_web",
                     &[("host", host.as_str()), ("data", &self.data.display().to_string())],
@@ -174,11 +245,15 @@ impl Owner {
         self.state.card_of(id).and_then(|card| card.urls().first().cloned())
     }
 
-    /// The owner logged in at the first host of `hosts` that is a gateway (retried while the membership is not
-    /// there yet).
+    /// The owner logged in at the first host of `hosts` that is a gateway - a member at its own node (its keeper) -
+    /// retried while the membership is not there yet.
     async fn client(&self, hosts: &[Id]) -> Result<(Client, Id), String> {
         let gateways: Vec<Id> = self.state.gateways(now()).into_iter().map(|(id, _)| id).collect();
-        let host = hosts.iter().find(|host| gateways.contains(host)).ok_or(t("apps.no_receiver_host"))?;
+        let host = if self.member {
+            hosts.iter().find(|host| *host == self.admin.node_id()).ok_or(t("apps.member_own_node"))?
+        } else {
+            hosts.iter().find(|host| gateways.contains(host)).ok_or(t("apps.no_receiver_host"))?
+        };
         let url = self.url_of(host).ok_or_else(|| fill("apps.no_host_address", &[("host", host.as_str())]))?;
         let deadline = Instant::now() + MEMBER_WAIT;
         loop {
@@ -236,6 +311,37 @@ impl Owner {
         }
         best
     }
+
+    /// Hands `statement` to the log: the admin key submits it; a member logs in at a gateway and hands it in there
+    /// (`/v4/names/submit`: names and the deletion of its own apps, docs/07 §11.4).
+    pub(crate) async fn submit(&self, statement: &Statement) -> Result<Submitted, String> {
+        if !self.member {
+            return self.admin.submit(statement).await;
+        }
+        let mut last = t("apps.no_gateway").to_owned();
+        for (gateway, _) in self.state.gateways(now()).into_iter().take(MAX_ASKED) {
+            let Some(url) = self.url_of(&gateway) else { continue };
+            let mut client = Client::new(owner(&self.data)?, &url, Some(gateway.clone())).map_err(|e| e.to_string())?;
+            if let Err(error) = client.connect().await {
+                last = error.to_string();
+                continue;
+            }
+            let http = bridge_transport::HttpClient::new(&url, Duration::from_secs(60)).map_err(|e| e.to_string())?;
+            let body = statement.canonical_bytes().to_vec();
+            match http.post("/v4/names/submit", client.session_token(), body).await {
+                Ok(answer) if answer.status == 200 => {
+                    let index = parse_strict(&answer.body, 4096)
+                        .ok()
+                        .and_then(|value| value.get("index").and_then(Value::as_u64))
+                        .unwrap_or(0);
+                    return Ok(Submitted { index, hash: statement.hash() });
+                }
+                Ok(answer) => last = format!("{gateway}: {} {}", answer.status, String::from_utf8_lossy(&answer.body)),
+                Err(error) => last = format!("{gateway}: {error}"),
+            }
+        }
+        Err(last)
+    }
 }
 
 /// How long `app delete` waits until the log has the deletion.
@@ -255,7 +361,7 @@ pub async fn delete(data: &Path, app: &Id, node_url: Option<&str>) -> Result<Vec
         let statement = body
             .sign_retire(owner.admin.net(), at, &key, &owner_key)
             .map_err(|e| fill("apps.delete", &[("error", &e.to_string())]))?;
-        owner.admin.submit(&statement).await.map_err(|e| fill("apps.delete", &[("error", &e.to_string())]))?;
+        owner.submit(&statement).await.map_err(|e| fill("apps.delete", &[("error", &e.to_string())]))?;
         let deadline = Instant::now() + DELETE_WAIT;
         loop {
             let (_, state) = owner.admin.load_state().await?;
@@ -269,6 +375,7 @@ pub async fn delete(data: &Path, app: &Id, node_url: Option<&str>) -> Result<Vec
         }
     }
     std::fs::remove_file(app_key_path(data, app)).map_err(|e| fill("apps.delete_key", &[("error", &e.to_string())]))?;
+    let _ = std::fs::remove_file(version_path(data, app));
     Ok(names)
 }
 
@@ -335,7 +442,10 @@ pub(crate) async fn publish_key(
             .or_else(|| current.as_ref().map(|current| current.manifest.description.clone()))
             .unwrap_or_default(),
         entry: entry.unwrap_or("index.html").to_owned(),
-        version: current.as_ref().map_or(1, |current| current.manifest.version + 1),
+        version: current
+            .as_ref()
+            .map_or(1, |current| current.manifest.version.saturating_add(1))
+            .max(last_published(data, app).saturating_add(1)),
         hosts: hosts.clone(),
     };
     let (client, host) = owner.client(&hosts).await?;
@@ -343,6 +453,7 @@ pub(crate) async fn publish_key(
         .publish_folder(key, folder, &draft)
         .await
         .map_err(|e| fill("apps.publish", &[("error", &e.to_string())]))?;
+    remember_published(data, app, published.version);
     let (retired, unreached) = owner.retire(current.as_ref(), &statement, &hosts).await;
     let url = owner.url_of(&host).unwrap_or_default();
     Ok(Done { version: published.version, host, url, active: published.active, hosts, retired, unreached })
@@ -379,13 +490,14 @@ pub async fn change_hosts(
         name: manifest.name.clone(),
         description: manifest.description.clone(),
         entry: manifest.entry.clone(),
-        version: manifest.version + 1,
+        version: manifest.version.saturating_add(1).max(last_published(data, app).saturating_add(1)),
         hosts: hosts.clone(),
     };
     let (client, host) = owner.client(&hosts).await?;
     let statement = client.sign_app(&key, &draft, manifest.files.clone()).map_err(|e| e.to_string())?;
     let published =
         client.publish_app(&statement).await.map_err(|e| fill("apps.publish", &[("error", &e.to_string())]))?;
+    remember_published(data, app, published.version);
     let (retired, unreached) = owner.retire(Some(&current), &statement, &hosts).await;
     let url = owner.url_of(&host).unwrap_or_default();
     Ok(Done { version: published.version, host, url, active: published.active, hosts, retired, unreached })
@@ -468,6 +580,58 @@ mod tests {
             let mode =
                 std::fs::metadata(app_key_path(dir.path(), &other)).map_err(|e| e.to_string())?.permissions().mode();
             assert_eq!(mode & 0o077, 0, "only the owner may read the app key");
+        }
+        Ok(())
+    }
+
+    /// A member's node folder (docs/07 §11.4): no admin key - its node names the owner key as keeper, `app publish`
+    /// uploads at that node (no gateway), `app delete` goes through a gateway. Before the node may host: refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_member_folder_publishes_at_its_own_node() -> Result<(), String> {
+        let net = TestNet::create(bridge_net::JoinMode::Invite).await?;
+        let services = bridge_node::admin::parse_services("gateway,log,witness,web")?;
+        net.admin.seal(&net.owner.url, &net.owner.id(), 3, services).await?;
+        let (node, keeper) = net.add_member_node().await?;
+        let data = node.dir.path().to_path_buf();
+        assert_eq!(owner(&data)?.id(), keeper.id(), "the folder's owner key is the node's keeper");
+        let url = Some(node.url.as_str());
+        let (folder, _) = app_folder(100)?;
+        let app = create(&data, "Meine Seite")?;
+        // Without the node's address: no way to publish.
+        assert!(publish(&data, &app, folder.path(), Vec::new(), None, None, None).await.is_err());
+        net.kept(&node, &keeper).await?;
+        net.synced(&node).await?;
+        // The node hosts nothing yet (no web seal): refused with the member's explanation.
+        let refused = publish(&data, &app, folder.path(), Vec::new(), None, None, url).await;
+        assert_eq!(refused.err().as_deref(), Some(t("apps.member_host_without_web")));
+        net.admin.seal(&node.url, &node.id(), 1, bridge_node::admin::parse_services("web")?).await?;
+        net.synced(&node).await?;
+        let done = publish(&data, &app, folder.path(), Vec::new(), None, None, url).await?;
+        assert_eq!((done.version, done.hosts.clone()), (1, vec![node.id()]));
+        let entry = b"<!doctype html><h1>Hallo Bridge-App</h1>";
+        served(&format!("{}/app/{app}/", node.url), entry).await?;
+        // The own node must stay a host.
+        let refused = publish(&data, &app, folder.path(), vec![net.owner.id()], None, None, url).await;
+        assert_eq!(refused.err().as_deref(), Some(t("apps.member_own_node")));
+        // Deleting goes through the owner node (a gateway).
+        delete(&data, &app, url).await?;
+        gone(&format!("{}/app/{app}/", node.url)).await?;
+        Ok(())
+    }
+
+    /// The note of the last published version: read bounded, anything else than a number counts as none, and it is
+    /// no app key in the list.
+    #[test]
+    fn the_last_published_version_is_noted() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let app = create(dir.path(), "Seite")?;
+        assert_eq!(last_published(dir.path(), &app), 0);
+        remember_published(dir.path(), &app, 7);
+        assert_eq!(last_published(dir.path(), &app), 7);
+        assert_eq!(list(dir.path(), 10)?.len(), 1, "the note is no app key");
+        for bad in ["x".repeat(100), "-3".into(), "99999999999999999999999".into(), String::new()] {
+            std::fs::write(version_path(dir.path(), &app), bad.as_bytes()).map_err(|e| e.to_string())?;
+            assert_eq!(last_published(dir.path(), &app), 0, "{bad}");
         }
         Ok(())
     }

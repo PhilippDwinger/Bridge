@@ -471,6 +471,11 @@ impl Client {
 
     /// Fetches `/v4/info`: the node's card (checked against the pinned ID and, over the LAN, against the TLS pin)
     /// and its signed info statement.
+    /// Fetches and verifies the node's info without logging in: its card (the network is [`Client::net`] then).
+    pub async fn node_info(&mut self) -> SdkResult<KeyCard> {
+        self.fetch_info().await
+    }
+
     async fn fetch_info(&mut self) -> SdkResult<KeyCard> {
         let (card, net) = Self::info_of(&self.http, self.expected_node.as_ref(), self.lan_pin.as_ref()).await?;
         self.net = Some(net);

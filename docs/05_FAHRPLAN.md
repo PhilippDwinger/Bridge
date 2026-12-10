@@ -349,7 +349,12 @@ Grove-Tools).
    (docs/11 §22, ADR 0036).
 2. **Jeder Knoten** lädt eigene Websites/Apps hoch, wählt Mithosts und fragt andere Knoten an (Annehmen, Ablehnen,
    Austreten in BridgeControll); Mitglieder veröffentlichen im Netz ab Stufe 1, öffentlich ab Stufe 2; ohne Rückfrage
-   hosten nur eigene Knoten (Spezifikation folgt mit Ziel 2).
+   hosten nur eigene Knoten (docs/07 §11, ADR 0037). In drei Schritten:
+   - **2a (gebaut)**: Betreiber-Schlüssel (`keeper` im Log), Anmelden am eigenen Knoten, „Your websites“ im
+     Mitglieds-Dashboard (hochladen, Vorlage, neue Version, Einträge, löschen), Owner-Regel `apps.min_level` (neue
+     Netze: 1).
+   - **2b**: Mithost-Anfragen mit Zustimmung, Mithosts und Adressen für Mitglieder (docs/07 §11.6).
+   - **2c**: App-API über den Leser – Gästebuch & Co. auch dort, wo der eigene Knoten kein Host ist (docs/07 §11.7).
 
 ## Nebenher
 - Bridge 3 läuft weiter (Branch `bridge-3`), bekommt nur noch Fehlerbehebungen.

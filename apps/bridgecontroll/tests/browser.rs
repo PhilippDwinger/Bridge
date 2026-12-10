@@ -211,9 +211,20 @@ async fn browse_report_and_moderate() -> TestResult {
     assert_eq!((listed["text"].clone(), listed["reason_text"].clone()), (json!(text), json!("Phishing or fraud")));
     assert_eq!(listed["about"]["app"], json!(app_id.as_str()));
     assert_eq!(listed["about"]["actions"], json!({"label": true, "ban_app": true, "revoke_name": true}));
-    // A member node of an invite network has no member key in the network: refused, with the operator's Meldeweg.
+    // The second node of this PC has this PC's member key of the network (docs/07 §11.1): the same reporter.
+    let same = app
+        .ok(&format!("/api/nodes/{second}/report"), &json!({"target": "shop", "reason": "spam", "text": ""}))
+        .await?;
+    assert_eq!(same["duplicate"], true, "{same}");
+    // A member node of an invite network whose key is no member there (the node itself has no level, so it names no
+    // keeper): refused, with the operator's Meldeweg.
+    let third = app.join(&link, "tablet").await?;
+    row_until(&app, &third, "third follows", |row| row["net"].is_object()).await?;
+    let third_key = app.dir.path().join("app").join("nodes").join(&third).join("owner-key.json");
+    std::fs::remove_file(&third_key).map_err(|e| e.to_string())?;
+    bridge_node::keyfile::load_or_create_at(&third_key)?;
     let (status, answer) = app
-        .post(&format!("/api/nodes/{second}/report"), &json!({"target": "shop", "reason": "spam", "text": ""}))
+        .post(&format!("/api/nodes/{third}/report"), &json!({"target": "shop", "reason": "spam", "text": ""}))
         .await?;
     assert_eq!(status, 400);
     assert!(answer["error"].as_str().is_some_and(|e| e.contains(CONTACT)), "{answer}");

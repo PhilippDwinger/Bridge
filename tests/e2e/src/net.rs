@@ -191,7 +191,12 @@ impl TestNet {
     /// The network options of the test networks (docs/08 §2): short name `testnetz`, a contact, 18+ forbidden.
     #[must_use]
     pub fn options() -> admin::NetOptions {
-        admin::NetOptions { short: Some("testnetz".into()), contact: Some("abuse@test.example".into()), adult: false }
+        admin::NetOptions {
+            short: Some("testnetz".into()),
+            contact: Some("abuse@test.example".into()),
+            adult: false,
+            apps_min_level: None,
+        }
     }
 
     /// Like [`TestNet::create_with`], with other network options.
@@ -294,6 +299,35 @@ impl TestNet {
         let node = TestNode { dir, node, url };
         self.synced(&node).await?;
         Ok(node)
+    }
+
+    /// A member node as BridgeControll starts one (docs/07 §11): the member key in its folder (`owner-key.json`),
+    /// joined with a new invite code (`--probe web` joins as member). Returns the node and its keeper; the node names
+    /// the keeper in the log by itself.
+    pub async fn add_member_node(&self) -> Result<(TestNode, Identity), String> {
+        let (code, _) = self.admin.invite(1, 1).await?;
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let keeper = bridge_node::keyfile::load_or_create_at(&dir.path().join(bridge_node::keyfile::KEEPER_KEY_FILE))?;
+        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+        let url = format!("http://{}", listener.local_addr().map_err(|e| e.to_string())?);
+        let mut membership = self.membership(&[]);
+        membership.invite = Some(code);
+        let mut config = test_config(dir.path(), Some(membership), &url);
+        config.probe = Some(bridge_net::Services::of(&[bridge_net::Service::Web]));
+        let node = TestNode { node: bridge_node::start(config, listener).await?, dir, url };
+        Ok((node, keeper))
+    }
+
+    /// Waits until the log names `keeper` as keeper of `node`.
+    pub async fn kept(&self, node: &TestNode, keeper: &Identity) -> Result<(), String> {
+        eventually("keeper entry in the log", || async {
+            let (_, state) = self.admin.load_state().await?;
+            match state.keeper_of(&node.id(), now_ms()) {
+                Some((kept_by, _)) if &kept_by == keeper.id() => Ok(()),
+                other => Err(format!("keeper of the node: {other:?}")),
+            }
+        })
+        .await
     }
 
     /// Waits until `node` holds as many entries as the owner.

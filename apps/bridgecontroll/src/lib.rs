@@ -24,6 +24,7 @@ pub mod browser;
 pub mod config;
 pub mod designs;
 pub mod http;
+pub mod keeper;
 pub mod logfile;
 pub mod moderation;
 pub mod ops;
@@ -193,6 +194,10 @@ impl App {
     pub fn start_node(&self, entry: &NodeEntry) {
         if let Err(error) = ops::write_join_link(&self.node_dir(entry), entry.join_link.as_deref()) {
             tracing::warn!(%error, node = %entry.id, "join link file");
+        }
+        // The member key of its network (docs/07 §11.1): the node names it as its keeper.
+        if let Err(error) = keeper::ensure(&self.options.app_dir, &self.node_dir(entry)) {
+            tracing::warn!(%error, node = %entry.id, "member key");
         }
         self.supervisor.start(Launch {
             id: entry.id.clone(),

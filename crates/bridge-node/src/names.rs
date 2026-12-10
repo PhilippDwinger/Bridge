@@ -293,7 +293,19 @@ impl Node {
                 }
                 Box::new(move |state: &NetState| state.name_by_hash(&target).is_none())
             }
-            _ => return Err(NodeError::bad_format("statement: a name or the revocation of one")),
+            Some(Kind::Retire) => {
+                // The deletion of an own app (docs/07 §11.4): members without a gateway of their own submit it here.
+                let retire = bridge_net::Retire::from_statement(&statement)?;
+                if retire.owner != caller {
+                    return Err(NodeError::forbidden("only the owner deletes its app"));
+                }
+                Box::new(move |state: &NetState| state.is_retired(&retire.app, now))
+            }
+            _ => {
+                return Err(NodeError::bad_format(
+                    "statement: a name, the revocation of one or the deletion of an own app",
+                ));
+            }
         };
         self.with_core(|core| core.state.validate_candidate(&statement, now))??;
         let appended = self.submit_to_operator(&statement).await?;
@@ -334,6 +346,7 @@ mod tests {
             short: Some("netz".into()),
             contact: Some("abuse@test.example".into()),
             adult: false,
+            apps_min_level: None,
         };
         let now = crate::SystemClock.now_ms();
         let created = crate::admin::create_network_with_options(

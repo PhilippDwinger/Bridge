@@ -680,8 +680,9 @@ impl Node {
             self.agent_session_check(&id, usage, now)?;
             return Ok(id);
         }
-        // In a network: still a member, not banned, and this node still a gateway (revocations take effect at once).
-        self.net_session_check(&id, now)?;
+        // In a network: still a member, not banned, and this node still a gateway - or its keeper publishing here
+        // (revocations take effect at once).
+        self.net_session_check(&id, usage, now)?;
         Ok(id)
     }
 

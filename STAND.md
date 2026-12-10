@@ -29,8 +29,8 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Netz | Log-Führer/Empfänger per Klick übergeben | geplant | – (heute `net rescue --file`) | – | T48 | alles |
 | Netz | Föderation (Netze verbinden) | halb | net `federation.rs`, node `network/federation.rs`, CLI `net federate` | e2e `phase6_federation`, net-t `net_federation` | P6 | keine UI; nur Nachrichten (keine Namen/Apps übers Netz hinaus) |
 | Netz | Sperrlisten fremder Herausgeber | halb | net `blocklist.rs`, node `blocklists.rs`, CLI `blocklist`, `net blocklists` | nur U + 1 CLI-Test | P4 | keine UI, kein e2e-Test |
-| Netz | Namen (`shop.netz`), Suche | fertig | net `names.rs`, node `names.rs`, bc `moderation.rs`, `browser.rs` | net-t `net_names`, `net_review9`, e2e `phase4_names`, bc-t `browser` | P4 | Namen nur am Owner-Knoten (Mitglieder → T47 Ziel 2) |
-| Netz | Meldungen, Meldeweg, 18+-Kennzeichnung | fertig | node `reports.rs`, bc `moderation.rs`, CLI `net label` | e2e `phase4_names`, bc-t `browser` | P4 | Melden von Mitglieds-Knoten in Einladungs-/geschlossenen Netzen (08 §11) |
+| Netz | Namen (`shop.netz`), Suche | fertig | net `names.rs`, node `names.rs`, bc `moderation.rs`, `browser.rs` | net-t `net_names`, `net_review9`, e2e `phase4_names`, bc-t `browser` | P4 | BridgeControll: Namen nur am Owner-Knoten (Mitglieder → T47 Z2b; CLI `name register` geht schon im Mitglieds-Ordner) |
+| Netz | Meldungen, Meldeweg, 18+-Kennzeichnung | fertig | node `reports.rs`, bc `moderation.rs`, CLI `net label` | e2e `phase4_names`, bc-t `browser` | P4 | Melden von Mitglieds-Knoten: in Einladungsnetzen erst, wenn der Knoten eine Stufe hat (Betreiber-Eintrag, T47 Z2a) oder der PC den Owner-Knoten hat; in geschlossenen Netzen nie (08 §11) |
 
 ## Apps und Websites
 | Bereich | Feature | Status | Code | Tests | Teil | Was fehlt |
@@ -40,12 +40,14 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Apps | Website aus Vorlage (13), Designs, Bearbeiten, Einträge | fertig | bc `templates.rs`, `templates/`, node `records.rs` | bc-t `templates`, e2e `phase9_records`, `smoke.py` | P9/T41 | Vorlagen Fotoalbum, Chat (geplant) |
 | Apps | Apps löschen (`retire`) | fertig | net `retire.rs`, CLI `app delete`, bc `sites.rs` | e2e `phase8_delete`, bc-t `sites` | P8.1 | – |
 | Apps | Server-Code (WASM) + Ereignis-Log je App | fertig | node `appserver.rs`, `bridge-wasm` | e2e `phase5_appserver` (1 Test) | P5 | API nur direkt am Host (Zeile unten) |
-| Apps | App-API über den Leser (Bridge-Browser, „View“) | geplant | – (`node/reader.rs` liefert nur Dateien) | – | T47 Z2 | Gästebuch & Co. gehen dort nur, wenn der eigene Knoten Host ist |
+| Apps | App-API über den Leser (Bridge-Browser, „View“) | geplant | – (`node/reader.rs` liefert nur Dateien) | – | T47 Z2c | Gästebuch & Co. gehen dort nur, wenn der eigene Knoten Host ist |
 | Apps | Websites voneinander trennen (Sandbox, Speicher) | fertig | node `apps.rs`, `public.rs`, sdk/javascript | e2e `phase10_sites`, `smoke.py` | T36 | – |
 | Apps | Mithosten: Owner wählt Hosts | getestet | bc `sites.rs` (`app-hosts`), node `apps.rs` | bc-t `hosts`, e2e `phase4_apps` | P8/T47 | Status je Host im Dialog (T47 Ziel 2) |
 | Apps | Mithost zeigt Websites, Tor weicht aus, „View“ über laufenden Knoten | fertig | node `public.rs`, gate `route.rs`, `proxy.rs`, bc `public.rs` | bc-t `hosts`, e2e `phase7_public`, gate-Tests | T47 Z1 | Paddy-Nachtest (PLAN_TEIL47) |
-| Apps | Eigene Websites/Apps von Mitglieds-Knoten | halb | node `/v4/app/publish` (Sitzung), sdk/rust `publish_folder` | e2e `phase4_apps` (nur Owner-Fälle) | T47 Z2 | CLI + BridgeControll nur am Owner; Mitglieds-Schlüssel in Einladungsnetzen; Knöpfe |
-| Apps | Mithost-Anfrage: annehmen, ablehnen, austreten | geplant | – (Host nimmt jede Version an, die ihn nennt) | – | T47 Z2 | alles |
+| Apps | Betreiber-Schlüssel: Knoten trägt seinen Betreiber ins Log (`keeper`), Anmelden am eigenen Knoten | fertig | net `keeper.rs`, `state.rs`, node `network/keeper.rs`, `network/gateway.rs`, bc `keeper.rs` (ein Schlüssel je Netz und PC) | net-t `net_keeper`, e2e `phase10_member_sites`, U | T47 Z2a | Paddy-Test (PLAN_TEIL47); Status-Anzeige im Owner-Dashboard, wer wessen Betreiber ist |
+| Apps | Eigene Websites/Apps von Mitglieds-Knoten („Your websites“: hochladen, Vorlage, neue Version, Einträge, löschen) | fertig | bc `sites.rs`, `templates.rs`, `ops.rs` (`member_sites`), `ui/app.js`, bin `apps.rs` (Mitglieds-Ordner), node `names.rs`, `appserver.rs` | bc-t `member_sites`, `sites`, e2e `phase10_member_sites`, bin U | T47 Z2a | Paddy-Test; Adressen und Mithosts für Mitglieder (T47 Z2b) |
+| Apps | Owner-Regel „Mitglieds-Websites ab Stufe N“ (`apps.min_level`, neue Netze 1) | fertig | bc `sites.rs` (`apps-min-level`), `wizard.rs`, node `admin.rs` (`NetOptions`), `ui/app.js` | bc-t `member_sites` | T47 Z2a | Paddy-Test; Stufe 3 nur per Kommandozeile |
+| Apps | Mithost-Anfrage: annehmen, ablehnen, austreten | geplant | – (Host nimmt jede Version an, die ihn nennt; Entwurf docs/07 §11.6) | – | T47 Z2b | alles |
 | Apps | Version vor Ablauf (1 Jahr) neu signieren | geplant | – | – | (07 §9) | Website erlischt nach 1 Jahr ohne „neue Version“ |
 | Apps | Verwaiste/fehlende Blob-Dateien aufräumen | geplant | – | – | (07 §9) | alles |
 
@@ -79,7 +81,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Bereich | Feature | Status | Code | Tests | Teil | Was fehlt |
 |---|---|---|---|---|---|---|
 | BC | Knoten verwalten (Start/Stop, Watchdog, Log, Einstellungen) | getestet | bc `supervisor.rs`, `ops.rs` | bc-t `control`, `supervision` | P3 | – |
-| BC | Owner-Dashboard (Mitglieder, Siegel, Log-Alarm, „Was kann mein Netz?“) | fertig | bc `ops.rs`, `ui/app.js` | bc-t `control`, `smoke.py` | P3/P7 | Mitglieds-Dashboard zeigt nur die eigene Stufe (T47 Z2) |
+| BC | Owner-Dashboard (Mitglieder, Siegel, Log-Alarm, „Was kann mein Netz?“) | fertig | bc `ops.rs`, `ui/app.js` | bc-t `control`, `smoke.py` | P3/P7 | Mitglieds-Dashboard: eigene Stufe + „Your websites“ (T47 Z2a); Mithosts/Namen dort fehlen (Z2b) |
 | BC | Bridge-Browser | fertig | bc `browser.rs` | bc-t `browser`, `security` | P4 | Login und App-API (s. o.) |
 | BC | Selbst-Update | halb | bc `update.rs`, bin `release.rs`, `release.yml` | bc-t `update`, bin `tests/release.rs` | P8.4 | **inaktiv**: `RELEASE_KEYS` leer (T48) |
 | BC | Owner-Backup, Netz wiederherstellen | fertig | bc `backup.rs`, bin `backup.rs` | bc-t `backup`, e2e `phase8_backup`, net-t `net_backup` | P8.5 | – |

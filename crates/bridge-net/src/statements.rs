@@ -92,11 +92,13 @@ pub enum Kind {
     Retire,
     /// Where the owner's encrypted backup lies (docs/12 §10; log, net key or admin with `rules`).
     Backup,
+    /// The member key behind a node (docs/07 §11.1, ADR 0037; log, node and keeper).
+    Keeper,
 }
 
 impl Kind {
     /// The kinds that are entries of the transparency log.
-    pub const LOG_KINDS: [Kind; 12] = [
+    pub const LOG_KINDS: [Kind; 13] = [
         Kind::Manifest,
         Kind::Delegation,
         Kind::Invite,
@@ -109,6 +111,7 @@ impl Kind {
         Kind::Federation,
         Kind::Retire,
         Kind::Backup,
+        Kind::Keeper,
     ];
 
     /// Wire name (`t`).
@@ -133,6 +136,7 @@ impl Kind {
             Self::Federation => "federation",
             Self::Retire => "retire",
             Self::Backup => "backup",
+            Self::Keeper => "keeper",
         }
     }
 
@@ -158,6 +162,7 @@ impl Kind {
             "federation" => Self::Federation,
             "retire" => Self::Retire,
             "backup" => Self::Backup,
+            "keeper" => Self::Keeper,
             _ => return None,
         })
     }

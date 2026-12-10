@@ -35,6 +35,7 @@ pub(crate) mod endpoints;
 mod federation;
 mod gateway;
 mod gossip;
+mod keeper;
 mod operator;
 mod peer;
 mod relay;
@@ -112,6 +113,9 @@ pub struct NetTiming {
     /// A node with `probe`: join / register at the watchers this often; a watcher keeps a registration 24 times this
     /// long (docs/06 §11.5).
     pub register: Duration,
+    /// Keeper: check this often whether the node's keeper entry holds (docs/07 §11.1); after an attempt the next one
+    /// waits thirty times this long.
+    pub keeper: Duration,
 }
 
 impl Default for NetTiming {
@@ -131,6 +135,7 @@ impl Default for NetTiming {
             watch: Duration::from_secs(10),
             blocklists: Duration::from_secs(5 * 60),
             register: Duration::from_secs(10 * 60),
+            keeper: Duration::from_secs(10),
         }
     }
 }
@@ -154,6 +159,7 @@ impl NetTiming {
             watch: Duration::from_millis(200),
             blocklists: Duration::from_millis(300),
             register: Duration::from_millis(500),
+            keeper: Duration::from_millis(200),
         }
     }
 }
@@ -667,6 +673,8 @@ pub(crate) struct NetRuntime {
     pub(crate) peer_addresses: bridge_transport::PeerAddresses,
     /// The blocklists that apply (docs/08 §9): replaced as a whole, read as a cheap snapshot.
     pub(crate) blocklists: Mutex<Arc<bridge_net::Blocklists>>,
+    /// Keeper: no attempt before this time (ms; docs/07 §11.1).
+    pub(crate) keeper_next: Mutex<i64>,
 }
 
 /// The first pause before a damaged transition head is fetched again (it doubles up to 64 times this).
@@ -747,6 +755,7 @@ impl NetRuntime {
             invite: config.invite.clone(),
             peer_addresses,
             blocklists: Mutex::new(Arc::new(blocklists)),
+            keeper_next: Mutex::new(i64::MIN),
         })
     }
 }
@@ -872,6 +881,7 @@ pub(crate) fn spawn(node: &Node) -> Vec<JoinHandle<()>> {
         tokio::spawn(duty(node.clone(), timing.watch, Duty::Watch)),
         tokio::spawn(duty(node.clone(), timing.relay_retry, Duty::Reports)),
         tokio::spawn(duty(node.clone(), timing.blocklists, Duty::Blocklists)),
+        tokio::spawn(duty(node.clone(), timing.keeper, Duty::Keeper)),
     ];
     if network.probe.is_some() {
         tasks.push(tokio::spawn(duty(node.clone(), timing.register, Duty::Register)));
@@ -892,6 +902,7 @@ enum Duty {
     Register,
     Reports,
     Blocklists,
+    Keeper,
 }
 
 /// One duty: run, then wait for the interval (or a wake-up), forever. A round never panics the task: errors are
@@ -911,6 +922,7 @@ async fn duty(node: Node, interval: Duration, duty: Duty) {
             Duty::Register => node.register_round().await,
             Duty::Reports => node.reports_round().await,
             Duty::Blocklists => node.blocklists_round().await,
+            Duty::Keeper => node.keeper_round().await,
         }
         let Some(network) = node.network() else { return };
         let wake = match duty {
@@ -924,7 +936,8 @@ async fn duty(node: Node, interval: Duration, duty: Duty) {
             | Duty::Watch
             | Duty::Register
             | Duty::Reports
-            | Duty::Blocklists => None,
+            | Duty::Blocklists
+            | Duty::Keeper => None,
         };
         match wake {
             Some(wake) => {

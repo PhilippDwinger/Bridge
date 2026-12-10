@@ -1586,6 +1586,7 @@
               h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', onclick: (event) => templateChooser(id, data, event.currentTarget) }, icon('plus'), t('template.title')))),
           h('div', { class: 'bc-list' }, appRows),
           cohostRow(net, id),
+          minLevelRow(net, id),
           bridge3Section(data, id),
           reportsSection(data, id),
           namesSection(data, id)),
@@ -1649,7 +1650,8 @@
           h('p', { class: 'bc-text', text: t('member.card_text') }),
           node.ausweis ? copyField(node.ausweis, t('member.card')) : h('p', { class: 'bc-muted bc-p0', text: t('member.card_later') }),
           h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('member.node_id') }),
-            node.node_id ? h('span', { class: 'bc-mono', id: 'node-id', text: node.node_id }) : h('span', { class: 'bc-muted', text: '–' }))),
+            node.node_id ? h('span', { class: 'bc-mono', id: 'node-id', text: node.node_id }) : h('span', { class: 'bc-muted', text: '–' })),
+          memberSites(data)),
         h('aside', { class: 'bc-cols__side' },
           publicSection(data, node.id),
           h('div', { class: 'bc-stack--tight' }, h('h2', { class: 'bc-h2', text: t('reach.label') }),
@@ -1657,6 +1659,42 @@
           node.net ? h('div', { class: 'bc-stack--tight' }, h('h2', { class: 'bc-h2', text: t('common.network') }),
             h('p', { class: 'bc-text', text: node.net.name + ' · ' + node.net.mode + ' · ' + (node.net.witnessed ? t('log.witnessed') : t('log.witnessing_plain')) }),
             h('p', { class: 'bc-mono', text: node.net.id })) : null)));
+  }
+
+  // "Your websites" at a member's node (docs/07 §11.4): the websites of its keeper - the same dialogs as the owner's,
+  // without addresses; while the node cannot host them yet, the reason in words.
+  function memberSites(data) {
+    const s = data.sites;
+    if (!s) return null;
+    const id = data.node.id;
+    const site = { net: { short: s.short }, member: true, app_keys: s.app_keys };
+    const rows = s.apps.length ? s.apps.map((a, index) => {
+      const key = s.app_keys.find((k) => k.id === a.id) || { id: a.id, name: a.name };
+      const serving = !a.banned && a.state === 'serving';
+      const state = a.banned ? pill('err', t('ban.banned'))
+        : (a.state === 'serving' ? pill('ok', t('update.version', { version: a.version }))
+          : (a.state === 'missing' ? pill('neutral', t('msite.missing')) : pill('info', t('app.fetching', { version: a.version }), 'spin')));
+      return h('div', { class: 'srv', 'data-app': a.id },
+        h('span', { class: 'srv__nr', text: nr(index) }),
+        h('div', { class: 'srv__body' }, h('span', { class: 'srv__name', text: a.name || short(a.id) }),
+          h('div', { class: 'srv__meta' }, state, chip(t('chip.app', { id: short(a.id) })))),
+        h('div', { class: 'srv__actions' },
+          serving && a.view ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.view, target: '_blank', rel: 'noopener noreferrer', title: t('app.view_hint') }, icon('external'), t('app.view')) : null,
+          !a.banned && key.records ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('app.entries'),
+            onclick: (event) => entriesDialog(id, key, event.currentTarget) }) : null,
+          !a.banned && s.ready && key.template ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('app.edit'),
+            onclick: (event) => templateEdit(id, site, key, event.currentTarget) }) : null,
+          !a.banned && s.ready && !key.template ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('app.new_version'),
+            onclick: () => siteDialog(id, site, key) }) : null,
+          h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: t('common.delete'), onclick: () => deleteSiteDialog(id, a) })));
+    }) : [h('p', { class: 'bc-empty-line', text: t('msite.none') })];
+    return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': t('msite.title'), 'data-sites': s.ready ? 'ready' : s.reason },
+      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2', text: t('msite.title') }),
+        h('div', { class: 'bc-row' },
+          h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', disabled: !s.ready, onclick: () => siteDialog(id, site, null) }, icon('plus'), t('site.upload')),
+          h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', disabled: !s.ready, onclick: (event) => templateChooser(id, site, event.currentTarget) }, icon('plus'), t('template.title')))),
+      h('p', { class: s.ready ? 'bc-muted bc-p0' : 'bc-text bc-p0', text: s.ready ? t('msite.ready') : s.reason_text }),
+      h('div', { class: 'bc-list' }, rows));
   }
 
   // ---------- Bridge 3 servers (docs/11 §8) ----------
@@ -2204,8 +2242,8 @@
       appKey ? h('p', { class: 'bc-muted bc-p0', text: t('site.new_version_of', { name: appKey.name }) }) : field('site-name', t('site.name'), name),
       field('site-entry', t('site.entry'), entry, t('site.entry_hint')),
       field('site-description', t('site.description'), description),
-      appKey ? null : addressField,
-      h('p', { class: 'bc-muted bc-p0', text: t('site.upload_text') }),
+      appKey || data.member ? null : addressField,
+      h('p', { class: 'bc-muted bc-p0', text: data.member ? t('msite.upload_text') : t('site.upload_text') }),
     ];
     formDialog(appKey ? t('site.upload_version') : t('site.upload'), null, body, t('site.upload_button'), async () => {
       setFieldError('site-folder', null);
@@ -2213,7 +2251,7 @@
       setFieldError('site-address', null);
       const payload = Object.assign(request(), { description: description.value.trim() });
       if (appKey) payload.app = appKey.id;
-      else Object.assign(payload, { name: name.value.trim(), address: address.value.trim().toLowerCase() });
+      else Object.assign(payload, { name: name.value.trim(), address: data.member ? '' : address.value.trim().toLowerCase() });
       let result;
       try {
         result = await api('POST', '/api/nodes/' + ownerId + '/site-publish', payload);
@@ -2361,7 +2399,7 @@
       fieldEls,
       h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', id: 'tpl-design-label', text: t('template.design') }), designs),
       appKey ? h('p', { class: 'bc-muted bc-p0', text: t('template.new_version_of', { name: appKey.name }) }) : field('tpl-name', t('site.name'), name),
-      appKey ? null : addressField,
+      appKey || data.member ? null : addressField,
       field('tpl-description', t('site.description'), description),
       template.records ? h('p', { class: 'bc-muted bc-p0', text: t('template.records_hint') }) : null,
       general,
@@ -2377,7 +2415,7 @@
       }
       const payload = { template: template.id, design, settings, description: description.value.trim() };
       if (appKey) payload.app = appKey.id;
-      else Object.assign(payload, { name: name.value.trim(), address: address.value.trim().toLowerCase() });
+      else Object.assign(payload, { name: name.value.trim(), address: data.member ? '' : address.value.trim().toLowerCase() });
       let result;
       try {
         result = await api('POST', '/api/nodes/' + ownerId + '/template-publish', payload);
@@ -2516,6 +2554,21 @@
     return h('div', { class: 'bc-row bc-list-after', 'data-cohosts': on ? 'on' : 'off' },
       h('span', { class: 'bc-muted', text: on ? t('cohost.state_on') : t('cohost.state_off') }),
       h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: on ? t('cohost.off_button') : t('cohost.on_button'), onclick: () => change(!on) }));
+  }
+
+  // From which level members put up websites on their own nodes (docs/07 §11.3): the network rule apps.min_level,
+  // switched by the owner through the system layer's confirmation.
+  function minLevelRow(net, ownerId) {
+    const level = net.apps_min_level || 0;
+    const meaning = [t('minlevel.meaning_0'), t('minlevel.meaning_1'), t('minlevel.meaning_2'), t('minlevel.meaning_3')][Math.min(level, 3)];
+    const path = '/api/nodes/' + ownerId + '/apps-min-level';
+    const change = (want) => SYS.confirm({
+      title: sys('minlevel.title', { level: want }), text: want > level ? sys('minlevel.text_up') : sys('minlevel.text_down'),
+      ok: sys('minlevel.button', { level: want }), danger: want > level, path,
+      run: (pass) => api('POST', path, { level: want }, pass).then(() => { toast('ok', t('minlevel.done', { level: want })); refresh(); }) });
+    return h('div', { class: 'bc-row bc-list-after', 'data-min-level': String(level) },
+      h('span', { class: 'bc-muted', text: t('minlevel.state', { level }) + ' ' + meaning }),
+      [0, 1, 2].filter((l) => l !== level).map((l) => h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('minlevel.button', { level: l }), onclick: () => change(l) })));
   }
 
   function contactDialog(ownerId, current) {

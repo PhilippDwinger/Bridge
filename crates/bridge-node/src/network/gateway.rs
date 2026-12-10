@@ -31,6 +31,11 @@ enum HomeRejected {
     Invalid(NodeError),
 }
 
+/// Whether `id` is the keeper of the node `me` (an entry in effect, docs/07 §11.1).
+fn is_keeper_of(core: &super::Core, me: &Id, id: &Id, now: i64) -> bool {
+    core.state.keeper_of(me, now).is_some_and(|(keeper, _)| &keeper == id)
+}
+
 /// Where an envelope for a recipient goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Route {
@@ -42,17 +47,19 @@ pub(crate) enum Route {
 
 impl Node {
     /// Network checks of a login (after its signature was verified): this node is a gateway, the caller is a
-    /// member and not banned; an attached `home` statement is checked and stored.
+    /// member and not banned; an attached `home` statement is checked and stored. A node that is no gateway takes
+    /// only its own keeper (docs/07 §11.2) - for uploads, without a home here.
     pub(crate) async fn net_login(&self, card: &KeyCard, home: Option<&Value>, now: i64) -> NodeResult<()> {
         let (me, net) = (self.inner.identity.id().clone(), self.inner.net.clone());
-        let max_homes = self.with_core(|core| -> NodeResult<u64> {
-            if !core.is_gateway(&me, now) {
+        let (max_homes, gateway) = self.with_core(|core| -> NodeResult<(u64, bool)> {
+            let gateway = core.is_gateway(&me, now);
+            if !gateway && !is_keeper_of(core, &me, card.id(), now) {
                 return Err(NodeError::forbidden("this node is not a gateway of the network (yet)"));
             }
             core.state.check_login(card.id(), now)?;
-            Ok(core.state.manifest().limits.members)
+            Ok((core.state.manifest().limits.members, gateway))
         })??;
-        let Some(home) = home else { return Ok(()) };
+        let Some(home) = home.filter(|_| gateway) else { return Ok(()) };
         let statement = Statement::from_value(home.clone())?;
         let checked = Home::check(&statement, &net, card, now)?;
         if checked.node != me {
@@ -76,13 +83,14 @@ impl Node {
     }
 
     /// Network check of every session use: this node is still a gateway, the caller still a member.
-    pub(crate) fn net_session_check(&self, id: &Id, now: i64) -> NodeResult<()> {
+    pub(crate) fn net_session_check(&self, id: &Id, usage: crate::agents::Use, now: i64) -> NodeResult<()> {
         if self.network().is_none() {
             return Ok(());
         }
         let me = self.inner.identity.id();
         self.with_core(|core| -> NodeResult<()> {
-            if !core.is_gateway(me, now) {
+            let keeper = usage == crate::agents::Use::Publish && is_keeper_of(core, me, id, now);
+            if !core.is_gateway(me, now) && !keeper {
                 return Err(NodeError::forbidden("this node is no longer a gateway of the network"));
             }
             core.state.check_login(id, now)?;

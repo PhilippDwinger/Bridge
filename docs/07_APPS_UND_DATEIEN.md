@@ -316,7 +316,11 @@ kennt `/v4/app/…`, `/v4/node/app` und `/app/…` nicht (`404`).
   an (nur für den Besitzer lesbar, nie auf einen Host kopieren) und zeigt die App-ID.
 - `bridge-node app publish --data <ordner> --app <id> --folder <pfad> [--host <knoten-id>]… [--entry index.html]
   [--description <text>] [--node <adresse>]` veröffentlicht den Ordner als nächste Version (Version + 1; ohne
-  `--host` die Hosts der letzten Version, sonst der Owner-Knoten).
+  `--host` die Hosts der letzten Version, sonst der Owner-Knoten). Die Version zählt von der höheren Zahl weiter: was
+  die Hosts zeigen oder was dieser Ordner zuletzt veröffentlicht hat (Notiz `apps/<app-id>.version`) – ein Host, der
+  eine App gestoppt hat (§4 „Aufhören“), kennt ihren Rang noch, zeigt sie aber nicht mehr. Beim Hochladen wartet der
+  Client auf `RATE_LIMITED` die verlangte Zeit (höchstens 10 s, höchstens 5 Versuche je Anfrage) – ein Ordner mit vielen
+  kleinen Dateien schickt viele Anfragen auf einmal.
 - `bridge-node app hosts --data <ordner> --app <id> [--add <knoten-id>]… [--remove <knoten-id>]… [--node <adresse>]`
   macht eine neue Version mit denselben Dateien und geänderten Hosts.
 - *Review 7*: Fallen dabei Hosts weg (`app hosts --remove`, `app publish --host …` mit anderen Hosts), gibt die
@@ -414,3 +418,100 @@ Owner-Knotens **„Neue Version“** (Version + 1, dieselben Hosts). Dahinter di
   App-Schlüssel.
 - **BridgeControll**: „Löschen“ bei eigenen Apps (Rückfrage mit Name und Adresse; „kann nicht rückgängig gemacht
   werden“), dahinter dieselbe Funktion.
+
+## 11. Websites von Mitgliedern (Teil 47 Ziel 2, ADR 0037)
+Paddy (09.12.2026): **Jeder Knoten**, nicht nur der Owner, lädt eigene Websites und Apps hoch, wählt Mithosts und fragt
+andere Knoten an. Mitglieder veröffentlichen im Netz ab Stufe 1 (Standard), öffentlich wie bisher ab Stufe 2; ohne
+Rückfrage hosten nur die eigenen Knoten. Gebaut in drei Schritten: **2a** Betreiber-Schlüssel und Hochladen (§11.1–11.5),
+**2b** Mithost-Anfragen (§11.6), **2c** App-API über den Leser (§11.7).
+
+### 11.1 Betreiber-Schlüssel und Log-Art `keeper`
+- Der Mensch hinter einem PC hat je Netz einen **Mitglieds-Schlüssel** (Rolle `client`, Datei `owner-key.json` im
+  Ordner des Knotens wie bisher, §8). Er ist **Inhaber** der Apps und Namen, die dieser PC veröffentlicht.
+- Mehrere Knoten desselben Netzes auf einem PC nutzen **denselben** Schlüssel: BridgeControll legt ihn vor dem Start
+  in den Ordner jedes Knotens – den vorhandenen des Owner-Knotens, sonst den des ältesten Knotens dieses Netzes, sonst
+  einen neuen. Ein vorhandener Schlüssel wird nie überschrieben.
+- Jeder Knoten trägt diesen Schlüssel als seinen **Betreiber** ins Log ein (Log-Art `keeper`, 06 §3):
+  `{"node":"<knoten-id>","keeper":"<mitglieds-id>","node_card":<karte des knotens>,"card":<karte des betreibers>}`,
+  unterschrieben von **Knoten und Betreiber** (`sigs`) – kein Knoten kann eine fremde Identität als Betreiber
+  eintragen. Regeln (Zustand, 06 §6):
+  - gültig nur, wenn der Knoten eine Stufe hat (Mitglied oder Siegel) und keiner der beiden gesperrt ist; nicht in
+    **geschlossenen** Netzen (dort nimmt nur ein Admin auf); Laufzeit höchstens 1 Jahr;
+  - je Knoten gilt der neueste Eintrag (er ersetzt den vorigen, auch mit anderem Betreiber); je Betreiber höchstens
+    **16 Knoten**; je Knoten höchstens **4 Einträge am Tag**; alle Einträge zusammen höchstens `limits.members`, und sie
+    zählen zum Topf der Namens-Einträge (06 §5), damit sie den allgemeinen Topf nicht aufbrauchen;
+  - **Wirkung**: Der Betreiber ist Mitglied, solange einer seiner Einträge gilt und dessen Knoten eine Stufe hat, und
+    hat die Stufe seines besten Knotens, **höchstens 2** (Stufe 3 für Menschen gibt nur ein Siegel des Owners). Eine
+    Stufe kommt nur über einen Schritt: die Stufe eines Knotens zählt nie über einen Betreiber-Eintrag.
+  - Widerruf durch Knoten, Betreiber oder Admin mit `members`; Widerruf oder Sperre von Knoten oder Betreiber beendet
+    die Wirkung sofort.
+- **Der Knoten trägt sich selbst ein**: Liegt `owner-key.json` in seinem Datenordner, prüft er alle 10 s, ob ein
+  Eintrag mit genau diesem Schlüssel gilt (noch mindestens 60 Tage). Sonst unterschreibt er einen neuen (1 Jahr) und
+  reicht ihn ein – als Log-Führer selbst, als Empfänger beim Log-Führer, sonst über einen Empfänger:
+  `POST /v4/node/keeper` mit `rq` des Knotens (`op:"keeper"`, `body:{"statement":…}`); der Empfänger prüft
+  Anfrage und Eintrag wie der Log-Führer und gibt ihn weiter. Nach einem Versuch wartet der Knoten 5 Minuten.
+- **Ein Mitglieds-Schlüssel je Netz und PC**: BridgeControll legt vor dem Start eines Knotens `owner-key.json` in seinen
+  Ordner, falls dort keiner liegt – den des Owner-Knotens dieses Netzes auf diesem PC, sonst den des ältesten Knotens
+  dieses Netzes hier, sonst einen neuen. Ein vorhandener Schlüssel wird nie ersetzt. So hosten alle Knoten eines PCs in
+  einem Netz die Websites derselben Person.
+
+### 11.2 Hochladen beim eigenen Knoten
+- Anmelden geht sonst nur an Empfängern (06 §8). Neu: Ein Knoten nimmt die Anmeldung **seines eigenen Betreibers**
+  (gültiger `keeper`-Eintrag) auch an, wenn er kein Empfänger ist. Diese Sitzung dient **nur** dem Hochladen
+  (`/v4/blob/begin`, `/v4/blob/chunk`) und Veröffentlichen (`/v4/app/publish`); `home` wird dort nicht gespeichert,
+  alles andere antwortet `403`.
+- Der eigene Knoten hostet: Er braucht ein Siegel mit `web` (Stufe ≥ 1) – vom Wächter (Beitritt mit „Host apps“, Proben)
+  oder vom Owner.
+
+### 11.3 Regeln des Owners, Schutz
+- `apps.min_level` (06 §4) gilt für Mitglieder wie für alle. **Neue Netze** aus BridgeControll bekommen `min_level: 1`;
+  ältere behalten ihren Wert (ohne das Feld: 0). Im Owner-Dashboard unter den Websites: „Members put up their own
+  websites from level N“ mit Knöpfen für die anderen Stufen **0, 1 und 2** (`POST /api/nodes/<owner>/apps-min-level`
+  `{"level"}`, Bestätigung der Systemschicht, neue Manifest-Version mit dem Admin-Schlüssel wie beim Meldeweg;
+  `apps.public_level` bleibt). Höher stellen stoppt die Websites der Inhaber darunter sofort bei allen Hosts (§4
+  „Aufhören“); sie kommen mit einer neuen Version zurück, sobald die Stufe reicht. Stufe 3 bietet BridgeControll nicht an: Ein Betreiber bekommt von seinem Knoten höchstens
+  Stufe 2, Stufe 3 beendete also alle Mitglieds-Websites, und der Mitglieds-Schlüssel des Owners bräuchte ein Siegel der
+  Stufe 3 (Mehr-Augen). Wer das will, setzt es mit der Kommandozeile.
+- Besucher aus dem Internet sehen wie bisher nur Websites von Inhabern ab Stufe 2 (docs/11 §5) – bei Mitgliedern also,
+  wenn ihr Knoten Stufe 2 hat.
+- Der Owner sperrt Mitglieds-Websites mit „Block“ (Sperre der App, umkehrbar); löschen (`retire`) kann nur der Inhaber.
+- Die Ordner-Prüfung von §8a (keine Schlüsseldateien, nicht im App-Ordner von BridgeControll) gilt für alle.
+
+### 11.4 BridgeControll: „Your websites“ im Dashboard eines Mitglieds-Knotens
+- Liste der eigenen Apps (Schlüssel im Ordner dieses Knotens) mit „New version“, „View“, „Delete“, bei Vorlagen „Edit“
+  und „Entries“; Knöpfe „Upload website“ und „Website from template“ (dieselben Dialoge wie beim Owner).
+- Darüber der Stand und, wenn Hochladen noch nicht geht, der Grund (in dieser Reihenfolge): geschlossenes Netz, kein
+  Mitglieds-Schlüssel im Ordner, der Knoten selbst hat keine Stufe (beigetreten ohne „Host apps“ und nicht gesiegelt –
+  nur Proben-Knoten treten als Mitglied bei), Betreiber-Eintrag noch nicht im Log, Stufe unter der Regel des Netzes,
+  kein `web`-Siegel des Knotens.
+- **Hochladen**: Ordner prüfen (§8a), App-Schlüssel im Ordner dieses Knotens, Betreiber meldet sich am eigenen Knoten
+  an, Hosts = dieser Knoten (neue Version: die bisherigen Hosts).
+- **Löschen**: `retire` (App-Schlüssel + Betreiber), eingereicht über einen Empfänger: `POST /v4/names/submit` nimmt
+  dafür auch den Rückzug einer **eigenen** App (Inhaber = angemeldetes Mitglied).
+- **Einträge** der Vorlagen: `POST /v4/admin/app-entries` und `/v4/admin/app-entry-remove` nehmen auch Anfragen des
+  **Inhabers** genau dieser App an (unterschrieben mit seinem Schlüssel, Karte aus der gehosteten Version).
+- Was noch fehlt, prüft BridgeControll **vor** dem Anlegen eines App-Schlüssels (ein abgewiesener Versuch hinterlässt
+  nichts); eine Adresse beim Hochladen wird abgewiesen.
+- Namen („Address“) und Mithosts für Mitglieder: Schritt 2b.
+
+### 11.5 Abnahme (Schritt 2a)
+- `bridge-net`: Feldprüfung, beide Signaturen, ein Eintrag je Knoten, höchstens 16 je Betreiber, geschlossene Netze,
+  Sperre und Widerruf von Knoten und Betreiber, Stufe höchstens 2 und höchstens die des Knotens, kein zweiter Schritt,
+  Abspielen ergibt denselben Zustand.
+- Knoten (e2e): Ein Mitglied tritt per Einladung bei; sein Knoten trägt den Betreiber selbst ein; der Betreiber meldet
+  sich am eigenen Knoten (kein Empfänger) an, lädt hoch und veröffentlicht; die Website wird ausgeliefert; löschen über
+  einen Empfänger. Angriffe: ein fremder Schlüssel meldet sich am Nicht-Empfänger an (`403`); die Betreiber-Sitzung für
+  `send`/`poll` (`403`); ein Eintrag mit fremdem Betreiber ohne dessen Unterschrift; gesperrter Knoten → Betreiber kein
+  Mitglied mehr; `min_level` über der Stufe; Rückzug fremder Apps über `names/submit`; Einträge fremder Apps.
+- BridgeControll: Mitglied lädt hoch, Vorlage, neue Version, Einträge, Löschen; nur eigene Apps; Owner-Schalter.
+
+### 11.6 Mithost-Anfragen (Schritt 2b – Entwurf, noch nicht gebaut)
+- Ein Host nimmt eine Version, die ihn nennt, nur noch an, wenn ihr Inhaber **sein eigener Betreiber** ist oder sein
+  Betreiber zugestimmt hat. Sonst merkt er sie als **Anfrage** (begrenzt je Inhaber und Knoten, mit Ablauf); BridgeControll
+  zeigt sie dem Host-PC (Name, Inhaber, Stufe, Größe) mit „Accept“/„Decline“; „Leave“ beendet das Mithosten jederzeit.
+  Zustimmung und Austreten unterschreibt der Betreiber. Beim Umstellen gelten bisher gehostete Apps als angenommen.
+- „Hosts“ und „Address“ auch für Mitglieder; je Host im Dialog „serving“ / „asked“ / „declined“ / „not reachable“.
+
+### 11.7 App-API über den Leser (Schritt 2c – Entwurf)
+- Der Leser reicht `POST /app/<id>/api/…` an einen Host der App weiter, damit Vorlagen mit Einträgen (Gästebuch & Co.)
+  auch im Bridge-Browser und unter „View“ gehen, wenn der eigene Knoten nicht Host ist.

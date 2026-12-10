@@ -391,8 +391,12 @@ fn create(flags: &Flags) -> Result<(), String> {
         "forbidden" => false,
         _ => return Err("--adult: allowed or forbidden".into()),
     };
-    let options =
-        admin::NetOptions { short: flags.one("--short").map(str::to_owned), contact: Some(contact.to_owned()), adult };
+    let options = admin::NetOptions {
+        short: flags.one("--short").map(str::to_owned),
+        contact: Some(contact.to_owned()),
+        adult,
+        apps_min_level: None,
+    };
     let created = admin::create_network_with_options(
         &data,
         flags.need("--name")?,

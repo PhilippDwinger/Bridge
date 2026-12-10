@@ -9,6 +9,9 @@
 //!   and so is any folder with `admin-key.json`, `owner-key.json`, `node-key.json` or an app key anywhere below it.
 //! - The owner node hosts: without a `web` seal it is sealed again (level 3, its services + `web`, its own card). The
 //!   member key of this PC gets level 2 first (like for names), so the site shows in the safe search.
+//! - A member's node (docs/07 §11.4) hosts the websites of its keeper (the member key in its folder): no admin key,
+//!   nothing sealed here - the node needs its `web` seal from a watcher or the owner, the keeper the level the network
+//!   asks. Addresses and co-hosts for members come with step 2b.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -27,7 +30,7 @@ use bridge_node_cli::apps::{APPS_DIR, OWNER_KEY_FILE};
 use serde_json::{Map, Value, json};
 
 use crate::browser::reader_origin;
-use crate::config::NodeEntry;
+use crate::config::{NodeEntry, NodeRole};
 use crate::ops::{admin_client, entry_of, patient};
 use crate::texts;
 use crate::{App, now_ms};
@@ -243,10 +246,40 @@ async fn checked_folder(app: &App, body: &Map<String, Value>) -> Result<(PathBuf
     Ok((resolved, info, start))
 }
 
+/// Whether the websites of this node's folder may be published from here: the owner node (its admin key) or a member's
+/// node (its keeper's websites, docs/07 §11.4).
+pub(crate) fn publisher(app: &App, entry: &NodeEntry) -> Result<(), String> {
+    match entry.role {
+        NodeRole::Owner => admin_client(app, entry).map(|_| ()),
+        NodeRole::Member => Ok(()),
+    }
+}
+
+/// Who moderates the entries of a website of this node's folder: the admin key at the owner node, the keeper (the
+/// app's owner) at a member's node - its node must be running (network and node ID from its status).
+pub(crate) async fn moderator(app: &App, entry: &NodeEntry) -> Result<AdminClient, String> {
+    if entry.role == NodeRole::Owner {
+        return admin_client(app, entry);
+    }
+    let (net, node) = {
+        let cache = app.poller.cache(&entry.id);
+        let cache = cache.read().await;
+        let net = cache.net.as_ref().map(|view| view.net.clone());
+        let node = cache.info.as_ref().map(|info| info.card.id().clone());
+        net.zip(node).ok_or(texts::t("browser.loading"))?
+    };
+    let dir = app.node_dir(entry);
+    let keeper = tokio::task::spawn_blocking(move || bridge_node::keyfile::load_existing(&dir.join(OWNER_KEY_FILE)))
+        .await
+        .map_err(|e| e.to_string())??
+        .ok_or(texts::t("site.member_no_key"))?;
+    AdminClient::signer(keeper, &entry.local_url(), &net, &node)
+}
+
 /// `POST /api/nodes/<id>/site-check` `{"folder","entry"?}`: what the folder holds and what stops an upload.
 pub async fn check(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
-    admin_client(app, &entry)?;
+    publisher(app, &entry)?;
     let (_, info, start) = checked_folder(app, body).await?;
     Ok(folder_json(&info, &start))
 }
@@ -299,13 +332,16 @@ pub(crate) struct Checked {
 /// nothing changes in the network for a form with a mistake.
 pub(crate) async fn checked_request(app: &App, id: &str, body: &Map<String, Value>) -> Result<Checked, String> {
     let entry = entry_of(app, id).await?;
-    admin_client(app, &entry)?;
+    publisher(app, &entry)?;
     let dir = app.node_dir(&entry);
     let description = text(body, "description").trim().to_owned();
     check_text(&description, 0, MAX_APP_DESCRIPTION_CHARS, false, "description")
         .map_err(|_| texts::t("site.description_size").to_owned())?;
     let address = text(body, "address").trim().to_ascii_lowercase();
     if !address.is_empty() {
+        if entry.role != NodeRole::Owner {
+            return Err(texts::t("site.member_no_address").into());
+        }
         check_name(&address).map_err(|_| texts::t("site.bad_address").to_owned())?;
     }
     let existing = match text(body, "app").trim() {
@@ -341,10 +377,17 @@ pub(crate) async fn publish_folder(
 ) -> Result<Value, String> {
     let Checked { description, address, existing, name } = checked;
     let entry = entry_of(app, id).await?;
-    let admin = admin_client(app, &entry)?;
     let dir = app.node_dir(&entry);
-    crate::moderation::operator_ready(app, &entry, &admin).await?;
-    let resealed = web_host_ready(&entry, &admin).await?;
+    // The owner node makes itself a host; a member's node needs its seal from a watcher or the owner (the library
+    // explains what is missing).
+    let resealed = if entry.role == NodeRole::Owner {
+        let admin = admin_client(app, &entry)?;
+        crate::moderation::operator_ready(app, &entry, &admin).await?;
+        web_host_ready(&entry, &admin).await?
+    } else {
+        crate::ops::member_ready(app, &entry).await?;
+        false
+    };
     let (app_id, new) = match existing {
         Some(app_id) => (app_id, false),
         None => {
@@ -400,7 +443,7 @@ pub(crate) async fn publish_folder(
 /// in the owner node's folder.
 pub async fn delete(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
-    admin_client(app, &entry)?;
+    publisher(app, &entry)?;
     let dir = app.node_dir(&entry);
     let app_id = Id::parse(text(body, "app").trim()).map_err(|_| texts::t("site.no_app_id").to_owned())?;
     let keys = crate::moderation::app_keys(&dir).await;
@@ -503,6 +546,37 @@ pub async fn set_public_hosts(app: &App, id: &str, body: &Map<String, Value>) ->
         .map_err(|e| texts::fill("cohost.refused", &[("error", &e.to_string())]))?;
     let submitted = patient(|| admin.submit(&statement)).await?;
     Ok(json!({"ok": true, "changed": true, "on": on, "version": manifest.version, "index": submitted.index}))
+}
+
+/// Highest `apps.min_level` BridgeControll sets: a member's node gives its keeper at most level 2 (docs/07 §11.1), so
+/// 3 would end all member websites - and the owner's member key would need a level-3 seal (several admins).
+pub const MAX_MIN_LEVEL: u8 = 2;
+
+/// `POST /api/nodes/<owner>/apps-min-level` `{"level":0-2}` (docs/07 §11.3): the level members need to publish
+/// websites - `apps.min_level` in a new manifest version, signed with the admin key; `apps.public_level` stays.
+pub async fn set_min_level(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
+    let level = body
+        .get("level")
+        .and_then(Value::as_u64)
+        .and_then(|level| u8::try_from(level).ok())
+        .filter(|level| *level <= MAX_MIN_LEVEL)
+        .ok_or(texts::t("minlevel.bad"))?;
+    let entry = entry_of(app, id).await?;
+    let admin = admin_client(app, &entry)?;
+    let (_, state) = patient(|| admin.load_state()).await?;
+    if state.manifest().app_min_level() == level {
+        return Ok(json!({"ok": true, "changed": false, "level": level}));
+    }
+    let mut manifest = state.manifest().next_version();
+    let public_level = manifest.apps.as_ref().and_then(|rules| rules.public_level);
+    manifest.apps =
+        (level > 0 || public_level.is_some()).then_some(bridge_net::AppRules { min_level: level, public_level });
+    let statement = admin.sign(&manifest, YEAR_MS)?;
+    state
+        .validate_candidate(&statement, now_ms())
+        .map_err(|e| texts::fill("cohost.refused", &[("error", &e.to_string())]))?;
+    let submitted = patient(|| admin.submit(&statement)).await?;
+    Ok(json!({"ok": true, "changed": true, "level": level, "version": manifest.version, "index": submitted.index}))
 }
 
 fn ids(list: &[Id]) -> Vec<&str> {

@@ -1,7 +1,7 @@
 //! "Website hochladen" end to end (docs/07 §8a, ADR 0017 Nachtrag 4) - the owner node a real process of this program:
 //! a fresh network (owner node without `web`) → check a folder → upload it with an address → the owner node was sealed
 //! with `web`, serves the site, the address resolves in the Bridge-Browser → a new version → and the refusals: keys in
-//! the folder, BridgeControll's own folder, bad names, a wrong form, a node that is no owner.
+//! the folder, BridgeControll's own folder, bad names, a wrong form, a member node that hosts no websites yet.
 
 mod common;
 
@@ -185,12 +185,25 @@ async fn refusals_change_nothing() -> TestResult {
     assert_eq!(dash["app_keys"], json!([]), "no app key was made");
     assert!(!owner_dir.join("owner-key.json").exists() || dash["apps"].as_array().is_some_and(Vec::is_empty));
 
-    // Only an owner node uploads: a member node of this PC is refused.
+    // A member node of this PC checks folders too (docs/07 §11.4), but it uploads only once it hosts websites - and
+    // never with an address (step 2b): refused before any app key is made.
     let link = created["link"].as_str().ok_or("no link")?.to_owned();
     let member = app.join(&link, "laptop").await?;
-    let (status, answer) = app.post(&format!("/api/nodes/{member}/site-check"), &json!({"folder": good_path})).await?;
-    assert_eq!(status, 400);
-    assert!(answer["error"].as_str().is_some_and(|e| e.contains("owner")), "{answer}");
+    wait_for(60, "member node ready", || async {
+        let row = app.row(&member).await?;
+        Ok((row["run"]["state"] == "ready").then_some(()))
+    })
+    .await?;
+    let checked = app.ok(&format!("/api/nodes/{member}/site-check"), &json!({"folder": good_path})).await?;
+    assert_eq!(checked["ok"], true, "{checked}");
+    let member_publish = format!("/api/nodes/{member}/site-publish");
+    let (status, answer) =
+        app.post(&member_publish, &json!({"folder": good_path, "name": "x", "address": "x"})).await?;
+    assert!(status == 400 && answer["error"].as_str().is_some_and(|e| e.contains("Addresses")), "{answer}");
+    let (status, answer) = app.post(&member_publish, &json!({"folder": good_path, "name": "x"})).await?;
+    assert!(status == 400 && answer["error"].as_str().is_some_and(|e| e.contains("node")), "{answer}");
+    let member_dir = app.dir.path().join("app").join("nodes").join(&member);
+    assert!(bridge_node_cli::apps::list(&member_dir, 10)?.is_empty(), "no app key at the member node");
     let (status, _) = app.post("/api/nodes/zzzzzzzz/site-publish", &json!({"folder": good_path, "name": "x"})).await?;
     assert_eq!(status, 404);
     app.shutdown().await;

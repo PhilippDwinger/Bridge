@@ -478,7 +478,7 @@ impl Node {
     /// `{"ok":true,"version":n,"active":bool}` (`active`: served now; else its files are being fetched - or, for a
     /// newer version without this node, the app stopped here).
     async fn app_publish(&self, request: &Request, now: i64) -> NodeResult<Vec<u8>> {
-        let caller = self.session(request, now)?;
+        let caller = self.session_for(request, crate::agents::Use::Publish, now)?;
         let statement = AppManifest::parse_statement(&request.body)?;
         let (version, hosts) = self.check_version(statement, now)?;
         if version.manifest.owner != caller {

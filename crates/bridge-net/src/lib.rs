@@ -31,6 +31,7 @@ pub mod backup;
 pub mod blocklist;
 pub mod error;
 pub mod federation;
+pub mod keeper;
 pub mod log;
 pub mod names;
 pub mod retire;
@@ -46,6 +47,7 @@ pub use bridge_core::agent::{Agent, Scope};
 pub use bridge_core::merkle;
 pub use error::{NetError, NetResult};
 pub use federation::Federation;
+pub use keeper::Keeper;
 pub use log::{
     Evidence, Head, Log, WitnessedHead, check_new_entries, issue_cosign, issue_head, parse_entry, verify_cosign,
     verify_head,

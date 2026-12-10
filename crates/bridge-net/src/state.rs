@@ -77,6 +77,7 @@ use crate::Cards;
 use crate::backup::{Backup, MAX_BACKUP_LIFETIME_MS};
 use crate::error::{NetError, NetResult};
 use crate::federation::{Federation, MAX_FEDERATIONS};
+use crate::keeper::{KEEPER_ENTRIES_PER_DAY, Keeper, MAX_KEEPER_LEVEL, MAX_KEEPER_LIFETIME_MS, MAX_NODES_PER_KEEPER};
 use crate::log::{Head, MAX_ENTRY_BYTES, WitnessedHead, parse_entry, verify_head};
 use crate::merkle::{Hash, MAX_TREE_SIZE, Tree};
 use crate::names::{
@@ -180,6 +181,8 @@ enum Key {
     Retire(Id),
     /// The owner backup (docs/12 §10): one per network.
     Backup,
+    /// The keeper of a node (docs/07 §11.1), by node.
+    Keeper(Id),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -219,6 +222,12 @@ enum Data {
     /// The app holding the owner backup (docs/12 §10).
     Backup {
         app: Id,
+    },
+    /// The keeper of a node (docs/07 §11.1) and both cards (they verify revocations by node or keeper).
+    Keeper {
+        keeper: Id,
+        node_card: Box<KeyCard>,
+        card: Box<KeyCard>,
     },
 }
 
@@ -304,6 +313,9 @@ struct Grants {
     retired: BTreeMap<Id, Grant>,
     /// The owner backup (`backup`).
     backup: Option<Grant>,
+    /// Keepers of nodes (`keeper`), by node, and the nodes of each keeper.
+    keepers: BTreeMap<Id, Grant>,
+    nodes_by_keeper: BTreeMap<Id, BTreeSet<Id>>,
     /// Labels of names and of IDs (two maps, so a lookup needs no allocation).
     name_labels: BTreeMap<String, Grant>,
     id_labels: BTreeMap<Id, Grant>,
@@ -342,6 +354,7 @@ impl Grants {
             Key::Federation(peer) => self.federations.get(peer),
             Key::Retire(app) => self.retired.get(app),
             Key::Backup => self.backup.as_ref(),
+            Key::Keeper(node) => self.keepers.get(node),
         }
     }
 
@@ -362,6 +375,9 @@ impl Grants {
             self.names_by_owner.entry(data.body.owner.clone()).or_default().insert(name.clone());
             self.names_by_target.entry(data.body.target.clone()).or_default().insert(name.clone());
         }
+        if let (Key::Keeper(node), Data::Keeper { keeper, .. }) = (&key, &grant.data) {
+            self.nodes_by_keeper.entry(keeper.clone()).or_default().insert(node.clone());
+        }
         match key {
             Key::Delegation(id) => self.delegations.insert(id, grant),
             Key::Member(id) => self.members.insert(id, grant),
@@ -374,6 +390,7 @@ impl Grants {
             Key::Federation(peer) => self.federations.insert(peer, grant),
             Key::Retire(app) => self.retired.insert(app, grant),
             Key::Backup => self.backup.replace(grant),
+            Key::Keeper(node) => self.keepers.insert(node, grant),
         };
         old
     }
@@ -396,7 +413,16 @@ impl Grants {
             Key::Federation(peer) => self.federations.remove(peer),
             Key::Retire(app) => self.retired.remove(app),
             Key::Backup => self.backup.take(),
+            Key::Keeper(node) => self.keepers.remove(node),
         }?;
+        if let (Key::Keeper(node), Data::Keeper { keeper, .. }) = (key, &grant.data) {
+            if let Some(set) = self.nodes_by_keeper.get_mut(keeper) {
+                set.remove(node);
+                if set.is_empty() {
+                    self.nodes_by_keeper.remove(keeper);
+                }
+            }
+        }
         if let (Key::Name(name), Data::Name(data)) = (key, &grant.data) {
             if self.name_skeletons.get(&data.skeleton) == Some(name) {
                 self.name_skeletons.remove(&data.skeleton);
@@ -475,6 +501,7 @@ impl Grants {
         keys.extend(
             self.id_labels.iter().filter(|(_, g)| issued(g)).map(|(id, _)| Key::Label(LabelTarget::Id(id.clone()))),
         );
+        keys.extend(self.keepers.iter().filter(|(_, g)| issued(g)).map(|(node, _)| Key::Keeper(node.clone())));
         keys
     }
 
@@ -665,6 +692,9 @@ pub struct NetState {
     /// Name entries per owner on `name_day` (cleared when the day changes; review 9).
     name_day: i64,
     names_today: BTreeMap<Id, u64>,
+    /// `keeper` entries per node on `keeper_day` (cleared when the day changes).
+    keeper_day: i64,
+    keepers_today: BTreeMap<Id, u64>,
     /// The name rules of the current manifest, and the skeletons of its reserved words.
     name_rules: NameRules,
     reserved: Vec<String>,
@@ -712,6 +742,8 @@ impl NetState {
             names_day_count: 0,
             name_day: i64::MIN,
             names_today: BTreeMap::new(),
+            keeper_day: i64::MIN,
+            keepers_today: BTreeMap::new(),
             name_rules,
             reserved,
             gateway_sealed: false,
@@ -852,6 +884,7 @@ impl NetState {
             Kind::Federation => self.check_federation(statement, &signers, at)?,
             Kind::Retire => self.check_retire(statement, &signers, at)?,
             Kind::Backup => self.check_backup(statement, &signers, at)?,
+            Kind::Keeper => self.check_keeper(statement, &signers, at)?,
             Kind::Head | Kind::Cosign | Kind::Home | Kind::App | Kind::Blocklist | Kind::Agent => {
                 return Err(NetError::format("entry: not a log kind"));
             }
@@ -889,6 +922,9 @@ impl NetState {
                 let body = Retire::from_body(statement.body())?;
                 self.verify_carried(statement, &signers, at, &body.cards())?;
             }
+            Effect::Grant(_, Grant { data: Data::Keeper { node_card, card, .. }, .. }) => {
+                self.verify_carried(statement, &signers, at, &[node_card, card])?;
+            }
             _ => self.verify_signers(statement, &signers, at)?,
         }
         Ok((effect, pool))
@@ -911,12 +947,13 @@ impl NetState {
         }
     }
 
-    /// A name entry (its own pool, review 9): a name, or the revocation of a name by one of its signers (owner or app
-    /// key) that is no admin. Admins revoke names from the general pool (with its reserve).
+    /// A name entry (its own pool, review 9): a name, a deletion or a keeper, or the revocation of a name or keeper by
+    /// one of its signers that is no admin. Admins revoke them from the general pool (with its reserve). Entries of
+    /// members can not use up the entries of admins, gateways and watchers.
     fn is_names_entry(&self, effect: &Effect, signers: &[Id], at: i64) -> bool {
         match effect {
-            Effect::Grant(Key::Name(_) | Key::Retire(_), _) => true,
-            Effect::RevokeStatement(key @ Key::Name(_)) => match (signers, self.grants.get(key)) {
+            Effect::Grant(Key::Name(_) | Key::Retire(_) | Key::Keeper(_), _) => true,
+            Effect::RevokeStatement(key @ (Key::Name(_) | Key::Keeper(_))) => match (signers, self.grants.get(key)) {
                 ([signer], Some(grant)) => {
                     grant.issuers.contains(signer) && self.admin_rights_at(signer, at).is_empty()
                 }
@@ -1241,7 +1278,7 @@ impl NetState {
                 let original = self.grants.get(key).is_some_and(|grant| grant.issuers.contains(issuer));
                 let by_right = match key {
                     Key::Delegation(_) => false,
-                    Key::Member(_) | Key::Invite(_) => rights.has(Right::Members),
+                    Key::Member(_) | Key::Invite(_) | Key::Keeper(_) => rights.has(Right::Members),
                     Key::Seal(..) | Key::Name(_) | Key::Label(_) => rights.has(Right::Seals),
                     Key::Ban(..) => rights.has(Right::Bans),
                     Key::Federation(_) | Key::Retire(_) => false, // the net key only
@@ -1320,6 +1357,47 @@ impl NetState {
         }
         let grant = self.new_grant(statement, signers, Data::Retire { owner: body.owner });
         Ok(Effect::Grant(Key::Retire(body.app), grant))
+    }
+
+    /// A node names its keeper (docs/07 §11.1, ADR 0037): node and keeper sign, not in closed networks, at most a year,
+    /// the node has a level of its own and neither is banned; one keeper per node (a newer entry replaces), at most
+    /// [`MAX_NODES_PER_KEEPER`] nodes per keeper, [`KEEPER_ENTRIES_PER_DAY`] entries per node and day, and at most
+    /// `limits.members` entries in effect.
+    fn check_keeper(&self, statement: &Statement, signers: &[Id], at: i64) -> NetResult<Effect> {
+        let body = Keeper::from_body(statement.body())?;
+        let (iat, exp) = statement.times();
+        if exp.saturating_sub(iat) > MAX_KEEPER_LIFETIME_MS {
+            return Err(NetError::forbidden("keeper: at most a year"));
+        }
+        if signers != body.signers().as_slice() {
+            return Err(NetError::forbidden("keeper: signed by the node and its keeper"));
+        }
+        if matches!(self.manifest.join.mode, JoinMode::Closed) {
+            return Err(NetError::forbidden("keeper: closed network, only admins admit"));
+        }
+        self.check_subject(&body.node, iat, at, false)?;
+        self.check_subject(&body.keeper, iat, at, false)?;
+        if self.own_level(&body.node, at).is_none() {
+            return Err(NetError::NotMember);
+        }
+        let today = if at.div_euclid(DAY_MS) == self.keeper_day { self.keepers_today.get(&body.node) } else { None };
+        if today.copied().unwrap_or(0) >= KEEPER_ENTRIES_PER_DAY {
+            return Err(NetError::quota("keeper entries of this node per day"));
+        }
+        let others = self
+            .grants
+            .nodes_by_keeper
+            .get(&body.keeper)
+            .map_or(0, |nodes| nodes.iter().filter(|node| *node != &body.node).count());
+        if others >= MAX_NODES_PER_KEEPER {
+            return Err(NetError::quota("nodes of one keeper"));
+        }
+        let key = Key::Keeper(body.node.clone());
+        let data = Data::Keeper { keeper: body.keeper, node_card: Box::new(body.node_card), card: Box::new(body.card) };
+        let grant = self.new_grant(statement, signers, data);
+        let limit = usize::try_from(self.manifest.limits.members).unwrap_or(usize::MAX);
+        self.check_replace(&key, &grant, self.grants.keepers.len(), limit)?;
+        Ok(Effect::Grant(key, grant))
     }
 
     /// The identity may receive a grant: not the net key, not compromised, not banned, not voided by an identity
@@ -1467,6 +1545,19 @@ impl NetState {
                 }
             }
         }
+        // Node and keeper of a keeper entry in effect (both may revoke it).
+        if let Some(grant @ Grant { data: Data::Keeper { node_card, .. }, .. }) = self.grants.keepers.get(id) {
+            if grant.active(at) {
+                return Some(node_card);
+            }
+        }
+        for node in self.grants.nodes_by_keeper.get(id).into_iter().flatten() {
+            if let Some(grant @ Grant { data: Data::Keeper { card, .. }, .. }) = self.grants.keepers.get(node) {
+                if grant.active(at) {
+                    return Some(card);
+                }
+            }
+        }
         if self.is_start_gateway(id) {
             return self.manifest.gateways.iter().find(|entry| &entry.id == id).and_then(|entry| entry.card.as_ref());
         }
@@ -1510,6 +1601,15 @@ impl NetState {
                     for name in names {
                         self.take(&Key::Name(name));
                     }
+                }
+                if let Key::Keeper(node) = &key {
+                    let day = at.div_euclid(DAY_MS);
+                    if day != self.keeper_day {
+                        self.keeper_day = day;
+                        self.keepers_today.clear();
+                    }
+                    let count = self.keepers_today.entry(node.clone()).or_insert(0);
+                    *count = count.saturating_add(1);
                 }
                 if let Data::Name(data) = &grant.data {
                     let day = at.div_euclid(DAY_MS);
@@ -1650,6 +1750,13 @@ impl NetState {
         for level in 1..=3 {
             self.take(&Key::Seal(id.clone(), level));
         }
+        // Its keeper entry as node and the entries naming it as keeper (at most MAX_NODES_PER_KEEPER).
+        self.take(&Key::Keeper(id.clone()));
+        let kept: Vec<Id> =
+            self.grants.nodes_by_keeper.get(id).map(|nodes| nodes.iter().cloned().collect()).unwrap_or_default();
+        for node in kept {
+            self.take(&Key::Keeper(node));
+        }
         // Names it owns or that point to it (docs/08 §3): the names are free again.
         for name in self.grants.names_of_identity(id) {
             self.take(&Key::Name(name));
@@ -1714,14 +1821,65 @@ impl NetState {
     }
 
     /// Trust level at time `at`: the highest active seal (1-3), else 0 for a member, else `None` (also when
-    /// banned). Login in a network (docs/06 §7) needs a level.
+    /// banned). A keeper has at least the level of its best node, at most [`MAX_KEEPER_LEVEL`] (docs/07 §11.1).
+    /// Login in a network (docs/06 §7) needs a level.
     #[must_use]
     pub fn level(&self, id: &Id, at: i64) -> Option<u8> {
         if self.excluded(id, at) {
             return None;
         }
+        self.own_level(id, at).max(self.kept_level(id, at))
+    }
+
+    /// The level from its own seals and membership only (not as keeper; bans are not checked here).
+    fn own_level(&self, id: &Id, at: i64) -> Option<u8> {
         let sealed = self.grants.seals_of(id).filter(|(_, grant)| grant.active(at)).map(|(level, _)| level).max();
-        sealed.or_else(|| self.is_member(id, at).then_some(0))
+        sealed.or_else(|| self.has_membership(id, at).then_some(0))
+    }
+
+    /// The level `keeper` gets from its nodes: the best own level of a node whose keeper entry is active and that is
+    /// not banned, at most [`MAX_KEEPER_LEVEL`] - one step only, a node's level never comes from a keeper entry.
+    fn kept_level(&self, keeper: &Id, at: i64) -> Option<u8> {
+        self.grants
+            .nodes_by_keeper
+            .get(keeper)?
+            .iter()
+            .filter(|node| self.grants.keepers.get(*node).is_some_and(|grant| grant.active(at)))
+            .filter(|node| !self.excluded(node, at))
+            .filter_map(|node| self.own_level(node, at))
+            .max()
+            .map(|level| level.min(MAX_KEEPER_LEVEL))
+    }
+
+    /// Whether `id` has a membership statement in effect (not as keeper).
+    fn has_membership(&self, id: &Id, at: i64) -> bool {
+        self.grants.members.get(id).is_some_and(|grant| grant.active(at))
+    }
+
+    /// The keeper of `node` and when its entry expires, if one holds at `at` (neither banned).
+    #[must_use]
+    pub fn keeper_of(&self, node: &Id, at: i64) -> Option<(Id, i64)> {
+        match self.grants.keepers.get(node) {
+            Some(grant @ Grant { data: Data::Keeper { keeper, .. }, .. })
+                if grant.active(at) && !self.excluded(node, at) && !self.excluded(keeper, at) =>
+            {
+                Some((keeper.clone(), grant.exp))
+            }
+            _ => None,
+        }
+    }
+
+    /// The nodes `keeper` keeps at `at` (sorted, at most [`MAX_NODES_PER_KEEPER`]).
+    #[must_use]
+    pub fn nodes_of_keeper(&self, keeper: &Id, at: i64) -> Vec<Id> {
+        self.grants
+            .nodes_by_keeper
+            .get(keeper)
+            .into_iter()
+            .flatten()
+            .filter(|node| self.keeper_of(node, at).is_some_and(|(kept_by, _)| &kept_by == keeper))
+            .cloned()
+            .collect()
     }
 
     /// Whether `id` may log in at `at`: its level, or `BANNED` / `NOT_MEMBER`.
@@ -1732,10 +1890,11 @@ impl NetState {
         self.level(id, at).ok_or(NetError::NotMember)
     }
 
-    /// Whether `id` has an active membership and is not banned.
+    /// Whether `id` has an active membership - its own, or as the keeper of a node with a level (docs/07 §11.1) - and
+    /// is not banned.
     #[must_use]
     pub fn is_member(&self, id: &Id, at: i64) -> bool {
-        !self.excluded(id, at) && self.grants.members.get(id).is_some_and(|grant| grant.active(at))
+        !self.excluded(id, at) && (self.has_membership(id, at) || self.kept_level(id, at).is_some())
     }
 
     /// The app holding the owner backup and when its `backup` statement was issued, if one holds at `at`
@@ -1987,7 +2146,8 @@ impl NetState {
             return Err(NetError::forbidden("watcher: not for itself"));
         }
         self.check_subject(&seal.subject, iat, at, false)?;
-        if !self.is_member(&seal.subject, at) {
+        // Its own membership: watchers seal members and nodes, never a keeper through its node.
+        if !self.has_membership(&seal.subject, at) {
             return Err(NetError::NotMember);
         }
         let rules = self.watch_rules();

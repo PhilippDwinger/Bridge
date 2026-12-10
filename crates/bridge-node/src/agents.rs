@@ -30,6 +30,9 @@ pub(crate) enum Use {
     Receive,
     /// `/v4/card`.
     Card,
+    /// `/v4/blob/begin`, `/v4/blob/chunk`, `/v4/app/publish`: the keeper of a node that is no gateway may do these
+    /// there (docs/07 §11.2), agents never.
+    Publish,
     /// Anything else.
     Other,
 }
@@ -134,7 +137,7 @@ impl Node {
                 Use::Send => grant.agent.may(Scope::Send),
                 Use::Receive => grant.agent.may(Scope::Receive),
                 Use::Card => true,
-                Use::Other => false,
+                Use::Publish | Use::Other => false,
             };
             if !allowed {
                 return Err(NodeError::forbidden("agents may only do what their statement allows"));

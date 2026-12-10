@@ -1199,12 +1199,138 @@ pub async fn overview(app: &App) -> Value {
     })
 }
 
+/// Why the keeper of the member's node `node` cannot publish websites (docs/07 §11.4), in the order a person fixes it:
+/// `closed` (no member websites in a closed network), `no_key` (no member key in the folder yet), `node` (the node has
+/// no level: it joined without probes and is not sealed), `keeper` (its entry is not in the log yet), `level` (below
+/// `apps.min_level`), `web` (the node has no `web` seal) - `None` when it can.
+#[must_use]
+pub fn member_block(state: &NetState, node: &Id, keeper: Option<&Id>, now: i64) -> Option<&'static str> {
+    if state.manifest().join.mode == JoinMode::Closed {
+        return Some("closed");
+    }
+    let Some(keeper) = keeper else { return Some("no_key") };
+    if state.level(node, now).is_none() {
+        return Some("node");
+    }
+    if state.keeper_of(node, now).is_none_or(|(kept_by, _)| &kept_by != keeper) {
+        return Some("keeper");
+    }
+    if state.level(keeper, now).unwrap_or(0) < state.manifest().app_min_level() {
+        return Some("level");
+    }
+    if !bridge_net::is_web_host(state, node, now) {
+        return Some("web");
+    }
+    None
+}
+
+/// [`member_block`] in words.
+fn member_block_text(reason: &str, level: Option<u8>, needed: u8) -> String {
+    match reason {
+        "closed" => texts::t("site.member_closed").into(),
+        "no_key" => texts::t("site.member_no_key").into(),
+        "node" => texts::t("site.member_node").into(),
+        "keeper" => texts::t("site.member_keeper").into(),
+        "level" => texts::fill(
+            "site.member_level",
+            &[
+                ("level", &level.map_or_else(|| "–".to_owned(), |level| level.to_string())),
+                ("needed", &needed.to_string()),
+            ],
+        ),
+        _ => texts::t("site.member_web").into(),
+    }
+}
+
+/// The ID of the member key in a node folder, if one loads.
+async fn keeper_in(dir: &Path) -> Option<Id> {
+    let path = dir.join(bridge_node::keyfile::KEEPER_KEY_FILE);
+    tokio::task::spawn_blocking(move || bridge_node::keyfile::load_existing(&path))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+        .map(|identity| identity.id().clone())
+}
+
+/// Whether the keeper of the member's node `entry` may publish now - else why not, in words (checked before an app key
+/// is made, so a refused upload leaves nothing behind).
+pub(crate) async fn member_ready(app: &App, entry: &NodeEntry) -> Result<(), String> {
+    let keeper = keeper_in(&app.node_dir(entry)).await;
+    let cache = app.poller.cache(&entry.id);
+    let cache = cache.read().await;
+    let (Some(view), Some(info)) = (&cache.net, &cache.info) else { return Err(texts::t("browser.loading").into()) };
+    let now = now_ms();
+    match member_block(&view.state, info.card.id(), keeper.as_ref(), now) {
+        None => Ok(()),
+        Some(reason) => Err(member_block_text(
+            reason,
+            keeper.as_ref().and_then(|keeper| view.state.level(keeper, now)),
+            view.state.manifest().app_min_level(),
+        )),
+    }
+}
+
+/// "Your websites" at a member's node (docs/07 §11.4): whether its keeper may publish here - and if not, why
+/// ([`member_block`], also in words) - and the own websites (app keys in the node's folder) with what the node serves
+/// of them. `null` while the node has no network view.
+async fn member_sites(app: &App, entry: &NodeEntry) -> Value {
+    let dir = app.node_dir(entry);
+    // Files first (no lock held): the keeper key, the app keys, what the node serves.
+    let keeper = keeper_in(&dir).await;
+    let mut app_keys = crate::moderation::app_keys(&dir).await;
+    let files_dir = dir.clone();
+    let (hosted, keys) = tokio::task::spawn_blocking(move || {
+        crate::templates::annotate(&files_dir, &mut app_keys);
+        (admin::hosted_apps(&files_dir, 100).unwrap_or_default(), app_keys)
+    })
+    .await
+    .unwrap_or_default();
+    let origin = crate::browser::reader_origin(entry);
+    let now = now_ms();
+    let cache = app.poller.cache(&entry.id);
+    let cache = cache.read().await;
+    let (Some(view), Some(info)) = (&cache.net, &cache.info) else { return Value::Null };
+    let (state, node) = (&view.state, info.card.id());
+    let level = keeper.as_ref().and_then(|keeper| state.level(keeper, now));
+    let needed = state.manifest().app_min_level();
+    let reason = member_block(state, node, keeper.as_ref(), now);
+    let apps: Vec<Value> = keys
+        .iter()
+        .filter_map(|key| {
+            let id = Id::parse(key["id"].as_str()?).ok()?;
+            let served = hosted.iter().find(|hosted| hosted.app == id);
+            Some(json!({
+                "id": id.as_str(),
+                "name": key["name"],
+                "version": served.map(|hosted| hosted.version),
+                "state": served.map_or("missing", |hosted| hosted.state),
+                "banned": state.is_banned(&id, now),
+                "view": origin.as_ref().filter(|_| served.is_some()).map(|origin| format!("{origin}/app/{id}/")),
+            }))
+        })
+        .collect();
+    json!({
+        "ready": reason.is_none(),
+        "reason": reason,
+        "reason_text": reason.map(|reason| member_block_text(reason, level, needed)),
+        "keeper": keeper.as_ref().map(Id::as_str),
+        "level": level,
+        "needed": needed,
+        "web": bridge_net::is_web_host(state, node, now),
+        "apps": apps,
+        "app_keys": keys,
+        "short": state.manifest().short,
+    })
+}
+
 /// The dashboard of a node: for an owner node the whole network (nodes, candidates, members, invites, apps, log,
-/// watcher, names, Meldeweg), for a member node its own standing.
+/// watcher, names, Meldeweg), for a member node its own standing and its websites.
 pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     let mut answer = json!({"node": overview_row(app, &entry).await, "public": crate::public::summary(app).await});
     if entry.role != NodeRole::Owner {
+        answer["sites"] = member_sites(app, &entry).await;
         return Ok(answer);
     }
     answer["bridge3"] = crate::bridge3::view(app, id).await;
@@ -1450,6 +1576,7 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
         "short": manifest.short,
         "contact": manifest.contact,
         "cohosts_public": manifest.app_public_level() == bridge_net::DEFAULT_PUBLIC_LEVEL,
+        "apps_min_level": manifest.app_min_level(),
         "adult": manifest.adult_policy().as_str(),
         "join_mode": manifest.join.mode.as_str(),
     });

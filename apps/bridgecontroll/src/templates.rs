@@ -856,7 +856,7 @@ fn moderation_error(error: String) -> String {
 /// the owner node (moderation, docs/13 §6).
 pub async fn entries(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
-    let admin = crate::ops::admin_client(app, &entry)?;
+    let admin = crate::sites::moderator(app, &entry).await?;
     let app_id = Id::parse(text(body, "app").trim()).map_err(|_| texts::t("site.no_app_id").to_owned())?;
     let before = match body.get("before") {
         None | Some(Value::Null) => None,
@@ -868,7 +868,7 @@ pub async fn entries(app: &App, id: &str, body: &Map<String, Value>) -> Result<V
 /// `POST /api/nodes/<id>/site-entry-remove` `{"app","c","id"}`: removes anybody's entry - at every host of the site.
 pub async fn remove_entry(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
-    let admin = crate::ops::admin_client(app, &entry)?;
+    let admin = crate::sites::moderator(app, &entry).await?;
     let app_id = Id::parse(text(body, "app").trim()).map_err(|_| texts::t("site.no_app_id").to_owned())?;
     let (collection, entry_id) = (text(body, "c"), text(body, "id"));
     crate::ops::patient(|| admin.app_entry_remove(&app_id, collection, entry_id)).await.map_err(moderation_error)?;

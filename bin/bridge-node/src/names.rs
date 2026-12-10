@@ -156,7 +156,7 @@ pub async fn register(data: &Path, request: Request<'_>, node_url: Option<&str>)
         .state
         .validate_candidate(&statement, now)
         .map_err(|e| fill("names.refused", &[("name", request.name), ("reason", &refusal(&e))]))?;
-    let submitted = owner_side.admin.submit(&statement).await?;
+    let submitted = owner_side.submit(&statement).await?;
     Ok(Registered { address: address(&owner_side.state, request.name), index: submitted.index, hash: submitted.hash })
 }
 

@@ -172,7 +172,8 @@ pub fn net_options(name: &str, contact: &str, short: &str, adult: &str) -> Resul
         "allowed" => true,
         _ => return Err(("adult", texts::t("wizard.bad_adult").into())),
     };
-    Ok(NetOptions { short: Some(short), contact: Some(contact.to_owned()), adult })
+    // Members publish websites from level 1 on (docs/07 §11.3): a node the watchers or the owner vouched for.
+    Ok(NetOptions { short: Some(short), contact: Some(contact.to_owned()), adult, apps_min_level: Some(1) })
 }
 
 fn live<'a>(open: &'a mut HashMap<String, Wizard>, id: &str, now: i64) -> Result<&'a mut Wizard, String> {
@@ -253,7 +254,8 @@ mod tests {
             Ok(NetOptions {
                 short: Some("gruesse-baeume".into()),
                 contact: Some("abuse@example.org".into()),
-                adult: false
+                adult: false,
+                apps_min_level: Some(1),
             })
         );
         assert_eq!(

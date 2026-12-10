@@ -31,6 +31,11 @@ pub const DOWNLOAD_WORKERS: usize = 8;
 const HOST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Deepest folder level scanned for app files.
 const MAX_FOLDER_DEPTH: usize = 16;
+/// Most tries of one upload request the node refuses with `RATE_LIMITED` (each after the wait it asks for): a folder
+/// of many small files sends many requests at once (docs/04 §7).
+const RATE_LIMIT_TRIES: u32 = 5;
+/// Longest wait for one of those - a node asking for more is not waited for.
+const MAX_RATE_WAIT_S: u32 = 10;
 /// Default lifetime of an app version (the maximum: one year).
 pub const APP_LIFETIME_MS: i64 = bridge_core::app::MAX_APP_LIFETIME_MS;
 
@@ -520,8 +525,23 @@ impl Client {
         Ok(answer.get("complete").and_then(Value::as_bool) == Some(true))
     }
 
+    /// A request of the upload with the session. A refusal with `RATE_LIMITED` comes before the node does anything, so
+    /// the request is sent again after the wait the node asks for ([`RATE_LIMIT_TRIES`], [`MAX_RATE_WAIT_S`]).
     async fn post_session(&self, path: &str, body: &Value) -> SdkResult<serde_json::Map<String, Value>> {
-        Self::check(self.http.post(path, self.session.as_deref(), body.to_string().into_bytes()).await?)
+        let bytes = body.to_string().into_bytes();
+        let mut tries = 1;
+        loop {
+            let answer = Self::check(self.http.post(path, self.session.as_deref(), bytes.clone()).await?);
+            match answer {
+                Err(SdkError::Node { code, retry_after: Some(wait), .. })
+                    if code == "RATE_LIMITED" && wait <= MAX_RATE_WAIT_S && tries < RATE_LIMIT_TRIES =>
+                {
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_secs(u64::from(wait.max(1)))).await;
+                }
+                other => return other,
+            }
+        }
     }
 
     /// Hands a signed app version to this node (`/v4/app/publish`; this client must be its owner and logged in).
