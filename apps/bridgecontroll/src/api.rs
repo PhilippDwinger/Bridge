@@ -60,6 +60,9 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
             ["nodes", id, "reports"] if config::check_id(id).is_ok() => {
                 result(moderation::reports(app, id, call.query).await)
             }
+            ["nodes", id, "net-sites"] if config::check_id(id).is_ok() => {
+                result(moderation::net_sites(app, id, call.query).await)
+            }
             _ => Answer::error(404, texts::t("common.not_found")),
         };
     }

@@ -198,6 +198,40 @@ async fn a_member_on_another_pc_publishes_at_its_own_node() -> TestResult {
     })
     .await?;
 
+    // Step 2d: "Websites in the network" at the owner - search, filter, pages - and the member's name.
+    let net_sites = format!("/api/nodes/{owner}/net-sites");
+    let (_, listed) = home.get(&net_sites).await?;
+    let row = listed["list"].as_array().into_iter().flatten().find(|site| site["app"] == json!(app_id)).cloned();
+    let row = row.ok_or_else(|| format!("the member's website is listed: {listed}"))?;
+    assert_eq!(
+        (row["public"].clone(), row["resolves"].clone(), row["here"].clone()),
+        (json!(false), json!(true), json!(false)),
+        "{row}"
+    );
+    assert_eq!(row["owner"]["operator_of"], json!(["laptop"]), "{row}");
+    assert_eq!(listed["next"], Value::Null, "{listed}");
+    for (query, hit) in [("?q=LAPTOP", true), ("?q=nichts-da", false), ("?public=1", false), ("?after=laptop", false)] {
+        let (status, answer) = home.get(&format!("{net_sites}{query}")).await?;
+        let found = answer["list"].as_array().into_iter().flatten().any(|site| site["app"] == json!(app_id));
+        assert_eq!((status, found), (200, hit), "{query}: {answer}");
+    }
+    let too_long = "x".repeat(200);
+    for bad in ["?after=Kaputt!".to_owned(), "?public=yes".to_owned(), format!("?after={too_long}")] {
+        let (status, answer) = home.get(&format!("{net_sites}{bad}")).await?;
+        assert_eq!(status, 400, "{bad}: {answer}");
+    }
+    let (status, _) = home.get(&format!("{net_sites}?q={too_long}")).await?;
+    assert_eq!(status, 200, "a long search is cut to 64 characters");
+    let (status, answer) = away.get(&format!("/api/nodes/{member}/net-sites")).await?;
+    assert_eq!(status, 400, "only the owner node: {answer}");
+    let (_, dash) = home.get(&owner_dash).await?;
+    let keeper = addressed["keeper"].as_str().ok_or("no keeper")?;
+    let named = dash["members"]["list"].as_array().into_iter().flatten().find(|m| m["id"] == json!(keeper)).cloned();
+    let named = named.ok_or_else(|| format!("the operator key among the members: {}", dash["members"]))?;
+    assert_eq!(named["operator_of"], json!(["laptop"]), "{named}");
+    let (_, found) = home.get(&format!("{owner_dash}?q=lapt")).await?;
+    assert!(found["members"]["list"].as_array().into_iter().flatten().any(|m| m["id"] == json!(keeper)), "{found}");
+
     // A new version.
     std::fs::write(folder.path().join("index.html"), b"<!doctype html><h1>Version zwei</h1>")
         .map_err(|e| e.to_string())?;

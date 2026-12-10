@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use bridge_core::encoding::{b64, b64_var};
 use bridge_core::{Id, JoinLink, KeyCard, Role};
-use bridge_net::{AdultPolicy, JoinMode, NetState, RevokeTarget, Service, Services};
+use bridge_net::{AdultPolicy, JoinMode, NameKind, NetState, RevokeTarget, Service, Services};
 use bridge_node::admin::{self, AdminClient};
 use bridge_transport::HttpClient;
 use rand_core::{OsRng, RngCore};
@@ -1359,6 +1359,32 @@ async fn member_sites(app: &App, entry: &NodeEntry) -> Value {
 /// Most nodes the hosts dialog of a member's website offers.
 const MAX_HOST_CHOICES: usize = 64;
 
+/// Most nodes named for an operator key.
+pub(crate) const MAX_OPERATOR_NODES: usize = 4;
+
+/// What the owner dashboard calls the identity `id` (docs/07 §11.8): an address of the person (a name with target
+/// `member`), else the name on its card (in the log or in `known`) - and, for an operator key (§11.1), the names of the
+/// nodes it runs (at most [`MAX_OPERATOR_NODES`]). Empty when none of these is known.
+pub(crate) fn person(state: &NetState, id: &Id, known: &BTreeMap<Id, String>, now: i64) -> (String, Vec<String>) {
+    let card =
+        |id: &Id| state.card_of(id).map(card_name).filter(|name| !name.is_empty()).or_else(|| known.get(id).cloned());
+    let address =
+        state.names_for(id, now).into_iter().find(|resolved| resolved.info.name.kind == NameKind::Member).map(
+            |resolved| match &state.manifest().short {
+                Some(short) => format!("{}.{short}", resolved.info.name.name),
+                None => resolved.info.name.name.clone(),
+            },
+        );
+    let name = address.or_else(|| card(id)).filter(|name| !name.is_empty()).unwrap_or_default();
+    let nodes = state
+        .nodes_of_keeper(id, now)
+        .iter()
+        .take(MAX_OPERATOR_NODES)
+        .filter_map(|node| card(node).filter(|name| !name.is_empty()))
+        .collect();
+    (name, nodes)
+}
+
 /// Where visitors from the Internet can open the websites of the member's node `entry` (docs/07 §11.6 step 2b-2): its
 /// own public address when it may show the websites it hosts (docs/11 §22.1), else the first website entrance (level
 /// 3) with a public address in its card.
@@ -1524,27 +1550,53 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
         member_ids.extend(page);
         after = Some(last);
     }
-    let lookup: Vec<Id> = member_ids.iter().take(MAX_MEMBERS_SCANNED).cloned().collect();
+    // Operator keys (docs/07 §11.1) are members through the nodes they run: listed too, named after those nodes.
+    let listed: BTreeSet<Id> = member_ids.iter().cloned().collect();
+    let operators: BTreeSet<Id> = view
+        .sealed
+        .iter()
+        .take(MAX_MEMBERS_SCANNED)
+        .filter_map(|node| state.keeper_of(node, now).map(|(keeper, _)| keeper))
+        .filter(|keeper| !listed.contains(keeper))
+        .collect();
+    let operator_count = operators.len();
+    member_ids.extend(operators);
+    // Cards this node knows: the nodes operator keys run first (their names stand for the key), then the members.
+    let mut lookup: Vec<Id> = Vec::new();
+    for member in &member_ids {
+        lookup.extend(
+            state
+                .nodes_of_keeper(member, now)
+                .into_iter()
+                .take(MAX_OPERATOR_NODES)
+                .filter(|node| state.card_of(node).is_none()),
+        );
+    }
+    lookup.extend(member_ids.iter().take(MAX_MEMBERS_SCANNED).cloned());
     let cards_dir = dir.clone();
     let cards = tokio::task::spawn_blocking(move || admin::known_cards(&cards_dir, &lookup))
         .await
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
     let names: BTreeMap<Id, String> = cards.iter().map(|card| (card.id().clone(), card_name(card))).collect();
-    let total = state.member_count();
+    let total = state.member_count() + operator_count;
     let members: Vec<Value> = member_ids
         .iter()
-        .filter(|member| {
+        .map(|member| (member, person(state, member, &names, now)))
+        .filter(|(member, (name, operator_of))| {
             search.is_empty()
                 || member.as_str().contains(&search)
-                || names.get(*member).is_some_and(|name| name.to_lowercase().contains(&search))
+                || name.to_lowercase().contains(&search)
+                || operator_of.iter().any(|node| node.to_lowercase().contains(&search))
         })
         .take(MAX_MEMBERS_SHOWN)
-        .map(|member| {
+        .map(|(member, (name, operator_of))| {
             json!({
                 "id": member.as_str(),
-                "name": names.get(member).cloned().unwrap_or_default(),
-                "node": cards.iter().any(|card| card.id() == member && card.role() == Role::Node),
+                "name": name,
+                "operator_of": operator_of,
+                "node": state.card_of(member).or_else(|| cards.iter().find(|card| card.id() == member))
+                    .is_some_and(|card| card.role() == Role::Node),
                 "standing": standing(state, member, now),
             })
         })
@@ -1813,6 +1865,55 @@ fn hex_value(digit: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the owner dashboard calls a member (docs/07 §11.8): a node by the name on the card of its seal - in the
+    /// log, not only in this node's card store (Paddy 10.12.: "nur Member") -, an operator key after the nodes it runs,
+    /// someone else by a card this node knows, nobody by nothing.
+    #[test]
+    fn members_are_named_after_their_cards_and_nodes() -> Result<(), String> {
+        use bridge_core::Identity;
+        use bridge_net::{Applied, Body as _, Keeper, Manifest, Member, Seal};
+        let e = |error: bridge_net::NetError| error.to_string();
+        let (master, owner_node) = (Identity::generate(&mut OsRng), Identity::generate(&mut OsRng));
+        let (laptop, person) = (Identity::generate(&mut OsRng), Identity::generate(&mut OsRng));
+        let card = master.key_card(Role::Net, None, 0).map_err(|e| e.to_string())?;
+        let mut manifest = Manifest::template(JoinMode::Invite, "Netz", card, owner_node.id(), "http://127.0.0.1:7400")
+            .map_err(|e| e.to_string())?;
+        manifest.short = Some("netz".into());
+        let (net, t0) = (master.id().clone(), now_ms());
+        let genesis = manifest.sign(&net, t0, t0 + 365 * 86_400_000, &master).map_err(e)?;
+        let mut state = NetState::genesis(&net, genesis.canonical_bytes()).map_err(e)?;
+        let laptop_card = laptop
+            .key_card_with(Role::Node, Some("laptop"), &["https://laptop.example".to_owned()], None, t0)
+            .map_err(|e| e.to_string())?;
+        let member = Member { member: laptop.id().clone(), invite: None }.sign(&net, t0 + 1, t0 + 86_400_000, &master);
+        let seal = Seal {
+            subject: laptop.id().clone(),
+            level: 1,
+            services: Services::of(&[Service::Web]),
+            card: Some(laptop_card.clone()),
+        }
+        .sign(&net, t0 + 2, t0 + 86_400_000, &master);
+        let keeper = Keeper::new(laptop_card, &person, t0)
+            .and_then(|body| body.sign_keeper(&net, t0 + 3, t0 + 86_400_000, &laptop, &person));
+        for statement in [member, seal, keeper] {
+            let statement = statement.map_err(e)?;
+            assert!(matches!(state.apply(statement.canonical_bytes()), Applied::Accepted));
+        }
+        let now = t0 + 10;
+        let none = BTreeMap::new();
+        assert_eq!(person_of(&state, laptop.id(), &none, now), ("laptop".to_owned(), vec![]), "from the seal's card");
+        assert_eq!(person_of(&state, person.id(), &none, now), (String::new(), vec!["laptop".to_owned()]));
+        let stranger = Identity::generate(&mut OsRng);
+        assert_eq!(person_of(&state, stranger.id(), &none, now), (String::new(), vec![]));
+        let known = BTreeMap::from([(stranger.id().clone(), "desk".to_owned())]);
+        assert_eq!(person_of(&state, stranger.id(), &known, now), ("desk".to_owned(), vec![]));
+        Ok(())
+    }
+
+    fn person_of(state: &NetState, id: &Id, known: &BTreeMap<Id, String>, now: i64) -> (String, Vec<String>) {
+        person(state, id, known, now)
+    }
 
     fn entry() -> NodeEntry {
         NodeEntry {

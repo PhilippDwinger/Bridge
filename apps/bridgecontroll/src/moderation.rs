@@ -23,7 +23,7 @@ use bridge_core::Id;
 use bridge_core::encoding::b64;
 use bridge_net::names::check_name;
 use bridge_net::statements::check_text;
-use bridge_net::{Category, LabelTarget, NameKind, NetState, RevokeTarget, Seal, Services};
+use bridge_net::{Category, LabelTarget, NameInfo, NameKind, NetState, RevokeTarget, Seal, Services};
 use bridge_node::admin::{AdminClient, YEAR_MS};
 use bridge_node_cli::names::{self, Target};
 use serde_json::{Map, Value, json};
@@ -59,6 +59,143 @@ fn reason_of(body: &Map<String, Value>) -> Result<String, String> {
 pub fn operator_id(dir: &std::path::Path) -> Option<Id> {
     let path = dir.join(bridge_node_cli::apps::OWNER_KEY_FILE);
     path.is_file().then(|| bridge_node::keyfile::load_or_create_at(&path).ok()).flatten().map(|key| key.id().clone())
+}
+
+/// Websites per page of "Websites in the network" (docs/07 §11.8).
+pub const SITES_PAGE: usize = 20;
+/// Most names one request of "Websites in the network" looks at.
+pub const MAX_SITES_SCANNED: usize = 5_000;
+
+/// `GET /api/nodes/<owner>/net-sites?q=&after=&public=1` (docs/07 §11.8): the websites of the network that have an
+/// address - the names with target `app` in the log - by name, [`SITES_PAGE`] at a time after the name `after`; `q`
+/// finds name, description, tags, owner ID and owner name; `public=1` only those visitors from the Internet may see.
+/// `next`: where the next page starts (`null`: no more).
+pub async fn net_sites(app: &App, id: &str, query: &str) -> Result<Value, String> {
+    let (entry, _) = owner_of(app, id).await?;
+    let search = query_value(query, "q").trim().to_lowercase();
+    let after = query_value(query, "after");
+    if !after.is_empty() {
+        check_name(&after).map_err(|_| texts::t("netsites.bad_after").to_owned())?;
+    }
+    let public_only = match query_value(query, "public").as_str() {
+        "" | "0" => false,
+        "1" => true,
+        _ => return Err(texts::t("netsites.bad_public").into()),
+    };
+    let dir = app.node_dir(&entry);
+    let hosted: Vec<Id> = tokio::task::spawn_blocking(move || bridge_node::admin::hosted_apps(&dir, 1000))
+        .await
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default()
+        .into_iter()
+        .map(|hosted| hosted.app)
+        .collect();
+    let state = state_of(app, id).await?;
+    let now = now_ms();
+    let short = state.manifest().short.clone();
+    let origin = crate::browser::reader_origin(&entry);
+    let public_base = entry
+        .public_url
+        .as_ref()
+        .filter(|_| entry.public_key.is_some() && entry.public_web)
+        .map(|base| base.trim_end_matches('/').to_owned());
+    let no_cards = std::collections::BTreeMap::new();
+    // The names after `after`, in pages of 100 from the state, one at a time.
+    let (mut cursor, mut buffer, mut done) = ((!after.is_empty()).then_some(after), Vec::new().into_iter(), false);
+    let names = std::iter::from_fn(|| {
+        loop {
+            if let Some(info) = buffer.next() {
+                return Some(info);
+            }
+            if done {
+                return None;
+            }
+            let page = state.names_after(cursor.as_deref(), 100);
+            match page.last() {
+                Some(last) => cursor = Some(last.name.name.clone()),
+                None => done = true,
+            }
+            buffer = page.into_iter();
+        }
+    });
+    let rows = names.map(|info: NameInfo| {
+        let body = &info.name;
+        let key = body.name.clone();
+        if body.kind != NameKind::App {
+            return (key, None);
+        }
+        let public = state.public_owner(&body.owner, now);
+        if public_only && !public {
+            return (key, None);
+        }
+        let (owner_name, operator_of) = crate::ops::person(&state, &body.owner, &no_cards, now);
+        let found = search.is_empty()
+            || body.name.contains(&search)
+            || body.description.to_lowercase().contains(&search)
+            || body.tags.iter().any(|tag| tag.contains(&search))
+            || body.owner.as_str().contains(&search)
+            || body.target.as_str().contains(&search)
+            || owner_name.to_lowercase().contains(&search)
+            || operator_of.iter().any(|node| node.to_lowercase().contains(&search));
+        if !found {
+            return (key, None);
+        }
+        let (resolves, why) = match state.resolve_name(&body.name, now) {
+            Ok(_) => (true, None),
+            Err(error) => (false, Some(names::refusal(&error))),
+        };
+        let row = json!({
+            "name": body.name,
+            "address": short.as_ref().map_or_else(|| body.name.clone(), |short| format!("{}.{short}", body.name)),
+            "app": body.target.as_str(),
+            "description": body.description,
+            "tags": body.tags,
+            "owner": {
+                "id": body.owner.as_str(), "name": owner_name, "operator_of": operator_of,
+                "level": state.level(&body.owner, now),
+            },
+            "hosts": body.hosts.len(),
+            "here": hosted.contains(&body.target),
+            "resolves": resolves,
+            "why": why,
+            "public": public,
+            "banned": state.is_banned(&body.target, now) || state.is_banned(&body.owner, now),
+            "view": origin.as_ref().filter(|_| resolves).map(|origin| format!("{origin}/app/{}/", body.target)),
+            "public_url": public_base
+                .as_ref()
+                .filter(|_| public && resolves)
+                .map(|base| format!("{base}/web/{}/", body.name)),
+        });
+        (key, Some(row))
+    });
+    let (list, next) = page_by_name(rows, SITES_PAGE, MAX_SITES_SCANNED);
+    Ok(json!({"list": list, "next": next, "names": state.name_count()}))
+}
+
+/// One page of a list sorted by name (docs/07 §11.8): from `items` - each a name and its row if it is wanted - at most
+/// `page` rows, looking at no more than `max_scanned` items. Returns the rows and the name the next page starts after
+/// (`None`: nothing more): the last row of a full page, or the last name looked at when the limit stopped the search.
+fn page_by_name<T>(
+    items: impl Iterator<Item = (String, Option<T>)>,
+    page: usize,
+    max_scanned: usize,
+) -> (Vec<T>, Option<String>) {
+    let mut rows = Vec::new();
+    let (mut last_row, mut last_scanned) = (None, None);
+    for (scanned, (name, row)) in items.enumerate() {
+        if scanned >= max_scanned {
+            return (rows, last_scanned);
+        }
+        if let Some(row) = row {
+            if rows.len() == page {
+                return (rows, last_row);
+            }
+            rows.push(row);
+            last_row = Some(name.clone());
+        }
+        last_scanned = Some(name);
+    }
+    (rows, None)
 }
 
 /// The names of the network for the dashboard (at most [`MAX_NAMES_SHOWN`], by name), with whether they resolve now
@@ -491,6 +628,34 @@ pub async fn set_contact(app: &App, id: &str, body: &Map<String, Value>) -> Resu
 mod tests {
     use bridge_core::{Identity, Role};
     use bridge_net::{Body as _, JoinMode, Manifest};
+
+    /// "Websites in the network" page by page (docs/07 §11.8): full pages end at their last row, the last page has no
+    /// `next`, unwanted items are skipped, and the scan limit hands on the last name looked at - so nothing is lost or
+    /// listed twice when the next page starts after it.
+    #[test]
+    fn pages_by_name_lose_nothing() {
+        let names: Vec<String> = (0..25).map(|n| format!("n{n:02}")).collect();
+        let all = |from: usize, wanted: fn(usize) -> bool| {
+            names.iter().enumerate().skip(from).map(move |(i, name)| (name.clone(), wanted(i).then_some(i)))
+        };
+        let (rows, next) = super::page_by_name(all(0, |_| true), 20, 5_000);
+        assert_eq!((rows.len(), next.as_deref()), (20, Some("n19")));
+        let (rows, next) = super::page_by_name(all(20, |_| true), 20, 5_000);
+        assert_eq!((rows, next), (vec![20, 21, 22, 23, 24], None));
+        // Only even ones wanted: 13 rows, one page, nothing more.
+        let (rows, next) = super::page_by_name(all(0, |i| i % 2 == 0), 20, 5_000);
+        assert_eq!((rows.len(), next), (13, None));
+        // The scan limit: 10 looked at, 5 wanted ones found; the next request goes on after n09.
+        let (rows, next) = super::page_by_name(all(0, |i| i % 2 == 0), 20, 10);
+        assert_eq!((rows, next.as_deref()), (vec![0, 2, 4, 6, 8], Some("n09")));
+        let (rows, _) = super::page_by_name(all(10, |i| i % 2 == 0), 20, 10);
+        assert_eq!(rows, vec![10, 12, 14, 16, 18]);
+        // Nothing wanted within the limit: still a way on, no endless loop on the same name.
+        let (rows, next) = super::page_by_name(all(0, |_| false), 20, 10);
+        assert_eq!((rows.len(), next.as_deref()), (0, Some("n09")));
+        let (rows, next) = super::page_by_name(std::iter::empty::<(String, Option<u8>)>(), 20, 10);
+        assert_eq!((rows.len(), next), (0, None));
+    }
 
     use super::*;
 

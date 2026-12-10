@@ -1414,13 +1414,14 @@
         const key = JSON.stringify(data, (k, v) => (k === 'age_ms' || k === 'retry_in_ms' ? undefined : v));
         if (key !== lastKey) {
           lastKey = key;
-          const focused = document.activeElement && document.activeElement.id === 'member-search';
+          const searches = ['member-search', 'site-search'];
+          const focused = document.activeElement && searches.includes(document.activeElement.id) ? document.activeElement.id : null;
           const caret = focused ? document.activeElement.selectionStart : null;
           setPage(data.node.role === 'owner' ? 'network-owner' : 'network-member');
           app.replaceChildren(data.node.role === 'owner' ? ownerView(data, id, (value) => { search = value; load(); }, search)
             : memberView(data));
           if (focused) {
-            const input = document.getElementById('member-search');
+            const input = document.getElementById(focused);
             if (input) { input.focus(); input.setSelectionRange(caret, caret); }
           }
         }
@@ -1536,7 +1537,7 @@
     searchInput.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => onSearch(searchInput.value.trim()), 300); });
     const operatorId = data.operator ? data.operator.id : null;
     const members = data.members.list.length ? data.members.list.map((m) => h('div', { class: 'bc-member' },
-      h('span', { class: 'bc-member__name', title: m.id }, m.id === operatorId ? t('dash.you_operator') : (m.name || (m.node ? t('node.node') : t('dash.member'))), ' ', h('span', { class: 'bc-member__id', text: short(m.id) })),
+      h('span', { class: 'bc-member__name', title: m.id }, m.id === operatorId ? t('dash.you_operator') : personName(m), ' ', h('span', { class: 'bc-member__id', text: short(m.id) })),
       m.standing.banned ? pill('err', t('ban.banned')) : pill(m.standing.level >= 1 ? 'info' : 'neutral', t('dash.level', { level: m.standing.level === null ? '–' : m.standing.level })),
       m.id === operatorId ? null : m.standing.banned
         ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('ban.unban'), onclick: () => SYS.confirm({ title: sys('ban.lift_title'), text: sys('ban.lift_text', { name: m.name || short(m.id) }), ok: sys('ban.lift'), danger: false,
@@ -1587,6 +1588,7 @@
           h('div', { class: 'bc-list' }, appRows),
           cohostRow(net, id),
           minLevelRow(net, id),
+          netSitesSection(data, id),
           hostingSection(data, id),
           bridge3Section(data, id),
           reportsSection(data, id),
@@ -1710,6 +1712,99 @@
           h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', disabled: !s.ready, onclick: (event) => templateChooser(id, site, event.currentTarget) }, icon('plus'), t('template.title')))),
       h('p', { class: s.ready ? 'bc-muted bc-p0' : 'bc-text bc-p0', text: s.ready ? t('msite.ready') : s.reason_text }),
       h('div', { class: 'bc-list' }, rows));
+  }
+
+  // What the owner dashboard calls a member (docs/07 §11.8): its address or card name, else "Operator of <nodes>".
+  function personName(m) {
+    if (m.name) return m.name;
+    if (m.operator_of && m.operator_of.length) return t('dash.operator_of', { nodes: m.operator_of.join(', ') });
+    return m.node ? t('node.node') : t('dash.member');
+  }
+
+  // "Websites in the network" (docs/07 §11.8): every website with an address, 20 at a time, with search and the filter
+  // "Only public". The list survives the dashboard's refreshes; it loads again when the search, the filter, the names
+  // or the bans change.
+  let netSites = null;
+
+  async function loadNetSites(more) {
+    const s = netSites;
+    if (!s) return;
+    const params = new URLSearchParams();
+    if (s.q) params.set('q', s.q);
+    if (s.pub) params.set('public', '1');
+    if (more && s.next) params.set('after', s.next);
+    s.ticket += 1;
+    const ticket = s.ticket;
+    s.busy = true;
+    try {
+      const query = params.toString();
+      const result = await api('GET', '/api/nodes/' + s.id + '/net-sites' + (query ? '?' + query : ''));
+      if (netSites !== s || ticket !== s.ticket) return;
+      s.list = more ? s.list.concat(result.list) : result.list;
+      s.next = result.next;
+      s.error = null;
+    } catch (error) {
+      if (netSites !== s || ticket !== s.ticket) return;
+      s.error = error.message;
+    }
+    s.busy = false;
+    s.loaded = true;
+    const slot = document.getElementById('net-sites-list');
+    if (slot) slot.replaceWith(netSitesList(s));
+  }
+
+  function netSitesList(s) {
+    const rows = s.list.map((a, index) => {
+      const owner = a.owner.id === s.operator ? t('dash.you_operator')
+        : (a.owner.name || (a.owner.operator_of.length ? t('dash.operator_of', { nodes: a.owner.operator_of.join(', ') }) : short(a.owner.id)));
+      const state = a.banned ? pill('err', t('ban.banned'))
+        : (!a.resolves ? pill('warn', t('names.unresolved'))
+          : (a.public ? pill('ok', t('netsites.public')) : pill('neutral', t('netsites.network_only'))));
+      return h('div', { class: 'srv', 'data-net-site': a.app },
+        h('span', { class: 'srv__nr', text: nr(index) }),
+        h('div', { class: 'srv__body' }, h('span', { class: 'srv__name bc-name', text: a.address }),
+          h('div', { class: 'srv__meta' }, state,
+            chip(t('netsites.owner', { name: owner, level: typeof a.owner.level === 'number' ? a.owner.level : '–' })),
+            chip(plural(a.hosts, t('chip.hosts_one'), t('chip.hosts_many'))), a.here ? chip(t('netsites.here')) : null),
+          a.description ? h('p', { class: 'bc-text bc-p0', text: a.description }) : null,
+          a.why ? h('p', { class: 'bc-muted bc-p0', text: t('names.why', { why: a.why }) }) : null),
+        h('div', { class: 'srv__actions' },
+          a.public_url ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.public_url, target: '_blank', rel: 'noopener noreferrer', title: t('app.public_hint') }, icon('globe'), t('app.public')) : null,
+          a.view ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.view, target: '_blank', rel: 'noopener noreferrer', title: t('app.view_hint') }, icon('external'), t('app.view')) : null,
+          a.banned ? null : h('button', { class: 'b-btn b-btn--danger b-btn--sm', type: 'button', text: t('ban.button'),
+            onclick: () => banDialog(s.id, a.app, a.address, true) })));
+    });
+    const empty = !s.loaded ? t('netsites.loading') : (s.error || (s.q || s.pub ? t('netsites.nothing') : t('netsites.none')));
+    const more = s.next ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('netsites.more'),
+      onclick: (event) => { event.currentTarget.disabled = true; loadNetSites(true); } }) : null;
+    return h('div', { class: 'bc-stack--tight', id: 'net-sites-list' },
+      h('div', { class: 'bc-list' }, rows.length ? rows : [h('p', { class: 'bc-empty-line', text: empty })]),
+      more ? h('div', { class: 'bc-row' }, more) : null);
+  }
+
+  function netSitesSection(data, id) {
+    const stamp = (data.names ? data.names.total : 0) + ':' + (data.bans ? data.bans.length : 0);
+    if (!netSites || netSites.id !== id) {
+      netSites = { id, q: '', pub: false, list: [], next: null, loaded: false, busy: false, error: null, ticket: 0, stamp };
+      loadNetSites(false);
+    } else if (netSites.stamp !== stamp) {
+      netSites.stamp = stamp;
+      loadNetSites(false);
+    }
+    const s = netSites;
+    s.operator = data.operator ? data.operator.id : null;
+    const input = h('input', { class: 'b-input', placeholder: t('netsites.search_placeholder'), value: s.q, maxlength: '64', autocomplete: 'off', spellcheck: 'false' });
+    let typing = null;
+    input.addEventListener('input', () => {
+      clearTimeout(typing);
+      typing = setTimeout(() => { s.q = input.value.trim(); loadNetSites(false); }, 300);
+    });
+    const only = switchBox(t('netsites.public_only'), { checked: s.pub, onchange: (event) => { s.pub = event.currentTarget.checked; loadNetSites(false); } });
+    return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': t('netsites.title') },
+      h('h2', { class: 'bc-h2', text: t('netsites.title') }),
+      h('p', { class: 'bc-muted bc-p0', text: t('netsites.lead') }),
+      field('site-search', t('common.search'), input), only,
+      netSitesList(s));
   }
 
   // Hosting for others (docs/07 §11.6): requests to host the websites of other PCs (accept/decline) and the ones this

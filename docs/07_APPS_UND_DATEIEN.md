@@ -576,8 +576,8 @@ Mitglieds waren nur im Netz zu sehen – kein Mithosten, keine Adresse, nichts �
   sonst der erste Website-Eingang (Siegel Stufe 3) mit öffentlicher Adresse (`https://`) in seiner Karte. Sonst nennt
   die Zeile den Grund: keine Adresse, Inhaber unter Stufe 2 (der Owner siegelt den Knoten mit Stufe 2), Netz mit 18+
   oder kein öffentlicher Eingang.
-- **Beim Owner** (Paddy 10.12.): Websites von Mitgliedern stehen unter „Names“, sobald sie eine Adresse haben, und
-  unter „Websites“, wenn der Owner-Knoten mithostet. Ohne Adresse bleiben sie privat zwischen Mitglied und seinen Hosts
+- **Beim Owner** (Paddy 10.12.): Websites von Mitgliedern stehen unter „Names“ und „Websites in the network“ (§11.8),
+  sobald sie eine Adresse haben, und unter „Websites“, wenn der Owner-Knoten mithostet. Ohne Adresse bleiben sie privat zwischen Mitglied und seinen Hosts
   – kein eigener Log-Eintrag dafür.
 - **Abnahme (2b-2).** BridgeControll, zwei PCs: das Mitglied wählt den Owner-Knoten als Host → Anfrage dort, Annehmen
   → ausgeliefert, Status „serving“; das Mitglied meldet eine Adresse an → sie löst auf und steht im Owner-Dashboard
@@ -597,3 +597,26 @@ Mitglieds waren nur im Netz zu sehen – kein Mithosten, keine Adresse, nichts �
 ### 11.7 App-API über den Leser (Schritt 2c – Entwurf)
 - Der Leser reicht `POST /app/<id>/api/…` an einen Host der App weiter, damit Vorlagen mit Einträgen (Gästebuch & Co.)
   auch im Bridge-Browser und unter „View“ gehen, wenn der eigene Knoten nicht Host ist.
+
+### 11.8 Übersicht beim Owner: Websites des Netzes, Namen der Mitglieder (Schritt 2d, gebaut 10.12.2026)
+Paddy (10.12.): im Owner-Dashboard alle Websites sehen, ohne dass die Seite bei vielen voll wird; bei „Members“ stand
+nur „Member“ statt eines Namens.
+- **„Websites in the network“** (Owner-Dashboard, unter „Websites“): alle Websites mit Adresse – die Namen im Log mit
+  Ziel `app` (Paddy 10.12.: Übersicht nur über Adressen, Websites ohne Adresse bleiben privat). `GET
+  /api/nodes/<owner>/net-sites?q=&after=&public=1`: höchstens **20 je Seite**, nach Name sortiert, `after` = letzter
+  Name der vorigen Seite (`next` in der Antwort, sonst `null`); höchstens 5.000 Namen je Anfrage durchsucht. `q`
+  (höchstens 64 Zeichen, ohne Groß/klein) findet Name, Beschreibung, Schlagworte, Inhaber-ID und Inhaber-Name;
+  `public=1` nur Websites, die Besucher aus dem Internet sehen dürfen (Inhaber ab Stufe 2 in einem Netz ohne 18+,
+  docs/11 §4).
+- Je Website: Adresse, Beschreibung, Inhaber (Name wie unten, Stufe), Zahl der Hosts aus der Anmeldung, Stand
+  („Public“ / „Network only“ / gesperrt / löst nicht auf mit Grund), ob der Owner-Knoten sie hostet; „View“ (Leser
+  dieses PCs), „Public“ (öffentliche Adresse des Owner-Knotens + `/web/<name>/`, wenn er öffentlich ist), „Block“
+  (Sperre wie bei „Websites“).
+- **Namen der Mitglieder** (Owner-Dashboard „Members“ und die Inhaber oben): eine Adresse der Person (Name mit Ziel
+  `member`), sonst der Name ihrer Karte – zuerst die Karte im Siegel (Log), dann die Karten, die der Knoten kennt –,
+  sonst bei einem Betreiber-Schlüssel (§11.1) „Operator of <Knoten>“: die Namen der Knoten, die er betreibt (höchstens
+  4). Betreiber-Schlüssel sind Mitglieder über ihren Knoten und stehen deshalb mit in der Liste (die gesiegelten
+  Knoten, die dieser PC kennt). Die Suche bei „Members“ findet auch diese Namen.
+- Abnahme: BridgeControll, zwei PCs – die Website eines Mitglieds mit Adresse steht beim Owner in der Liste (Suche,
+  Filter, Seiten), ohne Adresse nicht; der Betreiber-Schlüssel des Mitglieds heißt „Operator of <Knoten>“. Angriffe:
+  zu lange Suche, kaputtes `after`, falsche Werte für `public`, ein Mitglieds-Knoten fragt die Liste ab.
