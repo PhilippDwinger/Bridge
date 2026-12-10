@@ -4,6 +4,9 @@
 //! website and a guest book at its own node, moderates the entries and deletes - only its own. The owner's rule
 //! `apps.min_level` stops the member's websites while its level is too low. Refusals: an address, a level too low, another
 //! person's app, bad levels, a member asking for the owner's switch.
+//!
+//! Hosting with consent (docs/07 §11.6): the owner names the member's node as a host of a website - the member's
+//! dashboard shows the request; accepted, the node serves it; the owner's hosts dialog shows each host's state; leave.
 
 mod common;
 
@@ -256,6 +259,119 @@ async fn a_member_on_another_pc_publishes_at_its_own_node() -> TestResult {
     .await?;
     let keys = bridge_node_cli::apps::list(&member_dir, 10)?;
     assert_eq!(keys.iter().map(|(id, _)| id.as_str().to_owned()).collect::<Vec<_>>(), vec![book_id]);
+
+    away.shutdown().await;
+    home.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_node_hosts_the_owners_website_only_after_accepting() -> TestResult {
+    let home = start_with(fast).await?;
+    let (owner, _) = home.create_net("Testnetz", "invite").await?;
+    wait_for(60, "owner ready", || async {
+        let row = home.row(&owner).await?;
+        Ok((row["run"]["state"] == "ready" && row["me"]["level"] == 3).then_some(()))
+    })
+    .await?;
+    let invite = home.ok(&format!("/api/nodes/{owner}/invite"), &json!({"uses": 5, "days": 30})).await?;
+    let away = start_with(fast).await?;
+    let member = away.join(invite["link"].as_str().ok_or("no link")?, "laptop").await?;
+    let row = wait_for(60, "member node ready", || async {
+        let row = away.row(&member).await?;
+        Ok((row["run"]["state"] == "ready" && row["net"].is_object() && row["ausweis"].is_string()).then_some(row))
+    })
+    .await?;
+    let member_id = row["node_id"].as_str().ok_or("no node id")?.to_owned();
+    home.ok(
+        &format!("/api/nodes/{owner}/seal"),
+        &json!({"ausweis": row["ausweis"], "confirm": member_id, "level": 1, "services": ["web"]}),
+    )
+    .await?;
+
+    // The owner's website, then the member's node as a further host (once the owner's PC sees its seal).
+    let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
+    std::fs::write(folder.path().join("index.html"), b"<!doctype html><h1>Owner-Seite</h1>")
+        .map_err(|e| e.to_string())?;
+    let site = home
+        .ok(
+            &format!("/api/nodes/{owner}/site-publish"),
+            &json!({"folder": folder.path().display().to_string(), "name": "Owner-Seite"}),
+        )
+        .await?;
+    let app_id = site["app"].as_str().ok_or("no app id")?.to_owned();
+    wait_for(60, "the member node as host", || async {
+        let (status, answer) =
+            home.post(&format!("/api/nodes/{owner}/app-hosts"), &json!({"app": app_id, "hosts": [member_id]})).await?;
+        Ok((status == 200 && answer["changed"] == true).then_some(()))
+    })
+    .await?;
+
+    // Asked, not hosted: the member's dashboard shows the request, the owner's hosts dialog says "asked".
+    let request = wait_for(60, "the request at the member node", || async {
+        let (_, dash) = away.get(&format!("/api/nodes/{member}/dashboard")).await?;
+        let found = dash["hosting"]["requests"].as_array().and_then(|list| list.first().cloned());
+        Ok(found.filter(|request| request["app"] == json!(app_id)))
+    })
+    .await?;
+    assert_eq!(request["name"], "Owner-Seite", "{request}");
+    assert!(request["owner"]["level"].is_u64() && request["bytes"].as_u64() > Some(0), "{request}");
+    // (The page itself would come anyway: the node's reader loads it from the owner node for this PC, docs/08 §8.)
+    let port = row["listen_port"].as_u64().ok_or("no port")?;
+    let page_url = format!("http://127.0.0.1:{port}/app/{app_id}/");
+    let host_state = || async {
+        let (_, answer) =
+            post_json(&format!("http://127.0.0.1:{port}/v4/app/host-state"), &json!({"app": app_id})).await?;
+        Ok::<Value, String>(answer["state"].clone())
+    };
+    assert_eq!(host_state().await?, "asked", "not hosted before the member agrees");
+    let states_path = format!("/api/nodes/{owner}/app-host-states");
+    let state_of = |states: &Value| -> Value {
+        states["hosts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|host| host["id"] == json!(member_id))
+            .map_or(Value::Null, |host| host["state"].clone())
+    };
+    let states = home.ok(&states_path, &json!({"app": app_id})).await?;
+    assert_eq!(state_of(&states), "asked", "{states}");
+
+    // Refusals: an unknown action, an app nobody asked for, a broken ID.
+    let hosting = format!("/api/nodes/{member}/hosting");
+    for bad in [
+        json!({"app": app_id, "do": "host"}),
+        json!({"app": owner, "do": "accept"}),
+        json!({"app": "x", "do": "accept"}),
+    ] {
+        let (status, answer) = away.post(&hosting, &bad).await?;
+        assert_eq!(status, 400, "{bad}: {answer}");
+    }
+
+    // Accepted: the member's node fetches the files and serves the website; the hosts dialog says "serving".
+    let accepted = away.ok(&hosting, &json!({"app": app_id, "do": "accept"})).await?;
+    assert_eq!(accepted["state"], "accepted", "{accepted}");
+    wait_for(60, "the member node hosts the owner's website", || async {
+        Ok((host_state().await? == "serving").then_some(()))
+    })
+    .await?;
+    let (status, body) = get_page(&page_url).await?;
+    assert!(status == 200 && body.contains("Owner-Seite"), "{status} {body}");
+    let (_, dash) = away.get(&format!("/api/nodes/{member}/dashboard")).await?;
+    assert_eq!(dash["hosting"]["requests"], json!([]), "{dash}");
+    assert_eq!(dash["hosting"]["others"][0]["app"], json!(app_id), "{dash}");
+    wait_for(30, "serving in the hosts dialog", || async {
+        let states = home.ok(&states_path, &json!({"app": app_id})).await?;
+        Ok((state_of(&states) == "serving").then_some(()))
+    })
+    .await?;
+
+    // Leave: the node stops at once; the owner sees "declined".
+    let left = away.ok(&hosting, &json!({"app": app_id, "do": "leave"})).await?;
+    assert_eq!(left["state"], "declined", "{left}");
+    assert_eq!(host_state().await?, "declined", "stopped at once");
+    let states = home.ok(&states_path, &json!({"app": app_id})).await?;
+    assert_eq!(state_of(&states), "declined", "{states}");
 
     away.shutdown().await;
     home.shutdown().await;

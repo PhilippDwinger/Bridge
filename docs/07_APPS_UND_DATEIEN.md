@@ -300,13 +300,16 @@ Bridge synchronisiert keine App-Daten selbst, liefert aber:
 | `POST /v4/app/manifest` | alle | `{"app"}` → `{"manifest":<neueste gültige Version hier>,"hosts":[<karten der gültigen hosts>]}`; Kopf-Form `{"app","head":true}` → `{"version":n,"hash":"<hash der aussage>"}` |
 | `POST /v4/app/update` | alle | Body = eine `app`-Aussage einer App, die der Knoten hostet: echt neuer und gültig → wie ein Angebot (nennt sie den Knoten: annehmen, sonst Stopp-Signal) → `{"ok":true,"active":bool,"hosted":bool}`; App hier nicht gehostet → `404`, nicht neuer → `409 REPLAY` |
 | `POST /v4/node/app` | Hosts der App | Version anbieten: `{"manifest":<aussage>,"rq":<rq op "app">}` → `{"ok":true,"active":bool}` (§5 „Wie der zweite Host …“; `active:false` auch beim Stopp-Signal) |
+| `POST /v4/app/host-state` | alle | `{"app"}` → `{"state":"serving"|"fetching"|"asked"|"declined"|"none"}` (§11.6) |
+| `POST /v4/admin/hosting` | dieser Knoten (Knoten-Schlüssel) | `{"app","do":"accept"|"decline"|"leave"}` → `{"ok":true,"state","active"?}` (§11.6) |
+| `POST /v4/admin/app-host-states` | dieser Knoten (Knoten-Schlüssel) | `{"app"}` → `{"hosts":[{"id","state"}]}` (§11.6) |
 | `GET /app/<app-id>/<pfad>` | alle | Datei ausliefern (§5) |
 | `OPTIONS /v4/…` | Browser | CORS-Vorabfrage (§5) |
 
 Lese-Endpunkte haben ein eigenes, engeres Limit pro Adresse (wie die Log-Nachweise). Fehler wie 04 §9, u. a.: falsches
 Teil oder falsche Hash-Liste → `400 BAD_FORMAT`; Teil ohne `begin` → `404 NOT_FOUND`; Kontingent/Knoten voll oder zu
 viele Apps (Knoten oder Owner) → `429 QUOTA_EXCEEDED`; zu viele Ströme → `429 RATE_LIMITED`; nicht gelistet, kein
-`web`-Siegel, nicht der Owner, Hochladen auf einem Knoten ohne Netz → `403 FORBIDDEN`; Lesefehler der Platte →
+`web`-Siegel, nicht der Owner, keine Zustimmung (`ASKED`, `ASK_FULL`, `DECLINED`, §11.6), Hochladen auf einem Knoten ohne Netz → `403 FORBIDDEN`; Lesefehler der Platte →
 `503 UNAVAILABLE`; ältere oder gleiche, schon entschiedene Version → `409 REPLAY`; eine Signatur fehlt oder falscher Unterzeichner → `401 BAD_SIGNATURE`. Ein Knoten ohne Netz
 kennt `/v4/app/…`, `/v4/node/app` und `/app/…` nicht (`404`).
 
@@ -492,7 +495,7 @@ Rückfrage hosten nur die eigenen Knoten. Gebaut in drei Schritten: **2a** Betre
   **Inhabers** genau dieser App an (unterschrieben mit seinem Schlüssel, Karte aus der gehosteten Version).
 - Was noch fehlt, prüft BridgeControll **vor** dem Anlegen eines App-Schlüssels (ein abgewiesener Versuch hinterlässt
   nichts); eine Adresse beim Hochladen wird abgewiesen.
-- Namen („Address“) und Mithosts für Mitglieder: Schritt 2b.
+- Namen („Address“) und Mithosts für Mitglieder: Schritt 2b-2 (§11.6).
 
 ### 11.5 Abnahme (Schritt 2a)
 - `bridge-net`: Feldprüfung, beide Signaturen, ein Eintrag je Knoten, höchstens 16 je Betreiber, geschlossene Netze,
@@ -505,12 +508,66 @@ Rückfrage hosten nur die eigenen Knoten. Gebaut in drei Schritten: **2a** Betre
   Mitglied mehr; `min_level` über der Stufe; Rückzug fremder Apps über `names/submit`; Einträge fremder Apps.
 - BridgeControll: Mitglied lädt hoch, Vorlage, neue Version, Einträge, Löschen; nur eigene Apps; Owner-Schalter.
 
-### 11.6 Mithost-Anfragen (Schritt 2b – Entwurf, noch nicht gebaut)
-- Ein Host nimmt eine Version, die ihn nennt, nur noch an, wenn ihr Inhaber **sein eigener Betreiber** ist oder sein
-  Betreiber zugestimmt hat. Sonst merkt er sie als **Anfrage** (begrenzt je Inhaber und Knoten, mit Ablauf); BridgeControll
-  zeigt sie dem Host-PC (Name, Inhaber, Stufe, Größe) mit „Accept“/„Decline“; „Leave“ beendet das Mithosten jederzeit.
-  Zustimmung und Austreten unterschreibt der Betreiber. Beim Umstellen gelten bisher gehostete Apps als angenommen.
-- „Hosts“ und „Address“ auch für Mitglieder; je Host im Dialog „serving“ / „asked“ / „declined“ / „not reachable“.
+### 11.6 Mithosten nur mit Zustimmung (Schritt 2b, ADR 0038)
+Paddys Antwort 3 (09.12.2026): Ohne Rückfrage hosten nur die **eigenen Knoten**; alle anderen – auch der Netz-Owner –
+fragen an, der Host nimmt an oder lehnt ab und kann jederzeit austreten. Gebaut in zwei Teilen: **2b-1** Zustimmung
+im Knoten, Anfragen und Status je Host in BridgeControll; **2b-2** Hosts und Adressen für Mitglieder (Entwurf unten).
+
+**Regel (Knoten).** Ein Knoten nimmt eine gültige Version einer App, die **er noch nicht hostet** und die ihn als Host
+nennt (Angebot `/v4/node/app`, Abgabe `/v4/app/publish`), nur an, wenn
+1. ihr Inhaber der **Mitglieds-Schlüssel im Ordner dieses Knotens** ist (`owner-key.json`, §11.1 – alle Knoten eines
+   PCs in einem Netz haben denselben, das sind die „eigenen Knoten“), oder
+2. der Knoten dieser App für **diesen Inhaber** zugestimmt hat (`accepted`, 1 Jahr), oder
+3. der Knoten mit `--host-apps anyone` läuft (Vorab-Zustimmung für alles, z. B. ein Dauer-Host; Standard `asked`).
+
+Was er schon hostet (bei der Umstellung und danach), gilt als angenommen: neue Versionen nimmt er wie bisher, auch
+über `/v4/app/update`. Hört er auf (§4 „Aufhören“), braucht eine spätere Version wieder 1., 2. oder 3.
+
+**Anfrage.** Sonst merkt er die Version als **Anfrage** (`asked`; je App die neueste, ersetzt eine ältere) und
+antwortet `403 ASKED`; der anbietende Host pausiert wie nach jeder Ablehnung (§5). Eine Anfrage gilt 30 Tage, höchstens
+bis zum Ablauf der Version. Grenzen: höchstens **4 offene Anfragen je Inhaber** und **32 je Knoten** (darüber
+`403 ASK_FULL`, nichts gespeichert); abgelehnte Apps (`declined`, 90 Tage) antworten `403 DECLINED` ohne Speichern;
+alle Einträge zusammen höchstens 4.096 – ist die Tabelle voll, wird der älteste entschiedene vergessen. Eine Anfrage
+kostet den Host nur den Datenbankeintrag (die Aussage, ≤ 960 KiB): keine Dateien, kein Kontingent, bis er annimmt.
+Eine Version eines anderen Inhabers als in der Zustimmung ist eine neue Anfrage.
+
+**Annehmen, Ablehnen, Austreten.** `POST /v4/admin/hosting` `{"app","do":"accept"|"decline"|"leave"}`, unterschrieben
+mit dem **Knoten-Schlüssel** (`op:"hosting"`, an diesen Knoten, frisch, einmal) – also nur von dem, der den Ordner des
+Knotens hat (BridgeControll auf diesem PC). Antwort `{"ok":true,"state":"accepted"|"declined","active"?}`.
+- `accept`: nur eine offene Anfrage. Die Zustimmung wird gemerkt, dann nimmt der Knoten die gemerkte Version wie ein
+  Angebot (voll prüfen, reservieren, Dateien von den anderen Hosts holen). Scheitert das (Version abgelaufen,
+  Kontingent, Inhaber nicht mehr berechtigt), kommt der Fehler zurück, die Zustimmung bleibt.
+- `decline`: nur eine offene Anfrage → `declined`, die Aussage wird gelöscht.
+- `leave`: nur eine App, die hier gehostet wird und **nicht** dem eigenen Betreiber gehört (eigene Apps: Hosts ändern
+  oder löschen) → sofort aufhören wie §4 (Rang bleibt, kein Rückfall auf alte Versionen), `declined`.
+- Unbekannte App oder falscher Zustand → `404`/`409 STATE`; fremder Unterzeichner → `403`; Wiederholung → `409 REPLAY`.
+
+**Status je Host.** `POST /v4/app/host-state` `{"app"}` (alle, Lese-Grenze) → `{"state":"serving"|"fetching"|"asked"|
+"declined"|"none"}`. Der Knoten des Inhabers fragt die Hosts seiner neuesten Version: `POST /v4/admin/app-host-states`
+`{"app"}` (Knoten-Schlüssel, `op:"app-host-states"`, nur Apps, die er hostet) → `{"hosts":[{"id","state"}]}`; ein
+Host, der nicht in 5 s antwortet, ist `"unreachable"` (alle zugleich, höchstens 64).
+
+**BridgeControll (2b-1).**
+- In **jedem** Knoten-Dashboard (Owner und Mitglied) der Abschnitt **„Hosting requests“**, wenn es welche gibt: je
+  Anfrage Name, Inhaber (kurz, Stufe), Version, Größe, „Accept“ und „Decline“ (Bestätigung der Systemschicht, sie nennt
+  Größe und Inhaber). Darunter **„Websites you host for others“**: Apps fremder Inhaber, die der Knoten hostet, mit
+  „Leave“ (Bestätigung). Die Listen liest BridgeControll aus der Datenbank des Knotens (wie die gehosteten Apps), die
+  Entscheidung geht an den laufenden Knoten (`POST /api/nodes/<id>/hosting` `{"app","do"}`).
+- Der **Hosts-Dialog** zeigt je gewähltem Host den Stand: „serving“, „fetching“, „asked“, „declined“, „not reachable“
+  (`POST /api/nodes/<id>/app-host-states` `{"app"}`). Er sagt, dass andere PCs erst zustimmen müssen.
+
+**Entwurf 2b-2.** „Hosts“ und „Address“ auch im Mitglieds-Dashboard (dieselben Dialoge; Hosts = Knoten mit
+`web`-Siegel aus dem Netz-Zustand, Adresse über einen Empfänger mit der Sitzung des Betreibers, Kontingent je Stufe).
+
+**Abnahme (2b-1).**
+- `bridge-store`: Anfrage speichern/ersetzen, Grenzen je Inhaber und Knoten, Ablauf, Entscheidungen, volle Tabelle.
+- Knoten (e2e): fremde App → `asked`, Host-Status `asked`, kein Hosten; Ablehnen → `declined`, weitere Angebote
+  `DECLINED`; Annehmen → der Host holt die Dateien und liefert aus; Austreten → hört auf, `declined`; eigene Knoten
+  (gleicher Mitglieds-Schlüssel im Ordner) ohne Rückfrage; `--host-apps anyone`; schon gehostete Apps bleiben.
+  Angriffe: `hosting` mit fremdem Schlüssel, Wiederholung, für einen anderen Knoten; Annehmen ohne Anfrage; Austreten
+  einer eigenen App; mehr als 4 Anfragen eines Inhabers.
+- BridgeControll: Anfrage erscheint beim Mitglieds-Knoten, Annehmen → die Website des Owners wird dort ausgeliefert,
+  Hosts-Dialog-Status, Austreten.
 
 ### 11.7 App-API über den Leser (Schritt 2c – Entwurf)
 - Der Leser reicht `POST /app/<id>/api/…` an einen Host der App weiter, damit Vorlagen mit Einträgen (Gästebuch & Co.)

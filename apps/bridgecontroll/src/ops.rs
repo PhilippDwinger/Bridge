@@ -1324,11 +1324,50 @@ async fn member_sites(app: &App, entry: &NodeEntry) -> Value {
     })
 }
 
+/// Hosting for others (docs/07 §11.6): the open requests at the node `entry` and the apps of other owners it hosts
+/// (not the member key in its folder), each with its owner's level as this PC sees the network. `null` without a
+/// network view.
+async fn hosting_view(app: &App, entry: &NodeEntry) -> Value {
+    let dir = app.node_dir(entry);
+    let keeper = keeper_in(&dir).await;
+    let (requests, hosted) = tokio::task::spawn_blocking(move || {
+        (admin::hosting_requests(&dir, 32).unwrap_or_default(), admin::hosted_apps(&dir, 1000).unwrap_or_default())
+    })
+    .await
+    .unwrap_or_default();
+    let now = now_ms();
+    let cache = app.poller.cache(&entry.id);
+    let cache = cache.read().await;
+    let Some(view) = &cache.net else { return Value::Null };
+    let owner = |id: &Id| json!({"id": id.as_str(), "level": view.state.level(id, now)});
+    let requests: Vec<Value> = requests
+        .iter()
+        .map(|request| {
+            json!({
+                "app": request.app.as_str(), "name": request.name, "version": request.version,
+                "files": request.files, "bytes": request.bytes, "at": request.at, "owner": owner(&request.owner),
+            })
+        })
+        .collect();
+    let others: Vec<Value> = hosted
+        .iter()
+        .filter(|hosted| Some(&hosted.owner) != keeper.as_ref())
+        .map(|hosted| {
+            json!({
+                "app": hosted.app.as_str(), "name": hosted.name, "version": hosted.version, "state": hosted.state,
+                "owner": owner(&hosted.owner),
+            })
+        })
+        .collect();
+    json!({"requests": requests, "others": others})
+}
+
 /// The dashboard of a node: for an owner node the whole network (nodes, candidates, members, invites, apps, log,
 /// watcher, names, Meldeweg), for a member node its own standing and its websites.
 pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
     let mut answer = json!({"node": overview_row(app, &entry).await, "public": crate::public::summary(app).await});
+    answer["hosting"] = hosting_view(app, &entry).await;
     if entry.role != NodeRole::Owner {
         answer["sites"] = member_sites(app, &entry).await;
         return Ok(answer);

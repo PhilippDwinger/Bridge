@@ -261,19 +261,64 @@ pub(crate) async fn moderator(app: &App, entry: &NodeEntry) -> Result<AdminClien
     if entry.role == NodeRole::Owner {
         return admin_client(app, entry);
     }
-    let (net, node) = {
-        let cache = app.poller.cache(&entry.id);
-        let cache = cache.read().await;
-        let net = cache.net.as_ref().map(|view| view.net.clone());
-        let node = cache.info.as_ref().map(|info| info.card.id().clone());
-        net.zip(node).ok_or(texts::t("browser.loading"))?
-    };
+    let (net, node) = net_and_node(app, entry).await?;
     let dir = app.node_dir(entry);
     let keeper = tokio::task::spawn_blocking(move || bridge_node::keyfile::load_existing(&dir.join(OWNER_KEY_FILE)))
         .await
         .map_err(|e| e.to_string())??
         .ok_or(texts::t("site.member_no_key"))?;
     AdminClient::signer(keeper, &entry.local_url(), &net, &node)
+}
+
+/// The network and the ID of the node `entry`, as its poller sees them.
+async fn net_and_node(app: &App, entry: &NodeEntry) -> Result<(Id, Id), String> {
+    let cache = app.poller.cache(&entry.id);
+    let cache = cache.read().await;
+    let net = cache.net.as_ref().map(|view| view.net.clone());
+    let node = cache.info.as_ref().map(|info| info.card.id().clone());
+    net.zip(node).ok_or_else(|| texts::t("browser.loading").to_owned())
+}
+
+/// Access to the node `entry` signed with its own key (docs/07 §11.6): what a node hosts is decided by whoever has its
+/// folder - BridgeControll on this PC.
+async fn node_decider(app: &App, entry: &NodeEntry) -> Result<AdminClient, String> {
+    let (net, node) = net_and_node(app, entry).await?;
+    let path = app.node_dir(entry).join(KEY_FILE);
+    let key = tokio::task::spawn_blocking(move || bridge_node::keyfile::load_existing(&path))
+        .await
+        .map_err(|e| e.to_string())??
+        .ok_or(texts::t("hosting.no_key"))?;
+    if key.id() != &node {
+        return Err(texts::t("hosting.no_key").into());
+    }
+    AdminClient::signer(key, &entry.local_url(), &net, &node)
+}
+
+/// The app named in `body`.
+fn app_in(body: &Map<String, Value>) -> Result<Id, String> {
+    Id::parse(text(body, "app").trim()).map_err(|_| texts::t("site.no_app_id").to_owned())
+}
+
+/// `POST /api/nodes/<id>/hosting` `{"app","do":"accept"|"decline"|"leave"}` (docs/07 §11.6, confirmed by the system
+/// layer): a hosting request at this node accepted or declined, or an app of another owner left.
+pub async fn hosting(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
+    let entry = entry_of(app, id).await?;
+    let app_id = app_in(body)?;
+    let action = text(body, "do");
+    if !["accept", "decline", "leave"].contains(&action) {
+        return Err(texts::t("hosting.bad_action").into());
+    }
+    let answer = node_decider(app, &entry).await?.hosting(&app_id, action).await?;
+    Ok(json!({"ok": true, "state": answer["state"], "active": answer["active"]}))
+}
+
+/// `POST /api/nodes/<id>/app-host-states` `{"app"}`: the state of an app at each of its hosts, asked by this node
+/// (it hosts the app) - for the hosts dialog.
+pub async fn host_states(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
+    let entry = entry_of(app, id).await?;
+    let app_id = app_in(body)?;
+    let answer = node_decider(app, &entry).await?.app_host_states(&app_id).await?;
+    Ok(json!({"ok": true, "hosts": answer["hosts"]}))
 }
 
 /// `POST /api/nodes/<id>/site-check` `{"folder","entry"?}`: what the folder holds and what stops an upload.

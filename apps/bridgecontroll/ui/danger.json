@@ -20,6 +20,7 @@
     "nodes/*/public-off",
     "nodes/*/apps-public",
     "nodes/*/apps-min-level",
+    "nodes/*/hosting",
     "restore"
   ],
   "safe": [
@@ -36,6 +37,7 @@
     "nodes/*/site-check",
     "nodes/*/site-publish",
     "nodes/*/app-hosts",
+    "nodes/*/app-host-states",
     "nodes/*/storage",
     "nodes/*/storage-seal",
     "nodes/*/template-publish",

@@ -36,6 +36,7 @@ mod agents;
 mod apps;
 mod blobs;
 mod blocklists;
+mod consent;
 mod login;
 mod net;
 mod reports;
@@ -49,6 +50,7 @@ pub use blobs::{
     Pinned, Registered, StagePage, Staged,
 };
 pub use blocklists::MAX_BLOCKLISTS_PER_NET;
+pub use consent::{Asked, Consent, ConsentLimits, ConsentRow};
 pub use login::{LoginApplied, MAX_LOGIN_ACCOUNTS};
 pub use net::{
     HeadRow, HomeRow, HomeStored, MAX_EVIDENCE_PER_NET, MAX_HEAD_ROWS_PER_NET, Outgoing, RelayItem, RelayLimits,
@@ -194,6 +196,12 @@ const MIGRATIONS: &[&str] = &[
                                   exp INTEGER NOT NULL, PRIMARY KEY (net, hash)) WITHOUT ROWID;
      CREATE INDEX login_remember_account ON login_remember (net, account, exp);
      CREATE INDEX login_remember_exp ON login_remember (net, exp);",
+    // 17: hosting consent (docs/07 §11.6, ADR 0038): what the operator of this node was asked, accepted, declined.
+    "CREATE TABLE app_consent (app TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL, version INTEGER NOT NULL,
+                               at INTEGER NOT NULL, until INTEGER NOT NULL, statement BLOB);
+     CREATE INDEX app_consent_owner ON app_consent (state, owner);
+     CREATE INDEX app_consent_at ON app_consent (state, at);
+     CREATE INDEX app_consent_until ON app_consent (until);",
 ];
 
 /// An identity counts as idle (its card may be forgotten when the table is full) after one day without login.

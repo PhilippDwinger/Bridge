@@ -56,7 +56,7 @@ use bridge_core::encoding::b64;
 use bridge_core::{Id, Identity, JoinLink, Mnemonic};
 use bridge_net::{RevokeTarget, Services, WATCH_SERVICES};
 use bridge_node::admin::{self, AdminClient};
-use bridge_node::{Clock as _, LanConfig, NetConfig, NodeConfig, PeerAddresses, ReaderAccess, SystemClock};
+use bridge_node::{Clock as _, HostApps, LanConfig, NetConfig, NodeConfig, PeerAddresses, ReaderAccess, SystemClock};
 use tokio::net::TcpListener;
 
 pub mod agent;
@@ -75,6 +75,7 @@ pub const USAGE: &str = "Usage:
               [--trust-proxy <ip>]... [--pow-bits <0-28>] [--join-net <link> | --join-net-file <file>]
               [--lan <port>] [--standalone-blobs <MiB>] [--probe web,storage,compute|-] [--peer-addresses public|tailnet|any]
               [--reader off|local|lan|tailnet|public] [--reader-listen 127.0.0.1:<port>] [--storage-gib <2-65536>]
+              [--host-apps asked|anyone]
               (--storage-gib: this much room (GiB) the node gives the network for files, at least 2; default 20)
               (--lan 7443: also in the LAN with TLS on 0.0.0.0:7443, announced by mDNS; or --lan <ip:port>)
               (--standalone-blobs: allow file uploads on a node without a network, at most this many MiB)
@@ -88,6 +89,8 @@ pub const USAGE: &str = "Usage:
                tailnet: also the own tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48), off: off; docs/08 §8)
               (--reader-listen: a second entrance only for this PC (127.0.0.1 or [::1]) with reader and name
                search, without proxy trust - for nodes behind Tailscale Funnel; docs/08 §8)
+              (--host-apps: whose apps the node hosts without asking - asked (default): the member key in its
+               folder and the ones you accepted, others become requests; anyone: every app that names it; docs/07 §11.6)
   bridge-node net create --data <folder> --name <text> --url <public address> --contact <report channel>
                          [--short <short name>] [--template open|invite|closed] [--adult allowed|forbidden]
                          (--contact: how people reach you as the operator, e.g. an e-mail - required; --short: for
@@ -216,8 +219,14 @@ fn run_args(flags: &Flags) -> Result<Run, String> {
         "--peer-addresses",
         "--reader",
         "--reader-listen",
+        "--host-apps",
     ])?;
     let mut config = NodeConfig::new(flags.need("--data")?);
+    config.host_apps = match flags.one("--host-apps") {
+        None | Some("asked") => HostApps::Asked,
+        Some("anyone") => HostApps::Anyone,
+        Some(_) => return Err("--host-apps: asked or anyone".into()),
+    };
     let listen = match flags.one("--listen") {
         Some(text) => text.parse().map_err(|_| "--listen: e.g. 127.0.0.1:7400".to_owned())?,
         None => ([127, 0, 0, 1], 7400).into(),
@@ -1336,6 +1345,14 @@ mod tests {
             assert_eq!(rule(&["--peer-addresses", value])?.as_str(), value);
         }
         assert!(rule(&["--peer-addresses", "lan"]).is_err());
+        let hosting = |extra: &[&str]| -> Result<HostApps, String> {
+            let mut list = vec!["--data", "d"];
+            list.extend_from_slice(extra);
+            Ok(run_args(&args(&list)?)?.config.host_apps)
+        };
+        assert_eq!(hosting(&[])?, HostApps::Asked, "asked by default");
+        assert_eq!(hosting(&["--host-apps", "anyone"])?, HostApps::Anyone);
+        assert!(hosting(&["--host-apps", "all"]).is_err());
         Ok(())
     }
 

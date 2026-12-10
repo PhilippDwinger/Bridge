@@ -353,7 +353,8 @@ Grove-Tools).
    - **2a (gebaut)**: Betreiber-Schlüssel (`keeper` im Log), Anmelden am eigenen Knoten, „Your websites“ im
      Mitglieds-Dashboard (hochladen, Vorlage, neue Version, Einträge, löschen), Owner-Regel `apps.min_level` (neue
      Netze: 1).
-   - **2b**: Mithost-Anfragen mit Zustimmung, Mithosts und Adressen für Mitglieder (docs/07 §11.6).
+   - **2b**: Mithost-Anfragen mit Zustimmung, Mithosts und Adressen für Mitglieder (docs/07 §11.6, ADR 0038) –
+     **2b-1** (Zustimmung, Anfragen, Status je Host) gebaut, **2b-2** (Hosts/Adresse für Mitglieder) offen.
    - **2c**: App-API über den Leser – Gästebuch & Co. auch dort, wo der eigene Knoten kein Host ist (docs/07 §11.7).
 
 ## Nebenher

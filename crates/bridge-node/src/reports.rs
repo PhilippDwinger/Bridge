@@ -357,6 +357,8 @@ impl Node {
             (Method::Post, "/v4/admin/report") => self.admin_report_status(&request.body, now).await,
             (Method::Post, "/v4/admin/app-entries") => self.admin_app_entries(&request.body, now).await,
             (Method::Post, "/v4/admin/app-entry-remove") => self.admin_app_entry_remove(&request.body, now).await,
+            (Method::Post, "/v4/admin/hosting") => self.admin_hosting(&request.body, now).await,
+            (Method::Post, "/v4/admin/app-host-states") => self.admin_app_host_states(&request.body, now).await,
             _ => Err(NodeError::not_found()),
         }
     }

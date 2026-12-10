@@ -138,12 +138,26 @@ pub struct NodeConfig {
     /// node whose main listener trusts a local proxy (Tailscale Funnel). `None`: none. A non-loopback address is
     /// refused at the start.
     pub reader_listen: Option<std::net::SocketAddr>,
+    /// Whose apps this node hosts without asking its operator (docs/07 §11.6, ADR 0038): `Asked` (the default) only
+    /// those of the member key in its folder and those its operator accepted; `Anyone`: every app that names it (a
+    /// consent in advance, `bridge-node --host-apps anyone`).
+    pub host_apps: HostApps,
     /// Session lifetime (ms).
     pub session_lifetime_ms: i64,
     /// Sessions per identity.
     pub sessions_per_identity: usize,
     /// Clock.
     pub clock: Arc<dyn Clock>,
+}
+
+/// Whose apps a node hosts without asking its operator (docs/07 §11.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HostApps {
+    /// Its own (member key in its folder) and accepted ones; everything else becomes a request.
+    #[default]
+    Asked,
+    /// Every valid app that names it as a host.
+    Anyone,
 }
 
 impl NodeConfig {
@@ -163,6 +177,7 @@ impl NodeConfig {
             peer_addresses: PeerAddresses::Public,
             reader: ReaderConfig::default(),
             reader_listen: None,
+            host_apps: HostApps::Asked,
             session_lifetime_ms: 60 * 60 * 1000,
             sessions_per_identity: 8,
             clock: Arc::new(SystemClock),
@@ -196,6 +211,8 @@ struct Inner {
     plugin_calls: Arc<tokio::sync::Semaphore>,
     /// The node's data folder (plugins live there).
     data_dir: PathBuf,
+    /// Whose apps it hosts without asking ([`NodeConfig::host_apps`]).
+    host_apps: HostApps,
     /// Agents logged in here (docs/10 §3).
     agents: Mutex<agents::Agents>,
     /// Bridge Login challenges, limits and exchange cursors (docs/11 §9).
@@ -362,6 +379,7 @@ pub async fn start(config: NodeConfig, listener: TcpListener) -> Result<RunningN
             computes: Arc::new(tokio::sync::Semaphore::new(compute::MAX_AT_ONCE)),
             plugin_calls: Arc::new(tokio::sync::Semaphore::new(plugins::MAX_CALLS_AT_ONCE)),
             data_dir: config.data_dir.clone(),
+            host_apps: config.host_apps,
             agents: Mutex::new(agents::Agents::default()),
             login: login::LoginState::default(),
         }),

@@ -63,6 +63,8 @@ pub fn test_config(dir: &Path, network: Option<NetConfig>, url: &str) -> NodeCon
     // All test requests come from 127.0.0.1: with the reader on, a node that stopped hosting an app would still serve
     // it as reader for "its own browser" - tests of hosting would not see the stop. Reader tests turn it on.
     config.reader.access = bridge_node::ReaderAccess::Off;
+    // The older tests let any node host any app (docs/07 §11.6: a consent in advance); consent tests set `Asked`.
+    config.host_apps = bridge_node::HostApps::Anyone;
     let fast = Rate { per_second: 100_000, burst: 100_000 };
     config.limits = Limits {
         per_address: fast,

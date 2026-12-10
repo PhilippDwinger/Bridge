@@ -1587,6 +1587,7 @@
           h('div', { class: 'bc-list' }, appRows),
           cohostRow(net, id),
           minLevelRow(net, id),
+          hostingSection(data, id),
           bridge3Section(data, id),
           reportsSection(data, id),
           namesSection(data, id)),
@@ -1651,7 +1652,8 @@
           node.ausweis ? copyField(node.ausweis, t('member.card')) : h('p', { class: 'bc-muted bc-p0', text: t('member.card_later') }),
           h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('member.node_id') }),
             node.node_id ? h('span', { class: 'bc-mono', id: 'node-id', text: node.node_id }) : h('span', { class: 'bc-muted', text: '–' })),
-          memberSites(data)),
+          memberSites(data),
+          hostingSection(data, node.id)),
         h('aside', { class: 'bc-cols__side' },
           publicSection(data, node.id),
           h('div', { class: 'bc-stack--tight' }, h('h2', { class: 'bc-h2', text: t('reach.label') }),
@@ -1695,6 +1697,46 @@
           h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', disabled: !s.ready, onclick: (event) => templateChooser(id, site, event.currentTarget) }, icon('plus'), t('template.title')))),
       h('p', { class: s.ready ? 'bc-muted bc-p0' : 'bc-text bc-p0', text: s.ready ? t('msite.ready') : s.reason_text }),
       h('div', { class: 'bc-list' }, rows));
+  }
+
+  // Hosting for others (docs/07 §11.6): requests to host the websites of other PCs (accept/decline) and the ones this
+  // node hosts for others (leave). Each decision goes through the system layer's confirmation.
+  function hostingSection(data, id) {
+    const hs = data.hosting;
+    if (!hs || (!hs.requests.length && !hs.others.length)) return null;
+    const path = '/api/nodes/' + id + '/hosting';
+    const who = (o) => t('hosting.owner', { owner: short(o.id), level: typeof o.level === 'number' ? o.level : '–' });
+    const decide = (a, action) => {
+      const name = a.name || short(a.app);
+      const texts = {
+        accept: [sys('hosting.accept_title', { name }), sys('hosting.accept_text', { size: bytesText(a.bytes || 0), owner: short(a.owner.id) }), sys('hosting.accept'), t('hosting.accepted')],
+        decline: [sys('hosting.decline_title', { name }), sys('hosting.decline_text'), sys('hosting.decline'), t('hosting.declined')],
+        leave: [sys('hosting.leave_title', { name }), sys('hosting.leave_text'), sys('hosting.leave'), t('hosting.left')],
+      }[action];
+      SYS.confirm({ title: texts[0], text: texts[1], ok: texts[2], danger: action !== 'accept', path,
+        run: (pass) => api('POST', path, { app: a.app, do: action }, pass).then(() => { toast('ok', texts[3]); refresh(); }) });
+    };
+    const requests = hs.requests.map((a) => h('div', { class: 'srv', 'data-request': a.app },
+      h('div', { class: 'srv__body' }, h('span', { class: 'srv__name', text: a.name || short(a.app) }),
+        h('div', { class: 'srv__meta' }, pill('warn', t('hosting.asked')),
+          h('span', { class: 'bc-muted', text: who(a.owner) + ' · ' + t('update.version', { version: a.version }) + ' · '
+            + plural(a.files, t('site.files_one'), t('site.files_many')) + ', ' + bytesText(a.bytes) }))),
+      h('div', { class: 'srv__actions' },
+        h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('hosting.accept'), onclick: () => decide(a, 'accept') }),
+        h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('hosting.decline'), onclick: () => decide(a, 'decline') }))));
+    const others = hs.others.map((a) => h('div', { class: 'srv', 'data-hosted-for': a.app },
+      h('div', { class: 'srv__body' }, h('span', { class: 'srv__name', text: a.name || short(a.app) }),
+        h('div', { class: 'srv__meta' },
+          a.state === 'serving' ? pill('ok', t('update.version', { version: a.version })) : pill('info', t('app.fetching', { version: a.version }), 'spin'),
+          h('span', { class: 'bc-muted', text: who(a.owner) }))),
+      h('div', { class: 'srv__actions' },
+        h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('hosting.leave'), onclick: () => decide(a, 'leave') }))));
+    return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': t('hosting.title'), 'data-hosting': String(hs.requests.length) },
+      hs.requests.length ? h('h2', { class: 'bc-h2', text: t('hosting.title') }) : null,
+      hs.requests.length ? h('p', { class: 'bc-muted bc-p0', text: t('hosting.lead') }) : null,
+      hs.requests.length ? h('div', { class: 'bc-list' }, requests) : null,
+      hs.others.length ? h('h2', { class: 'bc-h2', text: t('hosting.others_title') }) : null,
+      hs.others.length ? h('div', { class: 'bc-list' }, others) : null);
   }
 
   // ---------- Bridge 3 servers (docs/11 §8) ----------
@@ -1972,10 +2014,24 @@
           const services = Array.from(new Set((st.services && st.services.length ? st.services : ['gateway']).concat(['web'])));
           sealDialog(ownerId, { local: n.local, id: n.id, name: n.name, level: typeof st.level === 'number' && st.level >= 1 ? st.level : 2, services, urls: n.urls });
         } }) : null;
-      return h('div', { class: 'bc-row bc-row--between', 'data-host': n.id }, box, h('span', { class: 'bc-row' }, h('span', { class: 'bc-muted', text: hint }), seal));
+      const state = h('span', { class: 'bc-muted', 'data-host-state': n.id });
+      return h('div', { class: 'bc-row bc-row--between', 'data-host': n.id }, box, h('span', { class: 'bc-row' }, h('span', { class: 'bc-muted', text: hint }), state, seal));
     });
     const body = [h('div', { class: 'bc-stack--tight' }, rows),
-      h('p', { class: 'bc-muted bc-p0', text: t('hosts.hint') })];
+      h('p', { class: 'bc-muted bc-p0', text: t('hosts.hint') }),
+      h('p', { class: 'bc-muted bc-p0', text: t('hosts.consent') })];
+    // What each chosen host does with it now (docs/07 §11.6) - asked by the owner node, filled in when it answers.
+    const stateText = {
+      serving: () => t('hosts.state_serving'), fetching: () => t('hosts.state_fetching'), asked: () => t('hosts.state_asked'),
+      declined: () => t('hosts.state_declined'), none: () => t('hosts.state_none'), unreachable: () => t('hosts.state_unreachable'),
+      no_web: () => t('hosts.state_no_web'),
+    };
+    api('POST', '/api/nodes/' + ownerId + '/app-host-states', { app: a.id }).then((result) => {
+      (result.hosts || []).forEach((entry) => {
+        const slot = rows.map((row) => row.querySelector('[data-host-state]')).find((el) => el && el.getAttribute('data-host-state') === entry.id);
+        if (slot && stateText[entry.state]) slot.textContent = '· ' + stateText[entry.state]();
+      });
+    }).catch(() => {});
     dlg = formDialog(t('hosts.title', { name: a.name || short(a.id) }), t('hosts.lead'), body, t('common.save'), async () => {
       const hosts = boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
       const result = await api('POST', '/api/nodes/' + ownerId + '/app-hosts', { app: a.id, hosts });

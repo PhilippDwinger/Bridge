@@ -894,6 +894,20 @@ impl AdminClient {
         Ok(())
     }
 
+    /// Decides about hosting at this node (docs/07 §11.6; the client signs with the node key): `accept` or `decline`
+    /// an open request, or `leave` an app of another owner. Answer `{"ok","state","active"?}`.
+    pub async fn hosting(&self, app: &Id, action: &str) -> Result<Value, String> {
+        let body = self.request("hosting", json!({"app": app.as_str(), "do": action}))?;
+        self.answer(self.http.post("/v4/admin/hosting", None, body).await, &self.url).map(Value::Object)
+    }
+
+    /// The state of an app at each of its hosts, asked by this node (it hosts the app; the client signs with the node
+    /// key): `{"hosts":[{"id","state"}]}`.
+    pub async fn app_host_states(&self, app: &Id) -> Result<Value, String> {
+        let body = self.request("app-host-states", json!({"app": app.as_str()}))?;
+        self.answer(self.http.post("/v4/admin/app-host-states", None, body).await, &self.url).map(Value::Object)
+    }
+
     /// Sets the status of a report (`open` or `done`).
     pub async fn report_status(&self, id: &str, status: &str) -> Result<(), String> {
         let body = self.request("report-status", json!({"id": id, "status": status}))?;
@@ -972,6 +986,57 @@ pub fn hosted_apps(data_dir: &Path, max: usize) -> Result<Vec<HostedApp>, String
         apps.push(HostedApp { app, owner, name, version: row.version, hosts, state });
     }
     Ok(apps)
+}
+
+/// An open hosting request at a node (docs/07 §11.6), as BridgeControll shows it (read from the node's database).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostingRequest {
+    /// App ID.
+    pub app: Id,
+    /// Owner ID.
+    pub owner: Id,
+    /// Name of the asked version.
+    pub name: String,
+    /// Its version number.
+    pub version: u64,
+    /// Its files and their bytes together.
+    pub files: usize,
+    /// Bytes of all files.
+    pub bytes: u64,
+    /// When it came (ms).
+    pub at: i64,
+}
+
+/// The open hosting requests of the node in `data_dir` (at most `max`, newest first), read from its database - also
+/// while the node runs. A stored version that does not read is skipped (the node checks it again on accepting).
+pub fn hosting_requests(data_dir: &Path, max: usize) -> Result<Vec<HostingRequest>, String> {
+    let store = open_existing(data_dir)?;
+    let now = crate::SystemClock.now_ms();
+    let rows = store
+        .consent_list(bridge_store::Consent::Asked, max, now)
+        .map_err(|e| fill("admin.database", &[("error", &e.to_string())]))?;
+    let mut list = Vec::with_capacity(rows.len());
+    for row in rows {
+        let manifest = row
+            .statement
+            .as_deref()
+            .and_then(|bytes| bridge_core::AppManifest::parse_statement(bytes).ok())
+            .and_then(|statement| bridge_core::AppManifest::from_body(statement.body()).ok());
+        let Some(manifest) = manifest else { continue };
+        if manifest.app.as_str() != row.app || manifest.owner.as_str() != row.owner {
+            continue;
+        }
+        list.push(HostingRequest {
+            files: manifest.files.len(),
+            bytes: manifest.total_size(),
+            app: manifest.app,
+            owner: manifest.owner,
+            name: manifest.name,
+            version: manifest.version,
+            at: row.at,
+        });
+    }
+    Ok(list)
 }
 
 /// How many Bridge Login accounts the node in `data_dir` keeps for `net` (docs/11 §9; owner dashboard).

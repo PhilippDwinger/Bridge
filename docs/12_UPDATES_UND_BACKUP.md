@@ -130,7 +130,11 @@ Hauptschlüssels (X25519, steht in dessen Karte im Genesis-Manifest): X25519 mit
 - Das Backup ist eine **Bridge-App** mit einer Datei `owner-backup.b4` (eigener App-Schlüssel `backup-app.json` im
   Owner-Ordner, nicht in der Website-Liste). Hosts: der Owner-Knoten und alle anderen Knoten mit Siegel `web` (bis
   zu 8, docs/07). Die App-Maschine der Knoten holt, prüft und hält die Datei – auch wenn der Owner-PC weg ist, bis die
-  Version abläuft (1 Jahr).
+  Version abläuft (1 Jahr). Seit Teil 47 Ziel 2b (docs/07 §11.6, ADR 0038) halten Knoten **anderer PCs** eine neue
+  Backup-App nur, wenn ihr Betreiber die Anfrage annimmt (sie erscheint dort unter „Hosting requests“); Knoten dieses
+  PCs (gleicher Mitglieds-Schlüssel) und Knoten mit `--host-apps anyone` ohne Rückfrage, schon gehaltene Backups bleiben.
+  „Gesichert auf n Hosts“ zählt die **genannten** Hosts, auch solche, die noch nicht zugestimmt haben (offen: nur
+  haltende zählen).
 - Ein neuer Log-Eintrag **`backup`** `{app}` (unterschrieben von einem Admin mit dem Recht `rules`, Laufzeit bis
   1 Jahr) sagt, welche App das Backup ist; es gilt der neueste gültige. So findet ein neuer PC es nur mit den Wörtern
   und einer Adresse des Netzes.

@@ -52,6 +52,8 @@ use crate::blobs::quota_error;
 use crate::network::Endpoint;
 use crate::{Node, NodeError, NodeResult, body_object, lock};
 
+mod hosting;
+
 /// The sandbox every app runs in (docs/07 §5): scripts, forms and popups, but an opaque origin of its own.
 pub const APP_CSP: &str = "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 /// Stopped apps a node remembers (only ID, owner and rank each).
@@ -436,6 +438,10 @@ impl Node {
                 self.inner.guard.admit_read(request.peer, now)?;
                 self.app_manifest(&request.body, now)
             }
+            (Method::Post, "/v4/app/host-state") => {
+                self.inner.guard.admit_read(request.peer, now)?;
+                self.app_host_state(&request.body, now).await
+            }
             (Method::Post, "/v4/app/update") => {
                 self.inner.guard.admit_read(request.peer, now)?;
                 self.app_update(&request.body, now).await
@@ -575,9 +581,9 @@ impl Node {
     }
 
     /// Takes a checked version: the current or pending one again changes nothing; at or below the rank → `REPLAY`;
-    /// not listing this node → a stop signal (only for apps hosted here); else it becomes the pending version with
-    /// its whole size reserved (quota, apps per owner, apps per node - all or nothing), and is switched to at once if
-    /// all its blobs are here.
+    /// not listing this node → a stop signal (only for apps hosted here); an app not hosted here needs consent
+    /// ([`hosting`], docs/07 §11.6); else it becomes the pending version with its whole size reserved (quota, apps
+    /// per owner, apps per node - all or nothing), and is switched to at once if all its blobs are here.
     async fn take_version(&self, version: Version, hosts: &Hosts, now: i64) -> NodeResult<Taken> {
         let app = version.manifest.app.clone();
         let rank = version.rank();
@@ -620,7 +626,11 @@ impl Node {
             None if !self.hosts_me(&version, hosts) => {
                 return Err(NodeError::forbidden("this node is not a host of this app"));
             }
-            None => (None, None, None),
+            None => {
+                // Not hosted here (yet): only the own operator's apps, accepted ones, or with `--host-apps anyone`.
+                self.consent(&version, now).await?;
+                (None, None, None)
+            }
         };
         self.accept_locked(&changes, version, old, current, previous, now).await?;
         drop(changes);

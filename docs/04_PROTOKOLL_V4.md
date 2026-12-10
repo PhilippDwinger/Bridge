@@ -139,6 +139,7 @@ signiert sind, dient die Transport-Verschlüsselung nur dem Schutz der Metadaten
 | POST | `/v4/node/watch` | Knoten meldet sich beim Wächter zu Proben an; die Proben selbst nutzen `/v4/info` und `/v4/net/{netz}/head` (06 §11) |
 | POST | `/v4/blob/begin` · `/chunk` · `/info` · `/hashes` · `/get` | Dateien nach Inhalt hochladen und lesen (Phase 4a, 07 §7) |
 | POST | `/v4/app/publish` · `/v4/app/manifest` · `/v4/node/app` | App-Versionen abgeben, abfragen, unter Hosts anbieten (07 §7) |
+| POST | `/v4/app/host-state` · `/v4/admin/hosting` · `/v4/admin/app-host-states` | Mithosten mit Zustimmung: Stand je Host, annehmen/ablehnen/austreten, Stand aller Hosts (07 §11.6) |
 | GET | `/app/<app-id>/<pfad>` | Dateien einer App in abgeschotteter Herkunft ausliefern (07 §5); auch nicht gehostete Apps als Leser für lokale Aufrufer (08 §8) |
 | OPTIONS | `/v4/…` | CORS-Vorabfrage von Browsern (07 §5) |
 | GET/POST | `/v4/names/info` · `/resolve` · `/search` · `/list` · `/submit` | Namen auflösen, suchen, eintragen (Phase 4, 08 §7) |
