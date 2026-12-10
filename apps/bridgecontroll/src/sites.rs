@@ -384,9 +384,6 @@ pub(crate) async fn checked_request(app: &App, id: &str, body: &Map<String, Valu
         .map_err(|_| texts::t("site.description_size").to_owned())?;
     let address = text(body, "address").trim().to_ascii_lowercase();
     if !address.is_empty() {
-        if entry.role != NodeRole::Owner {
-            return Err(texts::t("site.member_no_address").into());
-        }
         check_name(&address).map_err(|_| texts::t("site.bad_address").to_owned())?;
     }
     let existing = match text(body, "app").trim() {
@@ -501,11 +498,16 @@ pub async fn delete(app: &App, id: &str, body: &Map<String, Value>) -> Result<Va
     Ok(json!({"ok": true, "app": app_id.as_str(), "names": names}))
 }
 
-/// `POST /api/nodes/<owner>/app-hosts` `{"app","hosts":[…]}` (docs/07 §8a "Mithosten"): a new version of an own app
-/// with the same files and the chosen hosts. The owner node always stays a host; every other host needs a `web` seal.
+/// `POST /api/nodes/<id>/app-hosts` `{"app","hosts":[…]}` (docs/07 §8a "Mithosten", §11.6 step 2b-2): a new version
+/// of an own app with the same files and the chosen hosts - at the owner node or at a member's node (its keeper's
+/// websites). The node itself always stays a host; every other host needs a `web` seal.
 pub async fn change_hosts(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
     let entry = entry_of(app, id).await?;
-    admin_client(app, &entry)?;
+    publisher(app, &entry)?;
+    let member = entry.role == NodeRole::Member;
+    if member {
+        crate::ops::member_ready(app, &entry).await?;
+    }
     let dir = app.node_dir(&entry);
     let app_id = Id::parse(text(body, "app").trim()).map_err(|_| texts::t("site.no_app_id").to_owned())?;
     let list = body.get("hosts").and_then(Value::as_array).ok_or(texts::t("site.hosts_list"))?;
@@ -524,9 +526,11 @@ pub async fn change_hosts(app: &App, id: &str, body: &Map<String, Value>) -> Res
     }
     let keys = crate::moderation::app_keys(&dir).await;
     if !keys.iter().any(|key| key["id"] == json!(app_id.as_str())) {
-        return Err(texts::t("site.hosts_foreign").into());
+        return Err(
+            (if member { texts::t("site.hosts_foreign_member") } else { texts::t("site.hosts_foreign") }).into()
+        );
     }
-    // The owner node stays a host; every other one needs a `web` seal (checked in the network as this PC sees it).
+    // The node itself stays a host; every other one needs a `web` seal (checked in the network as this PC sees it).
     {
         let cache = app.poller.cache(&entry.id);
         let cache = cache.read().await;
@@ -552,7 +556,7 @@ pub async fn change_hosts(app: &App, id: &str, body: &Map<String, Value>) -> Res
         .map_err(|e| e.to_string())??
         .into_iter()
         .find(|hosted| hosted.app == app_id)
-        .ok_or(texts::t("site.not_on_owner"))?;
+        .ok_or(if member { texts::t("site.not_on_node") } else { texts::t("site.not_on_owner") })?;
     let add: Vec<Id> = wanted.iter().filter(|host| !current.hosts.contains(host)).cloned().collect();
     let remove: Vec<Id> = current.hosts.iter().filter(|host| !wanted.contains(host)).cloned().collect();
     if add.is_empty() && remove.is_empty() {

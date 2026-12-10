@@ -29,7 +29,7 @@ use bridge_node_cli::names::{self, Target};
 use serde_json::{Map, Value, json};
 
 use crate::browser::{REASONS, reason_text};
-use crate::config::NodeEntry;
+use crate::config::{NodeEntry, NodeRole};
 use crate::ops::{admin_client, entry_of, patient, query_value};
 use crate::texts;
 use crate::{App, now_ms};
@@ -145,14 +145,18 @@ pub(crate) async fn operator_ready(app: &App, entry: &NodeEntry, admin: &AdminCl
 
 /// `POST /api/nodes/<id>/name-register` `{"name","target":"app|node|member","app"?,"description","tags":[…],
 /// "category","days"?}`: registers a name like `bridge-node name register` (every rule checked first, a refusal
-/// names its reason).
+/// names its reason). At a member's node only for an app of its folder (docs/07 §11.6 step 2b-2): its keeper signs
+/// and hands the name to a receiver of the network.
 pub async fn register_name(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value, String> {
-    let (entry, admin) = owner_of(app, id).await?;
+    let entry = entry_of(app, id).await?;
+    let member = entry.role == NodeRole::Member;
+    let admin = if member { None } else { Some(admin_client(app, &entry)?) };
     let name = text(body, "name").trim().to_ascii_lowercase();
     check_name(&name).map_err(|_| texts::t("names.bad_name").to_owned())?;
     let app_id = match text(body, "target") {
         "app" => Some(Id::parse(text(body, "app")).map_err(|_| texts::t("names.choose_app").to_owned())?),
-        "node" | "member" => None,
+        "node" | "member" if !member => None,
+        "node" | "member" => return Err(texts::t("names.member_app_only").into()),
         _ => return Err(texts::t("names.bad_target").into()),
     };
     let node = text(body, "target") == "node";
@@ -187,11 +191,20 @@ pub async fn register_name(app: &App, id: &str, body: &Map<String, Value>) -> Re
         let dir = app.node_dir(&entry);
         let keys = app_keys(&dir).await;
         if !keys.iter().any(|key| key["id"] == json!(app_id.as_str())) {
-            return Err(texts::t("names.app_key_missing").into());
+            return Err((if member {
+                texts::t("names.app_key_missing_member")
+            } else {
+                texts::t("names.app_key_missing")
+            })
+            .into());
         }
     }
-    if !node {
-        operator_ready(app, &entry, &admin).await?;
+    match &admin {
+        Some(admin) if !node => {
+            operator_ready(app, &entry, admin).await?;
+        }
+        Some(_) => {}
+        None => crate::ops::member_ready(app, &entry).await?,
     }
     let dir = app.node_dir(&entry);
     let url = entry.local_url();

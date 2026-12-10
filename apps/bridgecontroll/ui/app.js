@@ -1670,18 +1670,31 @@
     if (!s) return null;
     const id = data.node.id;
     const site = { net: { short: s.short }, member: true, app_keys: s.app_keys };
+    // Why a website has no public link yet (docs/07 §11.6 step 2b-2).
+    const publicWhy = {
+      address: () => t('msite.public_address'), adult: () => t('msite.public_adult'),
+      level: () => t('msite.public_level'), entrance: () => t('msite.public_entrance'),
+    };
     const rows = s.apps.length ? s.apps.map((a, index) => {
       const key = s.app_keys.find((k) => k.id === a.id) || { id: a.id, name: a.name };
       const serving = !a.banned && a.state === 'serving';
       const state = a.banned ? pill('err', t('ban.banned'))
         : (a.state === 'serving' ? pill('ok', t('update.version', { version: a.version }))
           : (a.state === 'missing' ? pill('neutral', t('msite.missing')) : pill('info', t('app.fetching', { version: a.version }), 'spin')));
+      const why = serving && !a.public && publicWhy[a.public_reason] ? publicWhy[a.public_reason]() : null;
       return h('div', { class: 'srv', 'data-app': a.id },
         h('span', { class: 'srv__nr', text: nr(index) }),
         h('div', { class: 'srv__body' }, h('span', { class: 'srv__name', text: a.name || short(a.id) }),
-          h('div', { class: 'srv__meta' }, state, chip(t('chip.app', { id: short(a.id) })))),
+          h('div', { class: 'srv__meta' }, state, a.address ? chip(a.address) : null,
+            a.hosts ? chip(plural(a.hosts, t('chip.hosts_one'), t('chip.hosts_many'))) : null, chip(t('chip.app', { id: short(a.id) }))),
+          why ? h('span', { class: 'bc-muted', 'data-public-why': a.public_reason, text: why }) : null),
         h('div', { class: 'srv__actions' },
+          serving && a.public ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.public, target: '_blank', rel: 'noopener noreferrer', title: t('app.public_hint') }, icon('globe'), t('app.public')) : null,
           serving && a.view ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.view, target: '_blank', rel: 'noopener noreferrer', title: t('app.view_hint') }, icon('external'), t('app.view')) : null,
+          serving && s.ready && !a.address ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('msite.address'),
+            onclick: () => addressDialog(id, s, a) }) : null,
+          serving && s.ready ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('app.hosts'),
+            onclick: () => hostsDialog(id, { nodes: s.nodes }, a, true) }) : null,
           !a.banned && key.records ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('app.entries'),
             onclick: (event) => entriesDialog(id, key, event.currentTarget) }) : null,
           !a.banned && s.ready && key.template ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('app.edit'),
@@ -1994,7 +2007,30 @@
 
   // Mithosten (docs/07 §8a): which nodes of the network serve this website; the owner node always stays a host. A node
   // that cannot (no seal with "Apps (web)") says why and offers "Seal now" (docs/11 §19.5).
-  function hostsDialog(ownerId, data, a) {
+  // An address for a member's website (docs/07 §11.6 step 2b-2): a name for the app, signed by the member key.
+  function addressDialog(nodeId, s, a) {
+    const address = h('input', { class: 'mono', id: 'member-address', maxlength: '40', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', placeholder: t('site.address_example') });
+    const body = [h('div', { class: 'b-field' }, h('label', { for: 'member-address', text: t('common.name') }),
+      h('div', { class: 'b-wrap' }, address, s.short ? h('span', { class: 'b-affix', text: '.' + s.short }) : null),
+      h('span', { class: 'b-hint', id: 'member-address-hint', text: t('site.address_hint') })),
+      h('p', { class: 'bc-muted bc-p0', text: t('msite.address_lead') })];
+    formDialog(t('msite.address_title', { name: a.name || short(a.id) }), null, body, t('names.register_button'), async () => {
+      setFieldError('member-address', null);
+      try {
+        const result = await api('POST', '/api/nodes/' + nodeId + '/name-register',
+          { name: address.value.trim().toLowerCase(), target: 'app', app: a.id, description: '' });
+        toast('ok', t('names.registered'), result.address);
+      } catch (error) {
+        setFieldError('member-address', error.message);
+        return false;
+      }
+      refresh();
+      return true;
+    });
+  }
+
+  // `member`: the hosts of a website at a member's node - this node stays, the others are the web hosts of the network.
+  function hostsDialog(ownerId, data, a, member) {
     const current = a.host_ids || [];
     const boxes = [];
     let dlg = null;
@@ -2005,10 +2041,10 @@
       const now = n.self || current.includes(n.id);
       const box = checkBox(n.name || short(n.id), { value: n.id, checked: now, disabled: n.self || (!web && !now) });
       boxes.push(box);
-      const hint = n.self ? t('hosts.owner')
+      const hint = n.self ? (member ? t('hosts.this_node') : t('hosts.owner'))
         : !web ? (now ? t('hosts.no_web_now') : t('hosts.no_web'))
           : (now ? t('hosts.host') : t('hosts.can'));
-      const seal = !n.self && !web && !st.banned
+      const seal = !member && !n.self && !web && !st.banned
         ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('hosts.seal_now'), 'data-seal-now': n.id, onclick: () => {
           if (dlg) dlg.close();
           const services = Array.from(new Set((st.services && st.services.length ? st.services : ['gateway']).concat(['web'])));
@@ -2018,7 +2054,7 @@
       return h('div', { class: 'bc-row bc-row--between', 'data-host': n.id }, box, h('span', { class: 'bc-row' }, h('span', { class: 'bc-muted', text: hint }), state, seal));
     });
     const body = [h('div', { class: 'bc-stack--tight' }, rows),
-      h('p', { class: 'bc-muted bc-p0', text: t('hosts.hint') }),
+      h('p', { class: 'bc-muted bc-p0', text: member ? t('hosts.hint_member') : t('hosts.hint') }),
       h('p', { class: 'bc-muted bc-p0', text: t('hosts.consent') })];
     // What each chosen host does with it now (docs/07 §11.6) - asked by the owner node, filled in when it answers.
     const stateText = {
@@ -2298,7 +2334,7 @@
       appKey ? h('p', { class: 'bc-muted bc-p0', text: t('site.new_version_of', { name: appKey.name }) }) : field('site-name', t('site.name'), name),
       field('site-entry', t('site.entry'), entry, t('site.entry_hint')),
       field('site-description', t('site.description'), description),
-      appKey || data.member ? null : addressField,
+      appKey ? null : addressField,
       h('p', { class: 'bc-muted bc-p0', text: data.member ? t('msite.upload_text') : t('site.upload_text') }),
     ];
     formDialog(appKey ? t('site.upload_version') : t('site.upload'), null, body, t('site.upload_button'), async () => {
@@ -2307,7 +2343,7 @@
       setFieldError('site-address', null);
       const payload = Object.assign(request(), { description: description.value.trim() });
       if (appKey) payload.app = appKey.id;
-      else Object.assign(payload, { name: name.value.trim(), address: data.member ? '' : address.value.trim().toLowerCase() });
+      else Object.assign(payload, { name: name.value.trim(), address: address.value.trim().toLowerCase() });
       let result;
       try {
         result = await api('POST', '/api/nodes/' + ownerId + '/site-publish', payload);
@@ -2455,7 +2491,7 @@
       fieldEls,
       h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', id: 'tpl-design-label', text: t('template.design') }), designs),
       appKey ? h('p', { class: 'bc-muted bc-p0', text: t('template.new_version_of', { name: appKey.name }) }) : field('tpl-name', t('site.name'), name),
-      appKey || data.member ? null : addressField,
+      appKey ? null : addressField,
       field('tpl-description', t('site.description'), description),
       template.records ? h('p', { class: 'bc-muted bc-p0', text: t('template.records_hint') }) : null,
       general,
@@ -2471,7 +2507,7 @@
       }
       const payload = { template: template.id, design, settings, description: description.value.trim() };
       if (appKey) payload.app = appKey.id;
-      else Object.assign(payload, { name: name.value.trim(), address: data.member ? '' : address.value.trim().toLowerCase() });
+      else Object.assign(payload, { name: name.value.trim(), address: address.value.trim().toLowerCase() });
       let result;
       try {
         result = await api('POST', '/api/nodes/' + ownerId + '/template-publish', payload);

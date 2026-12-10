@@ -185,8 +185,8 @@ async fn refusals_change_nothing() -> TestResult {
     assert_eq!(dash["app_keys"], json!([]), "no app key was made");
     assert!(!owner_dir.join("owner-key.json").exists() || dash["apps"].as_array().is_some_and(Vec::is_empty));
 
-    // A member node of this PC checks folders too (docs/07 §11.4), but it uploads only once it hosts websites - and
-    // never with an address (step 2b): refused before any app key is made.
+    // A member node of this PC checks folders too (docs/07 §11.4), but it uploads only once it hosts websites; a
+    // broken address (step 2b-2) or a missing seal is refused before any app key is made.
     let link = created["link"].as_str().ok_or("no link")?.to_owned();
     let member = app.join(&link, "laptop").await?;
     wait_for(60, "member node ready", || async {
@@ -199,7 +199,7 @@ async fn refusals_change_nothing() -> TestResult {
     let member_publish = format!("/api/nodes/{member}/site-publish");
     let (status, answer) =
         app.post(&member_publish, &json!({"folder": good_path, "name": "x", "address": "x"})).await?;
-    assert!(status == 400 && answer["error"].as_str().is_some_and(|e| e.contains("Addresses")), "{answer}");
+    assert!(status == 400 && answer["error"].as_str().is_some_and(|e| e.starts_with("Address")), "{answer}");
     let (status, answer) = app.post(&member_publish, &json!({"folder": good_path, "name": "x"})).await?;
     assert!(status == 400 && answer["error"].as_str().is_some_and(|e| e.contains("node")), "{answer}");
     let member_dir = app.dir.path().join("app").join("nodes").join(&member);

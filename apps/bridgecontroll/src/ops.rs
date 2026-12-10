@@ -1295,11 +1295,16 @@ async fn member_sites(app: &App, entry: &NodeEntry) -> Value {
     let level = keeper.as_ref().and_then(|keeper| state.level(keeper, now));
     let needed = state.manifest().app_min_level();
     let reason = member_block(state, node, keeper.as_ref(), now);
+    let short = state.manifest().short.clone();
+    let entrance = public_entrance(entry, state, node, now);
     let apps: Vec<Value> = keys
         .iter()
         .filter_map(|key| {
             let id = Id::parse(key["id"].as_str()?).ok()?;
             let served = hosted.iter().find(|hosted| hosted.app == id);
+            let address = state.names_for(&id, now).first().map(|resolved| resolved.info.name.name.clone());
+            let (public, public_reason) =
+                member_public(state, keeper.as_ref(), address.as_deref(), entrance.as_deref(), now);
             Some(json!({
                 "id": id.as_str(),
                 "name": key["name"],
@@ -1307,7 +1312,33 @@ async fn member_sites(app: &App, entry: &NodeEntry) -> Value {
                 "state": served.map_or("missing", |hosted| hosted.state),
                 "banned": state.is_banned(&id, now),
                 "view": origin.as_ref().filter(|_| served.is_some()).map(|origin| format!("{origin}/app/{id}/")),
+                "address": address.as_ref().map(|name| match &short {
+                    Some(short) => format!("{name}.{short}"),
+                    None => name.clone(),
+                }),
+                "public": public,
+                "public_reason": public_reason,
+                "hosts": served.map_or(0, |hosted| hosted.hosts.len()),
+                "host_ids": served.map(|hosted| hosted.hosts.iter().map(Id::as_str).collect::<Vec<_>>()),
             }))
+        })
+        .collect();
+    // The nodes its websites can live on (docs/07 §11.6 step 2b-2): this node and the web hosts of the network.
+    let mut choices = vec![node.clone()];
+    for (id, _) in state.service_nodes(Service::Web, 1, now) {
+        if choices.len() >= MAX_HOST_CHOICES {
+            break;
+        }
+        if &id != node {
+            choices.push(id);
+        }
+    }
+    let nodes: Vec<Value> = choices
+        .iter()
+        .map(|id| {
+            let name =
+                if id == node { card_name(&info.card) } else { state.card_of(id).map(card_name).unwrap_or_default() };
+            json!({"id": id.as_str(), "name": name, "self": id == node, "standing": standing(state, id, now)})
         })
         .collect();
     json!({
@@ -1320,8 +1351,50 @@ async fn member_sites(app: &App, entry: &NodeEntry) -> Value {
         "web": bridge_net::is_web_host(state, node, now),
         "apps": apps,
         "app_keys": keys,
-        "short": state.manifest().short,
+        "nodes": nodes,
+        "short": short,
     })
+}
+
+/// Most nodes the hosts dialog of a member's website offers.
+const MAX_HOST_CHOICES: usize = 64;
+
+/// Where visitors from the Internet can open the websites of the member's node `entry` (docs/07 §11.6 step 2b-2): its
+/// own public address when it may show the websites it hosts (docs/11 §22.1), else the first website entrance (level
+/// 3) with a public address in its card.
+fn public_entrance(entry: &NodeEntry, state: &NetState, node: &Id, now: i64) -> Option<String> {
+    if let (Some(url), Some(_), true) = (&entry.public_url, &entry.public_key, entry.public_web) {
+        if bridge_net::shows_hosted_apps(state, node, now) {
+            return Some(url.clone());
+        }
+    }
+    state
+        .gateways(now)
+        .into_iter()
+        .filter(|(id, _)| state.level(id, now).is_some_and(|level| level >= 3))
+        .find_map(|(_, card)| card?.urls().iter().find(|url| url.starts_with("https://")).cloned())
+}
+
+/// The public link of a member's website (`…/web/<name>/`) - or why there is none: `address` (no name), `adult` (the
+/// network allows 18+), `level` (its owner is below level 2), `entrance` (no public entrance).
+fn member_public(
+    state: &NetState,
+    keeper: Option<&Id>,
+    address: Option<&str>,
+    entrance: Option<&str>,
+    now: i64,
+) -> (Option<String>, Option<&'static str>) {
+    let Some(name) = address else { return (None, Some("address")) };
+    if state.manifest().adult_policy() != AdultPolicy::Forbidden {
+        return (None, Some("adult"));
+    }
+    if !keeper.is_some_and(|keeper| state.public_owner(keeper, now)) {
+        return (None, Some("level"));
+    }
+    match entrance {
+        Some(base) => (Some(format!("{}/web/{name}/", base.trim_end_matches('/'))), None),
+        None => (None, Some("entrance")),
+    }
 }
 
 /// Hosting for others (docs/07 §11.6): the open requests at the node `entry` and the apps of other owners it hosts

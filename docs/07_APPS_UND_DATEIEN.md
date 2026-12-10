@@ -496,7 +496,7 @@ Rückfrage hosten nur die eigenen Knoten. Gebaut in drei Schritten: **2a** Betre
   **Inhabers** genau dieser App an (unterschrieben mit seinem Schlüssel, Karte aus der gehosteten Version).
 - Was noch fehlt, prüft BridgeControll **vor** dem Anlegen eines App-Schlüssels (ein abgewiesener Versuch hinterlässt
   nichts); eine Adresse beim Hochladen wird abgewiesen.
-- Namen („Address“) und Mithosts für Mitglieder: Schritt 2b-2 (§11.6).
+- Namen („Address“), Mithosts und „Public“ für Mitglieder: Schritt 2b-2 (§11.6).
 
 ### 11.5 Abnahme (Schritt 2a)
 - `bridge-net`: Feldprüfung, beide Signaturen, ein Eintrag je Knoten, höchstens 16 je Betreiber, geschlossene Netze,
@@ -512,7 +512,7 @@ Rückfrage hosten nur die eigenen Knoten. Gebaut in drei Schritten: **2a** Betre
 ### 11.6 Mithosten nur mit Zustimmung (Schritt 2b, ADR 0038)
 Paddys Antwort 3 (09.12.2026): Ohne Rückfrage hosten nur die **eigenen Knoten**; alle anderen – auch der Netz-Owner –
 fragen an, der Host nimmt an oder lehnt ab und kann jederzeit austreten. Gebaut in zwei Teilen: **2b-1** Zustimmung
-im Knoten, Anfragen und Status je Host in BridgeControll; **2b-2** Hosts und Adressen für Mitglieder (Entwurf unten).
+im Knoten, Anfragen und Status je Host in BridgeControll; **2b-2** Hosts, Adressen und „Public“ für Mitglieder (unten).
 
 **Regel (Knoten).** Ein Knoten nimmt eine gültige Version einer App, die **er noch nicht hostet** und die ihn als Host
 nennt (Angebot `/v4/node/app`, Abgabe `/v4/app/publish`), nur an, wenn
@@ -557,8 +557,32 @@ Host, der nicht in 5 s antwortet, ist `"unreachable"` (alle zugleich, höchstens
 - Der **Hosts-Dialog** zeigt je gewähltem Host den Stand: „serving“, „fetching“, „asked“, „declined“, „not reachable“
   (`POST /api/nodes/<id>/app-host-states` `{"app"}`). Er sagt, dass andere PCs erst zustimmen müssen.
 
-**Entwurf 2b-2.** „Hosts“ und „Address“ auch im Mitglieds-Dashboard (dieselben Dialoge; Hosts = Knoten mit
-`web`-Siegel aus dem Netz-Zustand, Adresse über einen Empfänger mit der Sitzung des Betreibers, Kontingent je Stufe).
+**Schritt 2b-2: Hosts, Adresse und „Public“ für Mitglieds-Websites (gebaut 10.12.2026).** Paddy (10.12.): Websites eines
+Mitglieds waren nur im Netz zu sehen – kein Mithosten, keine Adresse, nichts öffentlich, beim Owner nirgends sichtbar.
+- **Hosts.** Im Mitglieds-Dashboard je ausgelieferter Website „Hosts“ – derselbe Dialog wie beim Owner. Wählbar sind
+  der eigene Knoten (bleibt immer Host) und jeder Knoten mit `web`-Siegel im Netz, wie dieser PC den Netz-Zustand
+  sieht (höchstens 64, Name aus seiner Karte). `POST /api/nodes/<id>/app-hosts` gilt auch am Knoten eines Mitglieds:
+  der App-Schlüssel liegt im Ordner, der eigene Knoten bleibt Host, jeder andere braucht `web`; die neue Version geht
+  wie `bridge-node app hosts` in einem Mitglieds-Ordner über den eigenen Knoten. Knoten anderer PCs – auch der
+  Owner-Knoten – bekommen eine Anfrage (oben); der Dialog zeigt den Stand je Host.
+- **Adresse.** Beim Hochladen („Address“) und später je Website ohne Adresse („Address“). `POST
+  /api/nodes/<id>/name-register` nimmt am Knoten eines Mitglieds nur `target: "app"` mit einer App aus dem eigenen
+  Ordner. Der Mitglieds-Schlüssel unterschreibt mit dem App-Schlüssel und reicht die Anmeldung an einen Empfänger des
+  Netzes (Sitzung des Mitglieds-Schlüssels, `/v4/names/submit`, wie `bridge-node name register` in einem
+  Mitglieds-Ordner). Es gelten die Namensregeln (docs/08: `names.min_level`, Kontingent je Stufe, reservierte Wörter).
+- **„Public“.** Je Website ein Link „Public“ (`…/web/<name>/`, mit Bridge Login), wenn alles gilt: sie hat eine
+  Adresse, ihr Inhaber hat Stufe ≥ 2 in einem Netz ohne 18+ (`public_owner`, docs/11 §4; Paddy 10.12.: bleibt so), und
+  es gibt einen Eingang: der eigene Knoten, wenn er öffentlich ist und seine Websites zeigen darf (docs/11 §22.1),
+  sonst der erste Website-Eingang (Siegel Stufe 3) mit öffentlicher Adresse (`https://`) in seiner Karte. Sonst nennt
+  die Zeile den Grund: keine Adresse, Inhaber unter Stufe 2 (der Owner siegelt den Knoten mit Stufe 2), Netz mit 18+
+  oder kein öffentlicher Eingang.
+- **Beim Owner** (Paddy 10.12.): Websites von Mitgliedern stehen unter „Names“, sobald sie eine Adresse haben, und
+  unter „Websites“, wenn der Owner-Knoten mithostet. Ohne Adresse bleiben sie privat zwischen Mitglied und seinen Hosts
+  – kein eigener Log-Eintrag dafür.
+- **Abnahme (2b-2).** BridgeControll, zwei PCs: das Mitglied wählt den Owner-Knoten als Host → Anfrage dort, Annehmen
+  → ausgeliefert, Status „serving“; das Mitglied meldet eine Adresse an → sie löst auf und steht im Owner-Dashboard
+  unter „Names“; „Public“-Grund bei Stufe 1 „level“. Angriffe: Hosts einer App ohne Schlüssel im Ordner, ein Host
+  ohne `web`, der eigene Knoten abgewählt, Adresse für eine fremde App, Ziel `node`/`member` am Mitglieds-Knoten.
 
 **Abnahme (2b-1).**
 - `bridge-store`: Anfrage speichern/ersetzen, Grenzen je Inhaber und Knoten, Ablauf, Entscheidungen, volle Tabelle.

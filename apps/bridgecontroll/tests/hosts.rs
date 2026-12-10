@@ -102,7 +102,8 @@ async fn a_second_node_hosts_a_website_too() -> TestResult {
     let again = app.ok(&path, &json!({"app": app_id, "hosts": [owner_id, second_id, second_id]})).await?;
     assert_eq!(again["changed"], json!(false), "the same hosts (a double counts once): no new version");
 
-    // Attack and mistakes: no list, bad IDs, too many, a made-up app, a member's node asking - all refused.
+    // Attack and mistakes: no list, bad IDs, too many, a made-up app, another node asking for the owner's app (it may
+    // choose hosts only for websites whose key is in its own folder, docs/07 §11.6 step 2b-2) - all refused.
     let fake_app = owner_id.clone(); // a valid ID, but no app of the owner folder
     for (bad, says) in [
         (json!({"app": app_id}), "list"),
@@ -118,7 +119,7 @@ async fn a_second_node_hosts_a_website_too() -> TestResult {
     }
     let (status, answer) =
         app.post(&format!("/api/nodes/{second}/app-hosts"), &json!({"app": app_id, "hosts": []})).await?;
-    assert!(status == 400 && answer.to_string().contains("owner"), "{status} {answer}");
+    assert!(status == 400 && answer.to_string().contains("its key in this node"), "{status} {answer}");
     assert_eq!(dashboard_app(&app, &owner).await?["hosts"], json!(2), "nothing refused changed it");
 
     // Taken away again: the owner node alone; the second node stops serving it.
