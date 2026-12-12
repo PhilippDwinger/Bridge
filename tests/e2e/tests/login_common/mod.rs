@@ -203,8 +203,19 @@ pub async fn copy_node(net: &TestNet, host: &str) -> Result<(TestNode, Entrance)
     Ok((node, entrance))
 }
 
+/// A member's PC behind its gate (docs/11 §22): public address `https://<host>/bridge4/testnetz`, the public reader,
+/// sealed at level 2 with `gateway,web` - a co-host that shows the websites it hosts.
+pub async fn web_host(net: &TestNet, host: &str) -> Result<(TestNode, Entrance), String> {
+    let (node, entrance) = node_with_address(net, host, true).await?;
+    let services = bridge_node::admin::parse_services("gateway,web")?;
+    net.admin.seal(&node.url, &node.id(), 2, services).await?;
+    bridge_tests::net::wait_for("node is a gateway", || node.status().gateway).await?;
+    net.synced(&node).await?;
+    Ok((node, entrance))
+}
+
 /// A member node with the public address `https://<host>/bridge4/testnetz` on its card (not sealed yet).
-async fn node_with_address(net: &TestNet, host: &str, public: bool) -> Result<(TestNode, Entrance), String> {
+pub async fn node_with_address(net: &TestNet, host: &str, public: bool) -> Result<(TestNode, Entrance), String> {
     let dir = tempfile::tempdir().map_err(e)?;
     let listener = TcpListener::bind("127.0.0.1:0").await.map_err(e)?;
     let url = format!("http://{}", listener.local_addr().map_err(e)?);

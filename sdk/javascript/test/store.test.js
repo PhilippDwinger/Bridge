@@ -50,7 +50,10 @@ function frame(app, storage, { src = `../../app/${app}/#bridge=${PASS}`, answers
   const unasked = []; // everything the frame posts to whatever document is in the iframe
   const appWindow = { postMessage: (message) => unasked.push(JSON.parse(JSON.stringify(message))) };
   const iframe = { contentWindow: appWindow, addEventListener() {}, getAttribute: (name) => (name === 'src' ? src : null) };
-  const root = Object.assign(element(), { getAttribute: (name) => (name === 'data-app' ? app : null) });
+  const root = Object.assign(element(), {
+    getAttribute: (name) => (name === 'data-app' ? app : null),
+    hasAttribute: (name) => name === 'data-app',
+  });
   const fetch = (url) => {
     const path = String(url).split('/v4/login/')[1];
     if (!answers || !(path in answers)) return Promise.reject(new Error('offline'));

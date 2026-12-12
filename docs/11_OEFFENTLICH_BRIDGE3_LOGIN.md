@@ -279,7 +279,8 @@ fremdes Konto übernehmen (`bridge-core::login`):
   (lokal am Host oder Bridge-Speicher).
 - **Die Hülle** hat jetzt ein Skript – nur Bridges eigenes (`/login.js`; CSP `script-src 'self'`,
   `connect-src 'self'`, keine Inline-Skripte, kein HTML aus Zeichenketten) und `Cross-Origin-Opener-Policy:
-  same-origin`. Die Sitzung liegt **nur im Speicher der Seite** (weg beim Neuladen) – andere Seiten desselben
+  same-origin` (*seit Teil 47, §23:* `same-origin-allow-popups` und `connect-src` zusätzlich der Ursprung des
+  Anmelde-Knotens, damit die Hülle ihr Login-Fenster erreicht). Die Sitzung liegt **nur im Speicher der Seite** (weg beim Neuladen) – andere Seiten desselben
   Ursprungs (andere Netze, Bridge-3-Server) können sie nicht aus dem Browser-Speicher lesen.
 - `postMessage` (nur vom eigenen `iframe`, nur mit dem Einmal-Geheimnis `pass` aus der Adresse des `iframe` und genau
   einem eigenen `MessagePort`, docs/07 §5a): App → Hülle `{"bridge":"login","pass":…}` (wer ist angemeldet?) oder
@@ -506,8 +507,9 @@ Adresse.
 ### 18.3 Ein anderer Eingang
 Zeigt ein Knoten Websites (Stufe 3, §13), ist aber nicht der Anmelde-Knoten, nennt `info` dessen Adresse
 (`login_url`: erste `https://`-Adresse auf seiner Karte im Log, nur ohne Leer- und Steuerzeichen und Anführungszeichen).
-Die Hülle zeigt dann **„Anmelden“** und schickt den Besucher mit einem Klick zur selben Website am Anmelde-Knoten
-(`<login_url>/web/<name>/`). Mehr leitet sie nicht weiter.
+Die Hülle zeigt dann **„Anmelden“**. *Seit Teil 47 (§23):* Sie öffnet das **Login-Fenster** des Anmelde-Knotens; der
+Besucher bleibt auf der Website. Bis dahin schickte sie ihn zur selben Website am Anmelde-Knoten
+(`<login_url>/web/<name>/`) – dort lief aber der Server-Code von Websites nicht, die der Anmelde-Knoten nicht hostet.
 
 ### 18.4 BridgeControll (leicht zu bedienen)
 - **„Was kann mein Netz?“ → Bridge Login**: zeigt den Anmelde-Knoten (Name, Adresse) und wie viele Kopien es gibt.
@@ -832,3 +834,117 @@ Dauer-Eingang (Oracle, Teil 48) oder eine eigene Domain.
 - Tor: Ausweichen nur bei Verbindungsfehler, nur gleiches Netz, nur passende `sites`, nie `/`, `/v4/`, `bridge3`,
   Not-Aus; kaputte `sites` in der Datei abgelehnt.
 
+
+## 23. Anmelden auf der Website selbst: das Login-Fenster (Teil 47, Ziel 2e, 12.12.2026, ADR 0039)
+Paddy (10.12.): Die Website eines Knotens, der nicht der Owner ist, läuft online. Anmelden auf der Website geht nicht
+(rot „That did not work (not found)“), oben in der Leiste steht aber „eingeloggt“. Paddy will beim Anmelden **nicht**
+auf den Login-Knoten wechseln: Man bleibt auf derselben Website (gleiche Adresse), der Login-Knoten kümmert sich nur
+um die Anmeldedaten.
+
+### 23.1 Befund (aus dem Code)
+- Die Hülle eines Eingangs, der nicht Anmelde-Knoten ist, schickte zu `<login_url>/web/<name>/` (§18.3). Dort zeigt
+  der Anmelde-Knoten die Website über seinen Leser (docs/08 §8). Server-Code (`POST /app/<id>/api/…`) läuft aber nur an
+  Hosts (docs/09 §13): Der Anmelde-Knoten antwortet `404`, die Vorlage zeigt „That did not work (not found)“. Die
+  Leiste meldet sich am Anmelde-Knoten an – daher „eingeloggt“.
+- Warum es den Sprung gab: Ein Passkey gilt nur für den Host des Anmelde-Knotens (WebAuthn Relying Party, §9.2), und
+  die Sitzung samt Merk-Cookie (§16) gehört diesem Ursprung. Eine Seite an einem anderen Ursprung kann beides nicht
+  selbst benutzen.
+
+### 23.2 Ablauf (H: Knoten der Hülle, L: Anmelde-Knoten)
+Wie „Mit … anmelden“ bei großen Anbietern: ein kleines Fenster von L, die Website bleibt, wo sie ist.
+1. Die Hülle an H (`info.login_node` = `elsewhere` mit `login_url`) zeigt **„Log in“**. Ein Klick darauf oder eine
+   Anmelde-Bitte der Website (`ask`, §9.4) öffnet das **Login-Fenster** `<login_url>/login/window` als kleines
+   Browser-Fenster (`window.open`). Lässt der Browser es nicht zu (ohne Klick des Nutzers), zeigt die Hülle einen
+   kleinen Dialog mit dem Knopf „Log in“ – der Klick öffnet es.
+2. Das Fenster (Bridges eigene Seite an L, §23.4) meldet sich beim Öffner: `{"bridge":"login-window","ready":true}`
+   (an jeden Ursprung, ohne Geheimnis).
+3. Die Hülle antwortet nur ihrem eigenen Fenster (`event.source`) und nur, wenn die Nachricht vom Ursprung von L kommt:
+   `{"bridge":"login-window","app":…,"name":…,"nonce":…}` (Ziel-Ursprung = der von L).
+4. Das Fenster nimmt nur Nachrichten seines Öffners. Den **Ursprung der Website** `O` nimmt es aus `event.origin` – den
+   setzt der Browser, keine Seite kann ihn fälschen. Es prüft `app` (ID) und `name` (Namens-Zeichen) und meldet an wie
+   in der Hülle an L: Merk-Cookie (`resume`, §16) oder Passkey, neues Konto, Gerät koppeln, wiederherstellen. Oben
+   steht, für wen: „Log in to <name> on <Host von O>“.
+5. Das Fenster fragt L `POST /v4/login/window {session, app, name, origin, credential_id, remember}` (§23.3) und
+   bekommt `{key, key_exp, token, user, name, exp}`. Ohne Zustimmung des Kontos: `403 CONSENT_NEEDED` → die Frage
+   „<Website> wants to use your Bridge Login“ (§20.3) im Fenster → „Allow“ (Passkey) → noch einmal.
+6. Das Fenster schickt dem Öffner `{"bridge":"login-window","nonce",key,key_exp,token,user,name,exp,remember}` mit
+   Ziel-Ursprung `O` (der Browser liefert nur, wenn der Öffner noch dort ist) und schließt sich.
+7. Die Hülle prüft Quelle, Ursprung, `nonce` und jedes Feld (Formate, Längen), merkt sich den Schlüssel und sagt dem
+   Rahmen `changed` – die Website fragt wie bisher und bekommt Nutzer, Name und App-Zeichen (§9.4).
+8. **Neues App-Zeichen** (5 Minuten vor Ablauf, wenn die Website fragt): `POST <login_url>/v4/login/site {key, app}` –
+   wie jede `/v4/`-Anfrage mit CORS, ohne Cookies → `{token, user, name, exp}`. `401`/`403`: der Schlüssel gilt nicht
+   mehr → abgemeldet.
+9. **Abmelden** in der Hülle: `POST <login_url>/v4/login/site/end {key}` → L löscht den Schlüssel; die Hülle vergisst
+   ihn.
+10. **Angemeldet bleiben** (Häkchen im Fenster; wer per Merk-Cookie hereinkommt, hatte es schon an): der Schlüssel gilt
+    30 Tage und die Hülle hält ihn im `localStorage` ihres Ursprungs unter `bridge4.login.<app>` – nur die Hülle
+    berührt ihn; der Seiten-Speicher der Websites (`bridge4.site.<app>`, docs/07 §5a) kommt nie an ihn heran. Sonst
+    gilt er 12 Stunden und liegt nur im Speicher der Seite.
+
+### 23.3 Website-Schlüssel an L
+- 32 Byte Zufall. L speichert nur den SHA-256 mit Netz, Konto, Gerät (Passkey-ID), App, Ursprung und Ablauf
+  (Datenbank, Schema 18 `login_site_keys`). Höchstens **64 je Konto** und **100.000 je Netz** (die ältesten gehen).
+- Ein Schlüssel gibt **nur App-Zeichen für seine eine Website** – keine Sitzung, keine Konto-ID (Nutzer-ID je Website wie
+  bisher, §9.4), keine Geräte, keine Zustimmungen.
+- `POST /v4/login/window` prüft: L ist Anmelde-Knoten (§18); die Sitzung gilt und stammt von L; das Gerät
+  (`credential_id`) gehört zum Konto; das Konto hat der Website zugestimmt (§20); `name` zeigt jetzt auf `app` (wie
+  `allow/prepare`); `origin` darf diese Website zeigen:
+  - Form `https://<host>[:port]` (für Tests `http://localhost[:port]`), Standard-Port weggelassen, ≤ 200 Zeichen;
+  - gleich dem Ursprung einer öffentlichen Adresse auf der Karte (im Log) eines Knotens, der **diese Website zeigt**:
+    ein Website-Eingang (Siegel Stufe 3, §13) oder ein Host, der für die aktuelle Version der App zählt und seine
+    gehosteten Websites zeigen darf (§22.1). Die Version holt L über seinen Leser und prüft sie wie dort (beide
+    Unterschriften, Inhaber, Sperren).
+  - Sonst `403 ORIGIN_NOT_ALLOWED` – das Fenster sagt: „This page can not use the login of <Netz>.“
+- `remember` (wahr/falsch) bestimmt den Ablauf: 30 Tage oder 12 Stunden.
+- `POST /v4/login/site {key, app}` prüft: L ist Anmelde-Knoten; Schlüssel bekannt und nicht abgelaufen; `app` ist die des
+  Schlüssels; das Gerät gehört noch zum Konto (entfernt oder wiederhergestellt → Ende); die Zustimmung gilt noch
+  (widerrufen → Ende); der Ursprung darf die Website noch zeigen (Host entfernt, Siegel weg → Ende). Ein beendeter
+  Schlüssel wird gelöscht → `401 NO_SESSION`.
+- `POST /v4/login/site/end {key}` löscht den Schlüssel; Antwort immer `{"ok":true}` (verrät nicht, ob es ihn gab).
+- **Wechsel des Anmelde-Knotens** (§18.4): Zeichen des alten zählen nicht mehr (§18.1), sein `site` antwortet `403`
+  → die Hülle ist abgemeldet, der nächste Klick öffnet das Fenster am neuen.
+- Grenzen wie alle Login-Aufrufe: Körper ≤ 16 KiB, Lese-Eimer je Adresse (`admit_read`).
+
+### 23.4 Login-Fenster und Hülle
+- **Fenster** `GET /login/window` an jedem öffentlichen Knoten (wie `/login/move`), statisch, mit Bridges eigenem
+  Skript unter `/login/window.js` (derselbe Inhalt wie `/login.js`, im Fenster-Modus; eigener Pfad, damit der Not-Aus
+  der Websites eines Knotens, §3, das Anmelden für die Websites anderer Knoten nicht abschaltet). CSP wie die Hülle,
+  `frame-ancestors 'none'`, `no-store`, **ohne** Abschottung vom Öffner (`Cross-Origin-Opener-Policy: unsafe-none`) –
+  sonst trennte der Browser das Fenster von der Hülle. Ist der Knoten nicht Anmelde-Knoten, sagt das Fenster, warum.
+  Ohne Öffner (direkt aufgerufen) meldet es an und sagt danach „You are logged in. Go back to the website.“
+- **Hülle an H**: `connect-src 'self' <Ursprung von L>` (nur wenn L woanders ist und eine Adresse hat) und
+  `Cross-Origin-Opener-Policy: same-origin-allow-popups` (sie erreicht das Fenster, das sie öffnet; Fenster, die *sie*
+  öffnen, bleiben abgeschottet). Leiste angemeldet: Name und „Log out“; Geräte und erlaubte Websites verwaltet man an
+  L (Hülle dort oder Fenster). Der Sprung zu `<login_url>/web/<name>/` entfällt.
+- **Hülle an L** bleibt wie bisher (Anmelden direkt, §9.4).
+- Auf der Website am eigenen Host gehen die Server-Aufrufe damit sofort. Über den Leser („View“, Bridge-Browser) bleibt
+  der Server-Code fremder Websites eine eigene Aufgabe (docs/07 §11.7, Ziel 2c).
+
+### 23.5 Restrisiken (bewusst)
+- Jede Seite an einem erlaubten Ursprung kann das Fenster öffnen und Schlüssel für Websites bekommen, denen das Konto
+  zugestimmt hat – auch Hüllen anderer Netze und Bridge-3-Server hinter demselben Tor (gemeinsamer Ursprung, §9.5).
+  Das ist dasselbe Risiko wie bisher für die Hülle an L.
+- Der Betreiber von H sieht den Schlüssel (sein Knoten liefert die Hülle aus). Er ist Host der Website oder ein
+  Stufe-3-Eingang und sieht die App-Zeichen beim Server-Code ohnehin; der Schlüssel gibt nur Zeichen für diese eine
+  Website und nur, solange H sie zeigen darf.
+- Mit „Angemeldet bleiben“ liegt der Schlüssel im `localStorage` von H: Skripte desselben Ursprungs könnten ihn lesen
+  (§9.5, wie `bl_remember` in §16).
+- Eine fremde Seite kann das Fenster öffnen, bekommt aber nichts: Den Ursprung setzt der Browser, L prüft ihn.
+- L stellt weiter für jeden Nutzer die Zeichen aus (§18.1). Dass der Host die Passkey-Unterschrift selbst prüft, ist
+  eine spätere, getrennte Härtung (ADR 0039, Alternativen).
+
+### 23.6 Abnahme
+- e2e (`phase10_window`): Fenster-Anfrage mit Zustimmung → Schlüssel und Zeichen, das am Host gilt; `site` → neues
+  Zeichen; `site/end` → danach `401`; „angemeldet bleiben“ 30 Tage, sonst 12 h. Angriffe: fremder Ursprung, Ursprung
+  eines Stufe-2-Knotens, der die Website nicht hostet, Ursprung eines Mithosts einer anderen Website, ohne Zustimmung,
+  Name einer anderen Website, Sitzung eines anderen Knotens, fremdes Gerät, Schlüssel für eine andere App, kaputter
+  Schlüssel, abgelaufen (Speicher-Test), Zustimmung widerrufen (auch nach neuer Zustimmung bleibt der Schlüssel weg),
+  Gerät nicht mehr im Konto (nach Wiederherstellung), Mithost darf nicht mehr zeigen (`apps.public_level` 3), an einem
+  Knoten, der nicht Anmelde-Knoten ist; Grenze 64 je Konto (Speicher-Test).
+- Knoten: Kopfzeilen von Fenster und Hülle (CSP mit Ursprung von L, COOP), Fenster-Skript unter `/login/window.js`.
+- Tor: `/login/window` und `/login/window.js` gehen auch beim Not-Aus durch, ohne Ausweich-Knoten.
+- Browser (`sdk/javascript/test/window.test.js`, drei Ursprünge auf `localhost`: H, L, eine fremde Seite): Die Hülle
+  öffnet das Fenster, das Fenster gibt den Schlüssel nur ihr; eine fremde Seite als Öffner bekommt nichts, auch wenn sie
+  den Ursprung von H behauptet; die Hülle nimmt nichts mit falscher Nonce, in falscher Form oder von einem anderen
+  Ursprung; die Website bekommt das Zeichen; Abmelden; „angemeldet bleiben“ übersteht das Neuladen.
+- Paddy testet (Plan-Karte).

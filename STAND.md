@@ -1,4 +1,4 @@
-# STAND – was es in Bridge 4 wirklich gibt (aus dem Code, Stand 10.12.2026)
+# STAND – was es in Bridge 4 wirklich gibt (aus dem Code, Stand 12.12.2026)
 
 Diese Datei beschreibt den **Code**, nicht die Pläne. Pläne liegen nur in `Bridge_Claude` (PLAN_TEIL…), STAND.md nur
 hier. Jeder Teil endet mit einem Update dieser Datei (CLAUDE.md).
@@ -64,6 +64,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Login | Geräte koppeln (Code/QR, Prüfzahl) | fertig | core `login.rs`, node `devices.rs`, `login.js` | e2e `phase8_devices` | P8.3 | Standardname „Gerät 1“ ist deutsch (steht in signierten Daten) |
 | Login | Angemeldet bleiben, Zustimmung je Website | fertig | node `remember.rs`, `login.rs` | e2e `phase8_remember`, `phase9_consent` | P8.6/T39 | – |
 | Login | Umzug des Anmelde-Knotens | fertig | node `login_move.rs`, `move.js` | e2e `phase7_login`, bc-t `login_node` | T45 | – |
+| Login | Login-Fenster: Anmelden auf der Website selbst (Hülle an anderem Knoten → Fenster des Anmelde-Knotens, Website-Schlüssel je App und Ursprung, „angemeldet bleiben“ 30 Tage) | fertig | node `login_window.rs`, `login.rs` (`app_token`), `public.rs` (`/login/window`, CSP/COOP der Hülle), `login.js`, store `login.rs` (Schema 18 `login_site_keys`), net `state.rs` (`website_entrances`) | e2e `phase10_window`, `phase7_login`, store U, net U, gate-Tests, sdk `window.test.js` (Browser) | T47 Z2e | Paddy-Test mit Passkey über Tailscale (PLAN_TEIL47); Bridge-Browser nutzt es noch nicht |
 | Login | Anmelden im Bridge-Browser | halb | bc `browser.rs` (nur Hinweis `login_elsewhere`) | bc-t `browser` | P8.6 | Anmelden geht nur an der Adresse des Anmelde-Knotens |
 
 ## Speicher, Rechnen, KI, SDKs

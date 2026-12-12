@@ -7,10 +7,10 @@
 //!   `iframe` (`../../app/<app-id>/`); `/web/<name>` → `308` to `<name>/`.
 //! - Both are static HTML (the start page without scripts, CSP `default-src 'none'`), `no-store`, never framed by others; every text
 //!   from the network is HTML-escaped, the contact becomes a link only as a plain e-mail address or `https://` URL.
-//! - The frame has one script: Bridge's own `/login.js` - logging in here, the way to the login node or the warning
-//!   that the network has none yet (docs/11 §9.4, §18; CSP
-//!   `script-src 'self'`, `connect-src 'self'`, no inline code) and is isolated from other windows of the origin
-//!   (`Cross-Origin-Opener-Policy: same-origin`).
+//! - The frame has one script: Bridge's own `/login.js` - logging in here, through the login window of the login
+//!   node elsewhere or the warning that the network has none yet (docs/11 §9.4, §18, §23; CSP `script-src 'self'`,
+//!   `connect-src 'self'`, no inline code) and is isolated from windows that open it
+//!   (`Cross-Origin-Opener-Policy: same-origin-allow-popups`).
 //! - Visitors from the Internet (requests through the trusted proxy) see apps only of owners with level ≥ 2 in a
 //!   network that forbids 18+ ([`Node::public_visible`]) - for the frame, the start page and `/app/…` alike.
 //! - Only a node sealed with **level 3** shows websites to the Internet ([`Node::website_entrance`], docs/11 §13): the
@@ -19,6 +19,10 @@
 //! - Teil 47 (docs/11 §22, ADR 0036): a **co-host** - sealed with at least `apps.public_level` (default 2) and `web` -
 //!   shows visitors from the Internet the websites whose signed host list names it and that it serves: the frame
 //!   `/web/<name>/`, `/app/<id>/…` and the frame's `/login.js`. Its `/` and every other website stay as above.
+//! - Teil 47 (docs/11 §23, ADR 0039): the **login window** `/login/window` with its script `/login/window.js` (the same
+//!   as `/login.js`), at every public node like the move page. A frame whose login node is elsewhere may reach that
+//!   node (`connect-src`) and keeps the window it opens (`Cross-Origin-Opener-Policy: same-origin-allow-popups`); the
+//!   window itself is not cut off from its opener (`unsafe-none`), never framed, never cached.
 
 use bridge_core::Id;
 use bridge_core::app::AppManifest;
@@ -27,6 +31,7 @@ use bridge_net::{Category, NameKind, shows_hosted_apps};
 use bridge_transport::{Method, Request, Response};
 use rand_core::{OsRng, RngCore};
 
+use crate::login_window::site_origin;
 use crate::reader::ReaderAccess;
 use crate::texts::{fill, t};
 use crate::{Node, NodeError};
@@ -124,6 +129,8 @@ impl Node {
                 || path == "/status"
                 || path == "/login/move"
                 || path == "/move.js"
+                || path == "/login/window"
+                || path == "/login/window.js"
                 || path.starts_with("/web/"))
     }
 
@@ -147,6 +154,14 @@ impl Node {
         }
         if request.path == "/move.js" {
             return script(crate::texts::move_script());
+        }
+        // Nor the login window (docs/11 §23): the login node logs in there for the websites of every node - also when
+        // its own websites are off.
+        if request.path == "/login/window" {
+            return self.window_page();
+        }
+        if request.path == "/login/window.js" {
+            return script(crate::texts::login_script());
         }
         let entrance = self.website_entrance(now);
         // A co-host (docs/11 §22) answers only its frames and their script - the frame itself checks the website.
@@ -327,11 +342,38 @@ impl Node {
             html_text("page.report"),
             contact_html(contact.as_deref())
         );
+        // The login node elsewhere (docs/11 §23): the frame may call it and keeps the login window it opens.
+        let csp = match self.login_elsewhere(now) {
+            ("elsewhere", Some(url)) => match site_origin(&url) {
+                Some(origin) => LOGIN_CSP.replacen("connect-src 'self'", &format!("connect-src 'self' {origin}"), 1),
+                None => LOGIN_CSP.to_owned(),
+            },
+            _ => LOGIN_CSP.to_owned(),
+        };
         let mut response = page(200, &format!("{name} – {net}"), &content);
         response.headers.retain(|(header, _)| header != "content-security-policy");
         response
+            .with_header("content-security-policy", csp)
+            .with_header("cross-origin-opener-policy", "same-origin-allow-popups")
+            .with_header("cache-control", "no-store")
+    }
+
+    /// `GET /login/window` (docs/11 §23): static, the rest is Bridge's own `/login/window.js` in window mode - with the
+    /// frame's CSP, never framed, never cached, and not cut off from the frame that opened it.
+    fn window_page(&self) -> Response {
+        let net = self.with_core(|core| core.state.manifest().name.clone()).unwrap_or_default();
+        let title = html_text("login.title");
+        let content = format!(
+            "<main><h1>{title}</h1><div id=\"bridge-login\" data-window=\"\" data-net=\"{}\"><p class=\"muted\">{}</p>\
+             </div></main><script src=\"window.js\"></script>",
+            escape(&net),
+            html_text("login.window_loading")
+        );
+        let mut response = page(200, &title, &content);
+        response.headers.retain(|(header, _)| header != "content-security-policy");
+        response
             .with_header("content-security-policy", LOGIN_CSP)
-            .with_header("cross-origin-opener-policy", "same-origin")
+            .with_header("cross-origin-opener-policy", "unsafe-none")
             .with_header("cache-control", "no-store")
     }
 }

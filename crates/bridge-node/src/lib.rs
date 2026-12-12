@@ -29,6 +29,7 @@ pub mod keyfile;
 mod lan;
 mod login;
 mod login_move;
+mod login_window;
 mod names;
 mod network;
 pub mod plugins;

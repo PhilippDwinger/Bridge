@@ -15,6 +15,25 @@ pub const MAX_LOGIN_DEVICES: usize = 8;
 pub const MAX_REMEMBER_PER_ACCOUNT: i64 = 16;
 /// Most remember keys per network on one node.
 pub const MAX_REMEMBER: i64 = 100_000;
+/// Most website keys of one account (docs/11 §23).
+pub const MAX_SITE_KEYS_PER_ACCOUNT: i64 = 64;
+/// Most website keys per network on one node.
+pub const MAX_SITE_KEYS: i64 = 100_000;
+
+/// A website key as stored (docs/11 §23): for one device of an account, one app and one origin, until `exp`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteKey {
+    /// The account.
+    pub account: String,
+    /// The device (passkey ID) that logged in.
+    pub cred_id: Vec<u8>,
+    /// The app the key gives tokens for.
+    pub app: String,
+    /// The origin of the page that holds it.
+    pub origin: String,
+    /// When it ends (ms).
+    pub exp: i64,
+}
 
 /// What became of an entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,6 +227,69 @@ impl Store {
         Ok(found.filter(|(_, _, exp)| *exp > now).map(|(account, cred, _)| (account, cred)))
     }
 
+    /// Keeps the hash of a website key (docs/11 §23): expired ones go first, then the oldest of the account beyond
+    /// [`MAX_SITE_KEYS_PER_ACCOUNT`] and of the network beyond [`MAX_SITE_KEYS`].
+    pub fn login_site_key_add(&self, net: &str, hash: &[u8; 32], key: &SiteKey, now: i64) -> StoreResult<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute("DELETE FROM login_site_keys WHERE net = ?1 AND exp <= ?2", params![net, now])?;
+        transaction.execute(
+            "DELETE FROM login_site_keys WHERE net = ?1 AND hash IN (SELECT hash FROM login_site_keys
+             WHERE net = ?1 AND account = ?2 ORDER BY exp DESC LIMIT -1 OFFSET ?3)",
+            params![net, key.account, MAX_SITE_KEYS_PER_ACCOUNT - 1],
+        )?;
+        transaction.execute(
+            "DELETE FROM login_site_keys WHERE net = ?1 AND hash IN (SELECT hash FROM login_site_keys
+             WHERE net = ?1 ORDER BY exp DESC LIMIT -1 OFFSET ?2)",
+            params![net, MAX_SITE_KEYS - 1],
+        )?;
+        transaction.execute(
+            "INSERT OR REPLACE INTO login_site_keys (net, hash, account, cred_id, app, origin, exp)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![net, hash.as_slice(), key.account, key.cred_id, key.app, key.origin, key.exp],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// A website key that had not expired at `now` (it stays; an expired one goes).
+    pub fn login_site_key(&self, net: &str, hash: &[u8; 32], now: i64) -> StoreResult<Option<SiteKey>> {
+        let connection = self.lock()?;
+        let found: Option<SiteKey> = connection
+            .query_row(
+                "SELECT account, cred_id, app, origin, exp FROM login_site_keys WHERE net = ?1 AND hash = ?2",
+                params![net, hash.as_slice()],
+                |r| {
+                    Ok(SiteKey {
+                        account: r.get(0)?,
+                        cred_id: r.get(1)?,
+                        app: r.get(2)?,
+                        origin: r.get(3)?,
+                        exp: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?;
+        match found {
+            Some(key) if key.exp > now => Ok(Some(key)),
+            Some(_) => {
+                connection.execute(
+                    "DELETE FROM login_site_keys WHERE net = ?1 AND hash = ?2",
+                    params![net, hash.as_slice()],
+                )?;
+                Ok(None)
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Throws a website key away (nothing happens for an unknown one).
+    pub fn login_site_key_remove(&self, net: &str, hash: &[u8; 32]) -> StoreResult<()> {
+        self.lock()?
+            .execute("DELETE FROM login_site_keys WHERE net = ?1 AND hash = ?2", params![net, hash.as_slice()])?;
+        Ok(())
+    }
+
     /// How many accounts this node holds for a network.
     pub fn login_accounts_count(&self, net: &str) -> StoreResult<i64> {
         Ok(self.lock()?.query_row("SELECT COUNT(*) FROM login_accounts WHERE net = ?1", [net], |r| r.get(0))?)
@@ -232,6 +314,42 @@ mod tests {
         }
         let kept = (0..20u8).filter(|n| store.login_remember_take("net", &[10 + n; 32], 1).ok().flatten().is_some());
         assert_eq!(kept.collect::<Vec<_>>(), (4..20).collect::<Vec<_>>(), "the newest 16 of the account");
+        Ok(())
+    }
+
+    fn site_key(account: &str, app: &str, exp: i64) -> SiteKey {
+        SiteKey {
+            account: account.into(),
+            cred_id: b"c1".to_vec(),
+            app: app.into(),
+            origin: "https://a.example".into(),
+            exp,
+        }
+    }
+
+    #[test]
+    fn site_keys_hold_until_they_expire_or_go_and_are_bounded() -> StoreResult<()> {
+        let store = Store::open_in_memory()?;
+        let key = site_key("a", "app1", 1_000);
+        store.login_site_key_add("net", &[1; 32], &key, 0)?;
+        assert_eq!(store.login_site_key("other", &[1; 32], 10)?, None, "another network");
+        assert_eq!(store.login_site_key("net", &[1; 32], 10)?, Some(key.clone()));
+        assert_eq!(store.login_site_key("net", &[1; 32], 10)?, Some(key), "used again (not once like remember keys)");
+        assert_eq!(store.login_site_key("net", &[9; 32], 10)?, None, "unknown");
+        assert_eq!(store.login_site_key("net", &[1; 32], 1_000)?, None, "expired");
+        store.login_site_key_add("net", &[2; 32], &site_key("a", "app1", 5_000), 0)?;
+        store.login_site_key_remove("net", &[2; 32])?;
+        store.login_site_key_remove("net", &[3; 32])?; // unknown: nothing
+        assert_eq!(store.login_site_key("net", &[2; 32], 10)?, None, "removed");
+        // The newest 64 of an account stay; another account keeps its own.
+        store.login_site_key_add("net", &[200; 32], &site_key("b", "app1", 9_000), 0)?;
+        for n in 0..70u8 {
+            store.login_site_key_add("net", &[10 + n; 32], &site_key("a", "app2", 2_000 + i64::from(n)), 0)?;
+        }
+        let kept: Vec<u8> =
+            (0..70u8).filter(|n| store.login_site_key("net", &[10 + n; 32], 1).ok().flatten().is_some()).collect();
+        assert_eq!(kept, (6..70).collect::<Vec<_>>(), "the newest 64 of the account");
+        assert!(store.login_site_key("net", &[200; 32], 1)?.is_some(), "another account");
         Ok(())
     }
 

@@ -149,6 +149,9 @@ impl Node {
             (Method::Post, "/v4/login/app") => self.login_app(request, now).await,
             (Method::Post, "/v4/login/move/start") => self.move_start(now),
             (Method::Post, "/v4/login/move") => self.move_finish(request, now).await,
+            (Method::Post, path @ ("/v4/login/window" | "/v4/login/site" | "/v4/login/site/end")) => {
+                self.route_window(path, request, now).await
+            }
             (Method::Post, path) => self.route_devices(path, request, now).await,
             _ => Err(NodeError::not_found()),
         }
@@ -295,7 +298,13 @@ impl Node {
         if !account.allows(&app) {
             return Err(NodeError::new(403, "CONSENT_NEEDED", "this website is not allowed to use the login yet"));
         }
-        let user = app_user(&account.id, &app);
+        Ok(self.app_token(&account, &app, now)?.to_string().into_bytes())
+    }
+
+    /// An app token for `account` at `app`, signed here (1 h): `{token, user, name, exp}` - the user ID is the one for
+    /// this app only (docs/11 §9.4). The caller checked the consent.
+    pub(crate) fn app_token(&self, account: &Account, app: &Id, now: i64) -> NodeResult<Value> {
+        let user = app_user(&account.id, app);
         let exp = now.saturating_add(APP_TOKEN_LIFETIME_MS);
         let token = Statement::sign(
             &Draft {
@@ -307,9 +316,7 @@ impl Node {
             },
             &self.inner.identity,
         )?;
-        Ok(json!({"token": token_text(&token), "user": user.as_str(), "name": account.name, "exp": exp})
-            .to_string()
-            .into_bytes())
+        Ok(json!({"token": token_text(&token), "user": user.as_str(), "name": account.name, "exp": exp}))
     }
 
     /// A session for `account`, signed here.

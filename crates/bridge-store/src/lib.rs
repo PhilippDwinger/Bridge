@@ -51,7 +51,7 @@ pub use blobs::{
 };
 pub use blocklists::MAX_BLOCKLISTS_PER_NET;
 pub use consent::{Asked, Consent, ConsentLimits, ConsentRow};
-pub use login::{LoginApplied, MAX_LOGIN_ACCOUNTS};
+pub use login::{LoginApplied, MAX_LOGIN_ACCOUNTS, MAX_SITE_KEYS_PER_ACCOUNT, SiteKey};
 pub use net::{
     HeadRow, HomeRow, HomeStored, MAX_EVIDENCE_PER_NET, MAX_HEAD_ROWS_PER_NET, Outgoing, RelayItem, RelayLimits,
     TransitionRow,
@@ -202,6 +202,13 @@ const MIGRATIONS: &[&str] = &[
      CREATE INDEX app_consent_owner ON app_consent (state, owner);
      CREATE INDEX app_consent_at ON app_consent (state, at);
      CREATE INDEX app_consent_until ON app_consent (until);",
+    // 18: website keys of the login window (docs/11 §23, ADR 0039): the hash of each key, for one device of an account,
+    // one app and the origin of the page that holds it.
+    "CREATE TABLE login_site_keys (net TEXT NOT NULL, hash BLOB NOT NULL, account TEXT NOT NULL, cred_id BLOB NOT NULL,
+                                   app TEXT NOT NULL, origin TEXT NOT NULL, exp INTEGER NOT NULL,
+                                   PRIMARY KEY (net, hash)) WITHOUT ROWID;
+     CREATE INDEX login_site_keys_account ON login_site_keys (net, account, exp);
+     CREATE INDEX login_site_keys_exp ON login_site_keys (net, exp);",
 ];
 
 /// An identity counts as idle (its card may be forgotten when the table is full) after one day without login.

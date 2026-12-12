@@ -1,6 +1,12 @@
 // Bridge Login in the frame (docs/11 §9.4) - the only script of Bridge's public pages. No inline code, nothing
 // foreign, no HTML built from strings: every text goes in with textContent. The session lives only in this page's
 // memory (gone on reload): other pages of the same origin (other networks, Bridge 3 servers) can not read it.
+// Three roles (docs/11 §23, ADR 0039):
+// - the frame at the login node: logs in here (as always);
+// - the frame at another node: opens the login node's window and keeps the website key it hands back (one app, this
+//   origin) - the visitor stays on the website;
+// - the login window at the login node (`data-window`): logs in here for the frame that opened it and hands the key
+//   only to that frame's origin, which the browser names.
 (function () {
   "use strict";
   // The texts (ADR 0034): the node puts its `login.*` texts in front of this script as `BRIDGE_TEXTS`.
@@ -13,8 +19,11 @@
     });
   }
   var root = document.getElementById("bridge-login");
-  var frame = document.querySelector("iframe");
-  if (!root || !frame) return;
+  if (!root) return;
+  // The login window (docs/11 §23): no frame of its own - the website and its origin come from the opener.
+  var windowMode = root.hasAttribute("data-window");
+  var frame = windowMode ? null : document.querySelector("iframe");
+  if (!windowMode && !frame) return;
   var app = root.getAttribute("data-app") || "";
   // The website and network of this frame (docs/11 §20) - written by the node, shown when the website asks for the login.
   var siteName = root.getAttribute("data-name") || "";
@@ -24,12 +33,13 @@
   // this origin). Without a valid pass nothing is ever answered.
   var PASS = /^[A-Za-z0-9_-]{22,64}$/;
   var pass = (function () {
+    if (!frame) return "";
     var src = frame.getAttribute("src") || "";
     var at = src.indexOf("#bridge=");
     var value = at < 0 ? "" : src.slice(at + 8);
     return PASS.test(value) ? value : "";
   })();
-  var API = "../../v4/login/";
+  var API = windowMode ? "../v4/login/" : "../../v4/login/";
   var CODE_BYTES = 15;
   var B32 = "abcdefghijklmnopqrstuvwxyz234567";
   var info = null;
@@ -43,6 +53,28 @@
   var remember = true; // "Stay logged in" (docs/11 §16)
   var polling = 0; // the poll running now (a new dialog stops the old one)
   var pairFromLink = null; // a pairing code from #koppeln=… (QR code)
+  var holding = false; // a new recovery code is shown: the window hands nothing back before "I have noted it"
+
+  // The frame at another node (docs/11 §23): the login node's window logs in, this page keeps the website key.
+  var viaWindow = false;
+  var site = null; // the website key: {key, exp}
+  var loginWindow = null; // the window this page opened
+  var windowNonce = "";
+  var KEY = /^[A-Za-z0-9_-]{43}$/;
+  var USER = /^[a-z2-7]{1,64}$/;
+  var TOKEN = /^[A-Za-z0-9_-]{1,4096}$/;
+  var KEY_PREFIX = "bridge4.login.";
+
+  // The login window (docs/11 §23): the frame that asked - its window, origin (set by the browser) and nonce.
+  var opener = null;
+  var direct = false; // opened without a frame that says hello: log in, then send the visitor back
+  var started = false; // info and "stay logged in" are done
+  var granting = false;
+  var granted = false;
+  var APP_ID = /^[a-z2-7]{16,64}$/;
+  var SITE_NAME = /^[a-z0-9.-]{1,64}$/;
+  var NONCE = /^[A-Za-z0-9_-]{22}$/;
+  var ORIGIN = /^(https:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?|http:\/\/localhost(:[0-9]{1,5})?)$/;
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -109,7 +141,16 @@
 
   // `cookies`: only the calls of "stay logged in" (docs/11 §16) send and take the HttpOnly cookie of this entrance.
   async function call(path, body, cookies) {
-    var response = await fetch(API + path, {
+    return send(API + path, body, cookies);
+  }
+
+  // The website key's calls at the login node elsewhere (docs/11 §23) - never with cookies.
+  async function siteCall(path, body) {
+    return send(loginBase() + "/v4/login/" + path, body, false);
+  }
+
+  async function send(url, body, cookies) {
+    var response = await fetch(url, {
       method: body === undefined ? "GET" : "POST",
       headers: body === undefined ? {} : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -125,6 +166,7 @@
     if (!response.ok) {
       var problem = new Error(answer.message || t("login.error_status", { status: response.status }));
       problem.code = answer.error;
+      problem.status = response.status;
       throw problem;
     }
     return answer;
@@ -175,6 +217,7 @@
     made.remember = remember;
     var answer = await call("register", made, true);
     mine = made.credential.id;
+    holding = true;
     await loggedIn(answer);
     showCode(answer.account, code);
   }
@@ -238,6 +281,7 @@
     made.remember = remember;
     var answer = await call("recover", made, true);
     mine = made.credential.id;
+    holding = true;
     await loggedIn(answer);
     showCode(answer.account, code);
   }
@@ -248,6 +292,7 @@
     cached = null;
     bar();
     ping();
+    if (windowMode) windowNext();
   }
 
   // `forget`: the user logged out - the remembered login of this device goes too (not when a session merely ended).
@@ -264,7 +309,7 @@
   // Unasked, the frame only hears that something changed - never a token or a value: whoever is in it now must ask,
   // with the pass and a port of its own (docs/07 §5a).
   function ping() {
-    if (frame.contentWindow) frame.contentWindow.postMessage({ bridge: "login", changed: true }, "*");
+    if (frame && frame.contentWindow) frame.contentWindow.postMessage({ bridge: "login", changed: true }, "*");
   }
 
   // Whether `given` is this page's pass (compared in full, the same time for every text of the right length).
@@ -327,6 +372,7 @@
           cached = null;
           closeDialog();
           ping();
+          if (windowMode) windowNext();
         },
         error,
       ),
@@ -336,30 +382,36 @@
     later.type = "button";
     later.addEventListener("click", function () {
       wanted = false;
-      closeDialog();
+      dismiss();
     });
     inner.appendChild(later);
   }
 
   function bar() {
+    if (windowMode) return; // the window shows its own lines (windowShow)
     root.textContent = "";
     if (who) {
       root.appendChild(el("span", "", who.name));
-      var devices = el("button", "bl-link", t("login.devices"));
-      devices.type = "button";
-      devices.addEventListener("click", devicesDialog);
-      root.appendChild(devices);
+      // Devices and websites are managed at the login node (docs/11 §23.4).
+      if (!viaWindow) {
+        var devices = el("button", "bl-link", t("login.devices"));
+        devices.type = "button";
+        devices.addEventListener("click", devicesDialog);
+        root.appendChild(devices);
+      }
       var out = el("button", "bl-link", t("login.log_out"));
       out.type = "button";
       out.addEventListener("click", function () {
-        logout(true);
+        if (viaWindow) siteLogout();
+        else logout(true);
       });
       root.appendChild(out);
     } else {
       var button = el("button", "bl-link", t("login.log_in"));
       button.type = "button";
       button.addEventListener("click", function () {
-        openDialog();
+        if (viaWindow) openWindow();
+        else openDialog();
       });
       root.appendChild(button);
     }
@@ -371,6 +423,12 @@
     dialog = null;
     if (asked && !session) ping();
     asked = false;
+  }
+
+  // The user closes a dialog: in the login window that closes the window too (nothing was handed back).
+  function dismiss() {
+    closeDialog();
+    if (windowMode && !granted) window.close();
   }
 
   function field(label, input) {
@@ -501,7 +559,7 @@
     box.appendChild(error);
     var close = el("button", "bl-link bl-close", t("login.close"));
     close.type = "button";
-    close.addEventListener("click", closeDialog);
+    close.addEventListener("click", dismiss);
     box.appendChild(close);
     document.body.appendChild(dialog);
   }
@@ -526,26 +584,26 @@
     return out;
   }
 
-  // Not here (docs/11 §18): the same website at the network's login node - only a plain https address of the node's
-  // card, never anything else - or null.
-  function loginTarget() {
+  // The network's login node elsewhere (docs/11 §18, §23): only a plain https address of its card (http only for
+  // localhost, in tests), without a trailing `/` - or "".
+  function loginBase() {
     var base = info && typeof info.login_url === "string" ? info.login_url : "";
-    var name = location.pathname.match(/\/web\/([a-z0-9-]{1,40})\/?$/);
-    if (!name || !/^https:\/\/[^\s"'<>\\`]+$/.test(base)) return null;
-    return base.replace(/\/+$/, "") + "/web/" + name[1] + "/";
+    var plain = /^(https:\/\/[^\s"'<>\\`]+|http:\/\/localhost(:[0-9]{1,5})?(\/[^\s"'<>\\`]*)?)$/;
+    return plain.test(base) ? base.replace(/\/+$/, "") : "";
   }
 
-  // Login is not here: the way to the login node, or the warning that the network has none yet (docs/11 §18.2).
+  function loginOrigin() {
+    try {
+      return new URL(loginBase()).origin;
+    } catch (ignored) {
+      return "";
+    }
+  }
+
+  // Login is not possible: the login node has no address, or the network has none yet (docs/11 §18.2).
   function elsewhereDialog() {
-    var target = loginTarget();
     var inner = box(t("login.title"));
-    if (target) {
-      inner.appendChild(el("p", "", t("login.elsewhere")));
-      var go = el("a", "bl-btn", t("login.go_there"));
-      go.href = target;
-      go.rel = "noopener";
-      inner.appendChild(go);
-    } else if (info && info.login_node === "elsewhere") {
+    if (info && info.login_node === "elsewhere") {
       inner.appendChild(el("p", "bl-err", t("login.no_address")));
       inner.appendChild(el("p", "bl-muted", t("login.no_address_hint")));
     } else {
@@ -553,6 +611,319 @@
       inner.appendChild(el("p", "bl-muted", t("login.not_set_up_hint")));
     }
     closer(inner);
+  }
+
+  // --- The frame at another node (docs/11 §23) ---
+
+  // The kept website key ("stay logged in"): only this page touches it, under this frame's app - never the website's
+  // page storage (bridge4.site.…), which can not reach it.
+  function loginStorage() {
+    return window.localStorage;
+  }
+
+  function keptKey() {
+    if (!SITE_APP.test(app)) return null;
+    try {
+      var kept = JSON.parse(loginStorage().getItem(KEY_PREFIX + app) || "null");
+      if (kept && KEY.test(kept.key) && typeof kept.exp === "number" && kept.exp > Date.now()) {
+        return { key: kept.key, exp: kept.exp };
+      }
+    } catch (ignored) {
+      // no storage here, or damaged: not remembered
+    }
+    return null;
+  }
+
+  function keepKey() {
+    if (!site || !SITE_APP.test(app)) return;
+    try {
+      loginStorage().setItem(KEY_PREFIX + app, JSON.stringify({ key: site.key, exp: site.exp }));
+    } catch (ignored) {
+      // no storage here: logged in until the page goes
+    }
+  }
+
+  function dropKey() {
+    if (!SITE_APP.test(app)) return;
+    try {
+      loginStorage().removeItem(KEY_PREFIX + app);
+    } catch (ignored) {
+      // nothing kept
+    }
+  }
+
+  // An answer with a user, a name and a token, each in its form (as the SDK checks them).
+  function validToken(data) {
+    return (
+      !!data &&
+      typeof data.user === "string" &&
+      USER.test(data.user) &&
+      typeof data.name === "string" &&
+      data.name.length >= 1 &&
+      data.name.length <= 40 &&
+      typeof data.token === "string" &&
+      TOKEN.test(data.token) &&
+      typeof data.exp === "number" &&
+      isFinite(data.exp)
+    );
+  }
+
+  function forgetSite() {
+    site = null;
+    cached = null;
+    who = null;
+    dropKey();
+    bar();
+  }
+
+  // An app token from the website key (a new one 5 minutes before the old ends) - null without a key. A key the login
+  // node refuses is forgotten; an unreachable login node keeps it for next time.
+  async function siteToken() {
+    if (!site) return null;
+    if (cached && cached.exp - 5 * 60 * 1000 >= Date.now()) return cached;
+    try {
+      var answer = await siteCall("site", { key: site.key, app: app });
+      if (!validToken(answer)) throw new Error(t("login.error"));
+      cached = { user: answer.user, name: answer.name, token: answer.token, exp: answer.exp };
+      who = { name: answer.name };
+      return cached;
+    } catch (error) {
+      if (error && (error.status === 400 || error.status === 401 || error.status === 403)) forgetSite();
+      else cached = null;
+      return null;
+    }
+  }
+
+  async function tellSite(port, ask) {
+    var known = await siteToken();
+    if (known) {
+      port.postMessage({ bridge: "login", user: known.user, name: known.name, token: known.token, exp: known.exp });
+      return;
+    }
+    port.postMessage({ bridge: "login", user: null });
+    if (ask) openWindow();
+  }
+
+  // Opens the login node's window (a click, or the website asking right after one). Blocked: a dialog whose button
+  // opens it.
+  function openWindow() {
+    var base = loginBase();
+    if (!base) {
+      elsewhereDialog();
+      return;
+    }
+    if (loginWindow && !loginWindow.closed) {
+      try {
+        loginWindow.focus();
+      } catch (ignored) {
+        // gone meanwhile
+      }
+      return;
+    }
+    windowNonce = b64(crypto.getRandomValues(new Uint8Array(16)));
+    var opened = null;
+    try {
+      opened = window.open(base + "/login/window", "_blank", "popup,width=460,height=720");
+    } catch (ignored) {
+      opened = null;
+    }
+    if (!opened) {
+      windowDialog();
+      return;
+    }
+    loginWindow = opened;
+    closeDialog();
+  }
+
+  function windowDialog() {
+    var inner = box(t("login.title"));
+    inner.appendChild(el("p", "", t("login.window_intro", { net: netName || "–" })));
+    var go = el("button", "bl-btn", t("login.log_in"));
+    go.type = "button";
+    go.addEventListener("click", openWindow);
+    inner.appendChild(go);
+    closer(inner);
+  }
+
+  function siteLogout() {
+    if (site) siteCall("site/end", { key: site.key }).catch(function () {});
+    forgetSite();
+    ping();
+  }
+
+  // Only the window this page opened, only from the login node's origin: "ready" gets the website, the nonce and
+  // (implicitly, as the message's origin) this page's origin; the answer must carry the nonce and a key in its form.
+  function fromWindow(event) {
+    if (!viaWindow || !loginWindow || event.source !== loginWindow || event.origin !== loginOrigin()) return;
+    var data = event.data;
+    if (!data || typeof data !== "object" || data.bridge !== "login-window") return;
+    if (data.ready === true) {
+      loginWindow.postMessage({ bridge: "login-window", app: app, name: siteName, nonce: windowNonce }, loginOrigin());
+      return;
+    }
+    if (!windowNonce || data.nonce !== windowNonce) return;
+    if (typeof data.key !== "string" || !KEY.test(data.key) || typeof data.key_exp !== "number") return;
+    if (!validToken(data)) return;
+    site = { key: data.key, exp: data.key_exp };
+    cached = { user: data.user, name: data.name, token: data.token, exp: data.exp };
+    who = { name: data.name };
+    if (data.remember === true) keepKey();
+    else dropKey();
+    loginWindow = null;
+    windowNonce = "";
+    bar();
+    ping();
+  }
+
+  // A key kept from last time: logged in again if the login node still takes it.
+  function resumeSite() {
+    site = keptKey();
+    if (!site) return Promise.resolve();
+    return siteToken().then(function () {
+      bar();
+      ping();
+    });
+  }
+
+  // --- The login window at the login node (docs/11 §23) ---
+
+  function hostOf(origin) {
+    try {
+      return new URL(origin).host;
+    } catch (ignored) {
+      return origin;
+    }
+  }
+
+  // The window's lines: for which website on which address, and one status line.
+  function windowShow(text, problem) {
+    root.textContent = "";
+    if (opener) root.appendChild(el("p", "", t("login.window_for", { site: siteName, host: hostOf(opener.origin) })));
+    if (text) root.appendChild(el("p", problem ? "bl-err" : "bl-muted", text));
+  }
+
+  // The next step once everything is known: log in, or hand the key back, or (opened directly) send the visitor back.
+  function windowNext() {
+    if (!started || granted || holding) return;
+    if (window.opener && !opener && !direct) return; // the frame's hello is on its way
+    if (!session) {
+      if (!dialog) openDialog();
+      return;
+    }
+    if (opener) grant();
+    else windowShow(t("login.window_back"));
+  }
+
+  async function grant() {
+    if (granting || granted || !opener) return;
+    granting = true;
+    windowShow(t("login.window_working"));
+    try {
+      var answer = await call("window", {
+        session: session,
+        app: app,
+        name: siteName,
+        origin: opener.origin,
+        credential_id: mine || "",
+        remember: remember,
+      });
+      granted = true;
+      // Only to the origin the browser named - if the opener is somewhere else by now, it gets nothing.
+      opener.source.postMessage(
+        {
+          bridge: "login-window",
+          nonce: opener.nonce,
+          key: answer.key,
+          key_exp: answer.key_exp,
+          token: answer.token,
+          user: answer.user,
+          name: answer.name,
+          exp: answer.exp,
+          remember: remember,
+        },
+        opener.origin,
+      );
+      windowShow(t("login.window_done"));
+      setTimeout(function () {
+        window.close();
+      }, 400);
+    } catch (problem) {
+      if (problem && problem.code === "CONSENT_NEEDED") {
+        windowShow("");
+        consentDialog();
+      } else if (problem && problem.code === "ORIGIN_NOT_ALLOWED") {
+        windowShow(t("login.window_refused", { net: netName || "–" }), true);
+      } else if (problem && problem.code === "NO_SESSION") {
+        logout();
+        windowShow("");
+        windowNext();
+      } else {
+        windowShow((problem && problem.message) || t("login.error"), true);
+      }
+    } finally {
+      granting = false;
+    }
+  }
+
+  // The frame that opened this window says which website it shows; its origin is the one the browser names. Only the
+  // first hello of the opener counts.
+  function fromOpener(event) {
+    if (opener || !window.opener || event.source !== window.opener) return;
+    var data = event.data;
+    if (!data || typeof data !== "object" || data.bridge !== "login-window") return;
+    if (typeof data.app !== "string" || !APP_ID.test(data.app)) return;
+    if (typeof data.name !== "string" || !SITE_NAME.test(data.name)) return;
+    if (typeof data.nonce !== "string" || !NONCE.test(data.nonce)) return;
+    if (typeof event.origin !== "string" || !ORIGIN.test(event.origin)) return;
+    opener = { source: event.source, origin: event.origin, nonce: data.nonce };
+    app = data.app;
+    siteName = data.name;
+    windowShow("");
+    windowNext();
+  }
+
+  function startWindow() {
+    window.addEventListener("message", fromOpener);
+    var tries = 0;
+    (function hello() {
+      if (opener || !window.opener) return;
+      try {
+        window.opener.postMessage({ bridge: "login-window", ready: true }, "*"); // nothing secret in it
+      } catch (ignored) {
+        return;
+      }
+      if (++tries < 6) setTimeout(hello, 500);
+    })();
+    setTimeout(function () {
+      if (!opener) {
+        direct = true;
+        windowNext();
+      }
+    }, 3000);
+    call("info")
+      .then(function (answer) {
+        info = answer;
+        if (!info.enabled) {
+          windowShow(info.login_node === "none" ? t("login.not_set_up") : t("login.window_not_here"), true);
+          return null;
+        }
+        // Still remembered at this login node? Then this device chose "stay logged in" before.
+        return call("resume", {}, true)
+          .then(function (resumed) {
+            mine = resumed.credential_id;
+            remember = true;
+            return loggedIn(resumed);
+          })
+          .catch(function () {})
+          .then(function () {
+            started = true;
+            if (opener || !window.opener) windowShow("");
+            windowNext();
+          });
+      })
+      .catch(function () {
+        windowShow(t("login.error"), true);
+      });
   }
 
   // A dialog box (replacing the open one); returns the box.
@@ -572,7 +943,7 @@
   function closer(inner, text) {
     var close = el("button", "bl-link bl-close", text || t("login.close"));
     close.type = "button";
-    close.addEventListener("click", closeDialog);
+    close.addEventListener("click", dismiss);
     inner.appendChild(close);
     return close;
   }
@@ -821,9 +1192,11 @@
     done.type = "button";
     done.addEventListener("click", function () {
       asked = false;
+      holding = false;
       closeDialog();
       // The website asked for the login: now it asks again (and the consent question follows).
       if (wanted && session) ping();
+      if (windowMode) windowNext();
     });
     box.appendChild(done);
     document.body.appendChild(dialog);
@@ -840,7 +1213,7 @@
   var SITE_MAX_TOTAL = 65536;
   var SITE_MAX_SITES = 100;
 
-  // The one place that touches the browser's storage - for the app's values, never for the login (docs/11 §9.4).
+  // The browser storage for the app's values (never the login's: loginStorage keeps only the website key, docs/11 §23).
   function siteStorage() {
     return window.localStorage;
   }
@@ -940,6 +1313,15 @@
     return reply;
   }
 
+  // The login window has no frame: it only logs in for its opener.
+  if (windowMode) {
+    startWindow();
+    return;
+  }
+
+  // The login node's window (docs/11 §23) - checked in fromWindow.
+  window.addEventListener("message", fromWindow);
+
   // Only the own frame, only with this page's pass, only with exactly one port - and the answer goes only through
   // that port: it belongs to the asking document and dies with it (a page loaded into the frame later never gets it).
   window.addEventListener("message", function (event) {
@@ -951,6 +1333,10 @@
     if (data.bridge === "store") {
       var answer = siteAnswer(data);
       if (answer) port.postMessage(answer);
+      return;
+    }
+    if (viaWindow) {
+      tellSite(port, data.ask === true);
       return;
     }
     if (!info || !info.enabled) {
@@ -981,8 +1367,15 @@
   call("info")
     .then(function (answer) {
       info = answer;
+      if (!info.enabled && info.login_node === "elsewhere" && loginBase()) {
+        // The login node is elsewhere: its window logs in, the visitor stays here (docs/11 §23).
+        viaWindow = true;
+        bar();
+        ping();
+        return resumeSite();
+      }
       if (!info.enabled && (info.login_node === "none" || info.login_node === "elsewhere")) {
-        // Not here: one button to the login node, or the warning (docs/11 §18).
+        // Not here and no way there: the warning (docs/11 §18).
         root.textContent = "";
         var other = el("button", "bl-link", info.login_node === "none" ? t("login.not_set_up_button") : t("login.log_in"));
         other.type = "button";

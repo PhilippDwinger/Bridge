@@ -230,11 +230,24 @@ impl Node {
     }
 
     /// The account of the session in `body` (issued by a storage node of the network, not expired).
-    async fn session_account(&self, body: &Map<String, Value>, now: i64) -> NodeResult<Account> {
+    pub(crate) async fn session_account(&self, body: &Map<String, Value>, now: i64) -> NodeResult<Account> {
         let statement = token_statement(field(body, "session")?).map_err(|_| NodeError::no_session())?;
         let session = Session::from_statement(&statement, &self.inner.net, now).map_err(|_| NodeError::no_session())?;
         self.verify_issuer(&statement, &session.node, now)?;
         self.account(&session.account).await?.ok_or_else(NodeError::no_session)
+    }
+
+    /// The website `name` of `app`: an app name of this network that points to `app` now (its label for the account) -
+    /// else `400` (docs/11 §20, §23).
+    pub(crate) fn website_label(&self, name: &str, app: &Id, now: i64) -> NodeResult<String> {
+        check_site_label(name)?;
+        let found = self.with_core(|core| {
+            core.state.resolve_name(name, now).ok().map(|resolved| {
+                let body = &resolved.info.name;
+                (body.kind == NameKind::App && &body.target == app).then(|| body.name.clone())
+            })
+        })?;
+        found.flatten().ok_or_else(|| NodeError::bad_format("this name is not the website of this app"))
     }
 
     /// The WebAuthn get ceremony of an approval at this entrance: type, exactly `challenge`, this origin and RP ID.
@@ -310,17 +323,7 @@ impl Node {
     async fn allow_prepare(&self, body: &Map<String, Value>, now: i64) -> NodeResult<Value> {
         let account = self.session_account(body, now).await?;
         let app = Id::parse(field(body, "app")?)?;
-        let name = field(body, "name")?;
-        check_site_label(name)?;
-        let found = self.with_core(|core| {
-            core.state.resolve_name(name, now).ok().map(|resolved| {
-                let body = &resolved.info.name;
-                (body.kind == NameKind::App && body.target == app).then(|| body.name.clone())
-            })
-        })?;
-        let Some(Some(label)) = found else {
-            return Err(NodeError::bad_format("this name is not the website of this app"));
-        };
+        let label = self.website_label(field(body, "name")?, &app, now)?;
         if account.allows(&app) {
             return Ok(json!({"allowed": true}));
         }

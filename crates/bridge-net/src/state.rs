@@ -1995,6 +1995,19 @@ impl NetState {
         found.into_iter().collect()
     }
 
+    /// The website entrances at `at` (docs/11 §13): every identity with an active seal of level 3 (any services) -
+    /// banned and revoked ones left out, with their newest card, sorted by ID.
+    #[must_use]
+    pub fn website_entrances(&self, at: i64) -> Vec<(Id, Option<KeyCard>)> {
+        let mut found: BTreeMap<Id, Option<KeyCard>> = BTreeMap::new();
+        for ((id, level), grant) in &self.grants.seals {
+            if *level >= 3 && matches!(grant.data, Data::Seal { .. }) && grant.active(at) && !self.excluded(id, at) {
+                found.insert(id.clone(), self.seal_card(id, Some(at)).cloned());
+            }
+        }
+        found.into_iter().collect()
+    }
+
     /// The network's one login node at `at` (docs/11 §18): an active level-3 seal with the service `login`, the node
     /// not excluded. The log admits only one; should an old log hold two, the older seal counts (then the node ID).
     #[must_use]
@@ -3802,6 +3815,34 @@ mod tests {
         assert_eq!(state.apply(ban.canonical_bytes()), Applied::Accepted);
         assert_eq!(login_of(&state, at(14)), None);
         assert_eq!(login_ability(&state, at(14)), "red");
+        Ok(())
+    }
+
+    /// docs/11 §23: the website entrances - level 3 with any services, with their cards; level 2, expired and banned
+    /// seals are none.
+    #[test]
+    fn website_entrances_are_the_level_3_nodes() -> NetResult<()> {
+        let (master, mut state) = genesis()?;
+        let a = Identity::from_secret_bytes(&[21; 32], &[22; 32]);
+        let b = Identity::from_secret_bytes(&[23; 32], &[24; 32]);
+        let c = Identity::from_secret_bytes(&[25; 32], &[26; 32]);
+        let at = |minutes: i64| T0 + minutes * 60_000;
+        let ids = |state: &NetState, at: i64| -> Vec<Id> {
+            state.website_entrances(at).into_iter().map(|(id, _)| id).collect()
+        };
+        assert!(ids(&state, at(1)).is_empty());
+        assert_eq!(state.apply(&seal_by_master(&master, &a, 3, &[], at(1))?), Applied::Accepted);
+        assert_eq!(state.apply(&seal_by_master(&master, &b, 2, &[Service::Web], at(1))?), Applied::Accepted);
+        assert_eq!(state.apply(&seal_by_master(&master, &c, 3, &[Service::Web], at(1))?), Applied::Accepted);
+        let mut expected = vec![a.id().clone(), c.id().clone()];
+        expected.sort();
+        assert_eq!(ids(&state, at(2)), expected, "level 3 only, with or without services");
+        assert!(state.website_entrances(at(2)).iter().all(|(_, card)| card.is_some()), "with their cards");
+        let ban =
+            Ban { subject: c.id().clone(), reason: "Test".into() }.sign(master.id(), at(3), at(3) + DAY_MS, &master)?;
+        assert_eq!(state.apply(ban.canonical_bytes()), Applied::Accepted);
+        assert_eq!(ids(&state, at(4)), vec![a.id().clone()], "banned: none");
+        assert!(ids(&state, at(1) + 30 * DAY_MS + 1).is_empty(), "expired: none");
         Ok(())
     }
 

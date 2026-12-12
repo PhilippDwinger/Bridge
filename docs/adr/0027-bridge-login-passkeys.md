@@ -50,6 +50,9 @@
   alle Anmelde-Knoten (kostet, gehört nicht allen); alte Passkeys einfach behalten (sie gelten an der neuen Adresse
   nicht). Restrisiko: der neue Anmelde-Knoten sieht die Bestätigung – er ist vom Owner gesiegelt und stellt die
   Sitzungen ohnehin aus.
+- **Nachtrag 5, 12.12.2026 – Login-Fenster** (Teil 47, Ziel 2e, docs/11 §23, ADR 0039): Ein anderer Eingang schickt
+  nicht mehr zum Anmelde-Knoten, sondern öffnet dessen Login-Fenster; die Website bekommt einen Website-Schlüssel
+  (eine App, ein Ursprung) und tauscht ihn bei L gegen App-Zeichen.
 - **Alternativen**: Passwörter mit Argon2 (stehlbar, Phishing); Login per E-Mail (fremder Dienst, kostet); OAuth bei
   großen Anbietern (fremd, Tracking); Konten im Transparenz-Log (öffentlich, bläht das Log auf).
 - **Folgen**: Kein Geheimnis auf dem Server; ein Speicher-Knoten kann kein Konto übernehmen (nur verweigern). Ein

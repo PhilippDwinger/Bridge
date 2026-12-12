@@ -153,7 +153,7 @@ async function run(apps, { consent = true, user = false } = {}) {
     }
     if (url === '/web/a/') {
       const page = framePage(user ? '<script src="../../user.js"></script>' : '');
-      return send(200, 'text/html; charset=utf-8', page, { 'content-security-policy': FRAME_CSP, 'cross-origin-opener-policy': 'same-origin' });
+      return send(200, 'text/html; charset=utf-8', page, { 'content-security-policy': FRAME_CSP, 'cross-origin-opener-policy': 'same-origin-allow-popups' });
     }
     if (url === '/login.js') return send(200, 'text/javascript', SHELL);
     if (url === '/user.js' && user) return send(200, 'text/javascript', USER);

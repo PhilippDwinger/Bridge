@@ -431,25 +431,45 @@ async fn the_frame_of_a_login_node_carries_bridges_login_script() -> TestResult 
         "{csp}"
     );
     assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
-    assert_eq!(header(&headers, "cross-origin-opener-policy"), "same-origin");
+    // Teil 47 (docs/11 §23): the frame keeps the login window it opens; windows that open the frame stay cut off.
+    assert_eq!(header(&headers, "cross-origin-opener-policy"), "same-origin-allow-popups");
     let (status, headers, script) = get(&format!("{}/login.js", public.url)).await?;
     assert_eq!(status, 200);
     assert!(header(&headers, "content-type").starts_with("text/javascript"));
     assert_eq!(header(&headers, "x-content-type-options"), "nosniff");
     let script = String::from_utf8_lossy(&script);
     assert!(script.contains("navigator.credentials") && !script.contains("innerHTML"));
-    // The login stays in memory (docs/11 §9.4): the only touch of browser storage is the app's page storage (§5a docs/07),
-    // behind one accessor and one key prefix - no `sessionStorage`, no `document.cookie`, nothing else written.
-    assert_eq!(script.matches("localStorage").count(), 1, "one place");
-    assert_eq!(script.matches(".setItem(").count(), 1, "one write");
+    // The session stays in memory (docs/11 §9.4): browser storage holds only the app's page storage (docs/07 §5a) and,
+    // at another node, the website key of "stay logged in" (docs/11 §23) - one accessor and one key prefix each, no
+    // `sessionStorage`, no `document.cookie`, nothing else written.
+    assert_eq!(script.matches("localStorage").count(), 2, "two places");
+    assert_eq!(script.matches(".setItem(").count(), 2, "two writes");
     assert!(
         script.contains("\"bridge4.site.\"")
+            && script.contains("\"bridge4.login.\"")
             && !script.contains("sessionStorage")
             && !script.contains("document.cookie")
     );
     // The iframe's sandbox flags are exactly the app's own CSP's.
     let flags = bridge_node::APP_CSP.trim_start_matches("sandbox ");
     assert!(frame.contains(&format!("sandbox=\"{flags}\"")), "{frame}");
+
+    // The login window (docs/11 §23): static, only Bridge's own script under `/login/window.js` (the frame's script),
+    // the frame's CSP, never cached - and not cut off from the frame that opens it.
+    let (status, headers, page) = get(&format!("{}/login/window", public.url)).await?;
+    let page = String::from_utf8_lossy(&page);
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains("<script src=\"window.js\"></script>") && page.matches("<script").count() == 1, "{page}");
+    assert!(page.contains("id=\"bridge-login\" data-window=\"\""), "{page}");
+    assert_eq!(header(&headers, "content-security-policy"), csp);
+    assert_eq!(header(&headers, "cross-origin-opener-policy"), "unsafe-none");
+    assert_eq!(
+        (header(&headers, "cache-control"), header(&headers, "x-frame-options")),
+        ("no-store".into(), "DENY".into())
+    );
+    let (status, headers, window_script) = get(&format!("{}/login/window.js", public.url)).await?;
+    assert_eq!((status, header(&headers, "x-content-type-options")), (200, "nosniff".to_owned()));
+    assert_eq!(String::from_utf8_lossy(&window_script), script, "the frame's script");
 
     // The move page (docs/11 §21): static, only Bridge's own `/move.js`, the same CSP and isolation as the frame.
     let (status, headers, page) = get(&format!("{}/login/move", public.url)).await?;
