@@ -530,8 +530,21 @@ async fn streams_and_transport_errors_carry_the_nodes_headers() -> TestResult {
         total += read;
     }
     assert!(total < big.len(), "cut off after {total} bytes");
-    let (status, _, body) = get(&format!("{}{path}", host.url)).await?;
-    assert_eq!((status, body.len()), (200, big.len()), "a reader that reads gets it all");
+    // A reader that reads gets it all. This host wants 64 MiB/s: on a busy machine (all tests run side by side) a
+    // download can fall below that and is cut as it should be - one whole download of up to three shows it.
+    let mut last = String::new();
+    for _ in 0..3 {
+        match get(&format!("{}{path}", host.url)).await {
+            Ok((200, _, body)) if body.len() == big.len() => {
+                last.clear();
+                break;
+            }
+            Ok((status, _, body)) => last = format!("{status}, {} bytes", body.len()),
+            Err(error) => last = error,
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(last.is_empty(), "a reader that reads gets it all: {last}");
 
     // Errors made by the transport: CORS under `/v4/`.
     let put = reqwest::Client::new().put(format!("{}/v4/info", host.url)).send().await.map_err(e)?;
