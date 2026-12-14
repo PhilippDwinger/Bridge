@@ -15,7 +15,9 @@
 //!   `frame-src 'none'`, `frame-ancestors 'none'`, `nosniff`, no referrer, `no-store` for everything but the design
 //!   files. Only the page itself (`/`) may frame something: exactly the readers of this PC's nodes
 //!   (`http://127.0.0.1:<node port>`, [`crate::browser::frame_origins`]) - the Bridge-Browser shows apps there in a
-//!   sandboxed `iframe`.
+//!   sandboxed `iframe`. For Bridge Login (docs/11 §23.7) the page alone may also call the login nodes of this PC's
+//!   networks (`connect-src`, [`crate::browser::login_origins`]) and keeps the login window it opens
+//!   (`Cross-Origin-Opener-Policy: same-origin-allow-popups`; every other answer `same-origin`).
 //! - `POST /api/launch` is how a second start of the app asks for a new login link: it proves the launch key from the
 //!   owner-only instance file without sending it (`X-Launch-Nonce`, `X-Launch-Proof` = MAC of the nonce under the key;
 //!   each nonce once), and the answer carries a MAC of nonce and login path, so the second start opens nothing a
@@ -70,23 +72,45 @@ pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; 
                        connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; \
                        frame-ancestors 'none'";
 
-/// The CSP of the page `/`: like [`CSP`], but `frame-src` lists exactly `origins` (the readers of this PC's nodes,
-/// `http://127.0.0.1:<port>` - nothing else is accepted); none: `'none'`.
+/// Whether `port` is a port as an origin writes it (1-5 digits).
+fn port_ok(port: &str) -> bool {
+    !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether `origin` is `https://<host>[:<port>]` with a host of letters, digits, dots and dashes (a login node).
+fn login_origin_ok(origin: &str) -> bool {
+    let Some(rest) = origin.strip_prefix("https://") else { return false };
+    let (host, port) = rest.split_once(':').map_or((rest, None), |(host, port)| (host, Some(port)));
+    !host.is_empty()
+        && host.len() <= 253
+        && host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        && port.is_none_or(port_ok)
+}
+
+/// The CSP of the page `/`: like [`CSP`], but `frame-src` lists exactly `frames` (the readers of this PC's nodes,
+/// `http://127.0.0.1:<port>` - nothing else is accepted; none: `'none'`) and `connect-src` adds `logins` (the login
+/// nodes of this PC's networks, `https://<host>[:<port>]` only).
 #[must_use]
-pub fn page_csp(origins: &[String]) -> String {
-    let allowed: Vec<&str> = origins
+pub fn page_csp(frames: &[String], logins: &[String]) -> String {
+    let frames: Vec<&str> = frames
         .iter()
         .map(String::as_str)
-        .filter(|origin| {
-            origin
-                .strip_prefix("http://127.0.0.1:")
-                .is_some_and(|port| !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()))
-        })
+        .filter(|origin| origin.strip_prefix("http://127.0.0.1:").is_some_and(port_ok))
         .collect();
-    if allowed.is_empty() {
-        return CSP.to_owned();
+    let logins: Vec<&str> = logins.iter().map(String::as_str).filter(|origin| login_origin_ok(origin)).collect();
+    let mut csp = CSP.to_owned();
+    if !frames.is_empty() {
+        csp = csp.replace("frame-src 'none'", &format!("frame-src {}", frames.join(" ")));
     }
-    CSP.replace("frame-src 'none'", &format!("frame-src {}", allowed.join(" ")))
+    if !logins.is_empty() {
+        csp = csp.replace("connect-src 'self'", &format!("connect-src 'self' {}", logins.join(" ")));
+    }
+    csp
+}
+
+/// The opener policy: the page `/` keeps the login window it opens (docs/11 §23.7), nothing else opens windows.
+fn opener_policy(page: bool) -> &'static str {
+    if page { "same-origin-allow-popups" } else { "same-origin" }
 }
 
 /// Session and login links of the running app.
@@ -374,7 +398,11 @@ pub fn serve(listener: TcpListener, app: Arc<App>) -> JoinHandle<()> {
 /// One request: checks, routing, common headers.
 async fn answer(app: &App, request: Request<Incoming>) -> Response<Full<Bytes>> {
     let answer = checked(app, request).await;
-    let csp = if answer.page { page_csp(&crate::browser::frame_origins(app).await) } else { CSP.to_owned() };
+    let csp = if answer.page {
+        page_csp(&crate::browser::frame_origins(app).await, &crate::browser::login_origins(app).await)
+    } else {
+        CSP.to_owned()
+    };
     finish(answer, &csp)
 }
 
@@ -534,7 +562,7 @@ fn finish(answer: Answer, csp: &str) -> Response<Full<Bytes>> {
         .header("x-content-type-options", "nosniff")
         .header("x-frame-options", "DENY")
         .header("referrer-policy", "no-referrer")
-        .header("cross-origin-opener-policy", "same-origin")
+        .header("cross-origin-opener-policy", opener_policy(answer.page))
         .header("cross-origin-resource-policy", "same-origin")
         .header("cache-control", if answer.cacheable { "max-age=86400" } else { "no-store" });
     for (name, value) in answer.headers {
@@ -550,9 +578,9 @@ mod tests {
     /// The page may frame exactly the node readers of this PC - nothing else gets into `frame-src`.
     #[test]
     fn page_csp_frames_only_local_readers() {
-        assert_eq!(page_csp(&[]), CSP);
+        assert_eq!(page_csp(&[], &[]), CSP);
         assert!(CSP.contains("frame-src 'none'") && CSP.contains("frame-ancestors 'none'"));
-        let csp = page_csp(&["http://127.0.0.1:7401".into(), "http://127.0.0.1:7402".into()]);
+        let csp = page_csp(&["http://127.0.0.1:7401".into(), "http://127.0.0.1:7402".into()], &[]);
         assert!(csp.contains("frame-src http://127.0.0.1:7401 http://127.0.0.1:7402;"), "{csp}");
         assert!(csp.contains("frame-ancestors 'none'") && csp.contains("default-src 'self'"));
         for bad in [
@@ -562,8 +590,38 @@ mod tests {
             "http://127.0.0.1:1; script-src *",
             "https://127.0.0.1:1",
         ] {
-            assert_eq!(page_csp(&[bad.to_owned()]), CSP, "{bad}");
+            assert_eq!(page_csp(&[bad.to_owned()], &[]), CSP, "{bad}");
         }
+    }
+
+    /// The page may call exactly the login nodes (https, a plain host) - for the login window (docs/11 §23.7).
+    #[test]
+    fn page_csp_connects_only_to_login_nodes() {
+        let logins = ["https://pc.tail1234.ts.net".to_owned(), "https://login.example:8443".to_owned()];
+        let csp = page_csp(&[], &logins);
+        assert!(csp.contains("connect-src 'self' https://pc.tail1234.ts.net https://login.example:8443;"), "{csp}");
+        assert!(csp.contains("frame-src 'none'") && csp.contains("default-src 'self'"));
+        for bad in [
+            "*",
+            "http://pc.example",
+            "https://",
+            "https://*.example",
+            "https://pc.example/path",
+            "https://pc.example:x",
+            "https://pc.example; script-src *",
+            "https://PC.example",
+            "https://user@pc.example",
+        ] {
+            assert_eq!(page_csp(&[], &[bad.to_owned()]), CSP, "{bad}");
+        }
+        assert!(CSP.contains("connect-src 'self';"), "every other answer calls only itself");
+    }
+
+    /// Only the page keeps the windows it opens (the login window); every other answer stays isolated.
+    #[test]
+    fn only_the_page_keeps_its_windows() {
+        assert_eq!(opener_policy(true), "same-origin-allow-popups");
+        assert_eq!(opener_policy(false), "same-origin");
     }
 
     #[test]

@@ -3,20 +3,24 @@
 //! stays on the website. Attacks: a foreign origin, the origin of a node that does not show the website, no consent,
 //! the name of another website, a session of no login node, a stranger's device, a key for another app, a broken or
 //! ended key, consent revoked, recovery, a co-host that may no longer show its websites, a node that is not the login
-//! node.
+//! node. Ziel 2f (docs/11 §23.7): the Bridge-Browser on a PC (`http://127.0.0.1:<port>`) gets a key only when a sealed
+//! node of its PC vouches - attacks on the vouch: missing, for another node, app, origin or operation, too old, from
+//! the future, used twice, from a key without a seal, a broken signature, for a page on the Internet; the voucher's
+//! seal revoked or the voucher banned ends the key.
 
 use crate::login_common;
 
-use bridge_core::encoding::b64;
+use bridge_core::encoding::{b64, b64_fixed};
 use bridge_core::login::{AppToken, app_user, token_statement};
-use bridge_core::{Draft, Id, Identity, Role, Statement};
-use bridge_net::{Category, Name, NameKind, Seal, Services};
+use bridge_core::{Draft, Id, Identity, Role, SignedRequest, Statement};
+use bridge_net::{Category, Name, NameKind, RevokeTarget, Seal, Services};
 use bridge_node::admin::YEAR_MS;
+use bridge_node::{VIA_MS, VIA_OP};
 use bridge_sdk::AppDraft;
 use bridge_tests::apps::{AppNet, app_folder, get, header};
 use bridge_tests::net::{TestNet, TestNode, eventually};
 use bridge_tests::now_ms;
-use login_common::{Entrance, Passkey, code, copy_node, e, login_node, name_app, web_host};
+use login_common::{Entrance, Passkey, code, copy_node, e, login_node, name_app, node_with_address, web_host};
 use rand_core::OsRng;
 use serde_json::{Value, json};
 
@@ -47,6 +51,32 @@ fn window(session: &str, app: &Identity, name: &str, origin: &str, device: &Pass
         "credential_id": b64(&device.id),
         "remember": remember,
     })
+}
+
+/// The Bridge-Browser's page on a PC (docs/11 §23.7).
+const BROWSER: &str = "http://127.0.0.1:7390";
+
+/// The window's request for the Bridge-Browser: like [`window`], with the vouch `via`.
+fn browser(session: &str, app: &Identity, origin: &str, device: &Passkey, via: Value) -> Value {
+    let mut asked = window(session, app, "shop", origin, device, false);
+    asked["via"] = via;
+    asked
+}
+
+/// A request signed by `key` for the node `aud`.
+fn signed(key: &Identity, aud: &Id, op: &str, body: Value, iat: i64) -> Result<Value, String> {
+    Ok(SignedRequest::sign(key, aud, op, body, iat, &mut OsRng).map_err(e)?.to_value())
+}
+
+/// The key of a test node (its folder holds it).
+fn node_key(node: &TestNode) -> Result<Identity, String> {
+    let path = node.dir.path().join(bridge_node::keyfile::KEY_FILE);
+    bridge_node::keyfile::load_existing(&path)?.ok_or_else(|| "no node key".to_owned())
+}
+
+/// A vouch of `key` to the login node `aud` that the page at `origin` shows `app`.
+fn vouch(key: &Identity, aud: &Id, app: &Identity, origin: &str) -> Result<Value, String> {
+    signed(key, aud, VIA_OP, json!({"app": app.id().as_str(), "origin": origin}), now_ms())
 }
 
 async fn site(at: &Entrance, key: &str, app: &Identity) -> Result<(u16, Value), String> {
@@ -278,5 +308,133 @@ async fn a_co_host_gets_keys_only_for_the_websites_it_shows() -> TestResult {
     .await?;
     let (status, refused) = a.post("window", &window(&session, &markt, "markt", COHOST, &device, false)).await?;
     assert_eq!((status, code_of(&refused)), (403, "ORIGIN_NOT_ALLOWED".into()), "{refused}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn the_bridge_browser_gets_a_key_when_a_sealed_node_of_its_pc_vouches() -> TestResult {
+    let apps = AppNet::new(0).await?;
+    let (net, owner) = (&apps.net, apps.owner());
+    let (shop, blog) = (Identity::generate(&mut OsRng), Identity::generate(&mut OsRng));
+    name_app(net, &owner, &shop, "shop", net.owner.id()).await?;
+    name_app(net, &owner, &blog, "blog", net.owner.id()).await?;
+    let (login, a) = login_node(net, "a.tail1234.ts.net", false).await?;
+    let device = Passkey::new(90);
+    let (status, made) = a.post("register", &a.register_body("Paddy", &device, &code(90)).await?).await?;
+    assert_eq!(status, 200, "{made}");
+    let (account, session) = (text(&made["account"]), text(&made["session"]));
+    a.allow(&session, shop.id().as_str(), "shop", &device).await?;
+    let aud = login.id();
+
+    // The PC's node, sealed at level 1, and one of the same network without a seal.
+    let (pc, _) = node_with_address(net, "pc.tail1234.ts.net", false).await?;
+    let (sealed, _) = net.admin.seal(&pc.url, &pc.id(), 1, Services::NONE).await?;
+    let (unsealed, _) = node_with_address(net, "x.tail1234.ts.net", false).await?;
+    let (pc_key, unsealed_key) = (node_key(&pc)?, node_key(&unsealed)?);
+
+    // The page on the PC gets a key and a token that holds, once the login node sees the seal.
+    let granted = eventually("the login node sees the seal", || async {
+        let via = vouch(&pc_key, &aud, &shop, BROWSER)?;
+        match a.post("window", &browser(&session, &shop, BROWSER, &device, via)).await? {
+            (200, answer) => Ok(answer),
+            other => Err(format!("{other:?}")),
+        }
+    })
+    .await?;
+    check_token(net, &granted, &shop, &login, &account)?;
+    let key = text(&granted["key"]);
+    assert_eq!(site(&a, &key, &shop).await?.0, 200);
+    // `localhost` is this PC too.
+    let local = "http://localhost:7390";
+    let via = vouch(&pc_key, &aud, &shop, local)?;
+    assert_eq!(a.post("window", &browser(&session, &shop, local, &device, via)).await?.0, 200);
+
+    // Attack: without a vouch the PC's page is on no card.
+    let (status, refused) = a.post("window", &window(&session, &shop, "shop", local, &device, false)).await?;
+    assert_eq!((status, code_of(&refused)), (403, "ORIGIN_NOT_ALLOWED".into()), "{refused}");
+    assert_eq!(a.post("window", &window(&session, &shop, "shop", BROWSER, &device, false)).await?.0, 400);
+    // Attack: used twice.
+    let via = vouch(&pc_key, &aud, &shop, BROWSER)?;
+    assert_eq!(a.post("window", &browser(&session, &shop, BROWSER, &device, via.clone())).await?.0, 200);
+    let (status, refused) = a.post("window", &browser(&session, &shop, BROWSER, &device, via)).await?;
+    assert_eq!(status, 409, "once: {refused}");
+    // Attacks that the login node refuses as "this page may not use the login".
+    let now = now_ms();
+    let body = |app: &Identity, origin: &str| json!({"app": app.id().as_str(), "origin": origin});
+    let mut broken = vouch(&pc_key, &aud, &shop, BROWSER)?;
+    broken["n"] = json!(b64(&[9u8; 16]));
+    let refused_vouches = [
+        ("for another node", signed(&pc_key, &pc.id(), VIA_OP, body(&shop, BROWSER), now)?),
+        ("for another app", signed(&pc_key, &aud, VIA_OP, body(&blog, BROWSER), now)?),
+        ("for another origin", signed(&pc_key, &aud, VIA_OP, body(&shop, "http://127.0.0.1:7391"), now)?),
+        ("another operation", signed(&pc_key, &aud, "hosting", body(&shop, BROWSER), now)?),
+        (
+            "more in the body",
+            signed(&pc_key, &aud, VIA_OP, json!({"app": shop.id().as_str(), "origin": BROWSER, "x": 1}), now)?,
+        ),
+        ("too old", signed(&pc_key, &aud, VIA_OP, body(&shop, BROWSER), now - VIA_MS - 60_000)?),
+        ("from the future", signed(&pc_key, &aud, VIA_OP, body(&shop, BROWSER), now + 10 * 60_000)?),
+        ("a node without a seal", vouch(&unsealed_key, &aud, &shop, BROWSER)?),
+        ("a stranger's key", vouch(&Identity::generate(&mut OsRng), &aud, &shop, BROWSER)?),
+        ("a broken signature", broken),
+    ];
+    for (what, via) in refused_vouches {
+        let (status, refused) = a.post("window", &browser(&session, &shop, BROWSER, &device, via)).await?;
+        assert_eq!((status, code_of(&refused)), (403, "ORIGIN_NOT_ALLOWED".into()), "{what}: {refused}");
+    }
+    // Attacks on the form: a vouch for a page on the Internet, or not a request at all.
+    let via = vouch(&pc_key, &aud, &shop, ENTRANCE)?;
+    assert_eq!(a.post("window", &browser(&session, &shop, ENTRANCE, &device, via)).await?.0, 400, "Internet");
+    for via in [json!("x"), json!(null), json!({"v": 4})] {
+        assert_eq!(a.post("window", &browser(&session, &shop, BROWSER, &device, via.clone())).await?.0, 400, "{via}");
+    }
+
+    // A vouch is used up only by a key: asked before the consent, it still works after "Allow".
+    let via = vouch(&pc_key, &aud, &blog, BROWSER)?;
+    let mut asked = browser(&session, &blog, BROWSER, &device, via);
+    asked["name"] = json!("blog");
+    let (status, refused) = a.post("window", &asked).await?;
+    assert_eq!((status, code_of(&refused)), (403, "CONSENT_NEEDED".into()), "{refused}");
+    a.allow(&session, blog.id().as_str(), "blog", &device).await?;
+    assert_eq!(a.post("window", &asked).await?.0, 200, "the same vouch after the consent");
+
+    // The voucher's seal revoked: its key ends, and it vouches no more.
+    let hash = b64_fixed::<32>(&sealed.hash(), "seal").map_err(e)?;
+    net.admin.revoke(RevokeTarget::Statement(hash), "Test").await?;
+    eventually("the key ends with the seal", || async {
+        match site(&a, &key, &shop).await?.0 {
+            401 => Ok(()),
+            other => Err(format!("status {other}")),
+        }
+    })
+    .await?;
+    let via = vouch(&pc_key, &aud, &shop, BROWSER)?;
+    let (status, refused) = a.post("window", &browser(&session, &shop, BROWSER, &device, via)).await?;
+    assert_eq!((status, code_of(&refused)), (403, "ORIGIN_NOT_ALLOWED".into()), "{refused}");
+
+    // A banned voucher: its seal (and card) stay in the log, but it counts no more - the key ends, no new vouch.
+    let (other, _) = node_with_address(net, "y.tail1234.ts.net", false).await?;
+    net.admin.seal(&other.url, &other.id(), 1, Services::NONE).await?;
+    let other_key = node_key(&other)?;
+    let granted = eventually("the login node sees the second seal", || async {
+        let via = vouch(&other_key, &aud, &shop, BROWSER)?;
+        match a.post("window", &browser(&session, &shop, BROWSER, &device, via)).await? {
+            (200, answer) => Ok(answer),
+            other => Err(format!("{other:?}")),
+        }
+    })
+    .await?;
+    let key = text(&granted["key"]);
+    net.admin.ban(other.id(), 1, "Test").await?;
+    eventually("the key ends with the ban", || async {
+        match site(&a, &key, &shop).await?.0 {
+            401 => Ok(()),
+            other => Err(format!("status {other}")),
+        }
+    })
+    .await?;
+    let via = vouch(&other_key, &aud, &shop, BROWSER)?;
+    let (status, refused) = a.post("window", &browser(&session, &shop, BROWSER, &device, via)).await?;
+    assert_eq!((status, code_of(&refused)), (403, "ORIGIN_NOT_ALLOWED".into()), "banned: {refused}");
     Ok(())
 }

@@ -21,6 +21,9 @@
 //!   first report). Otherwise the answer names the operator's Meldeweg.
 //! - The page frames the app in `<iframe sandbox="allow-scripts allow-forms allow-popups allow-downloads">` (never `allow-same-origin`);
 //!   the CSP of the page allows exactly the origins of [`frame_origins`].
+//! - **Bridge Login** (docs/11 §23.7): the page is the app's shell and opens the login node's window; for its origin
+//!   (BridgeControll's own, on this PC) a node of this PC with an active seal vouches ([`login_vouch`]). The page may
+//!   call the login nodes of this PC's networks ([`login_origins`]).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -31,6 +34,8 @@ use bridge_net::names::{check_name, check_word, split_address};
 use bridge_net::statements::check_text;
 use bridge_net::{AdultPolicy, Category, JoinMode, LabelTarget, NameKind, NetState};
 use bridge_node::ReaderAccess;
+use bridge_node::keyfile::KEY_FILE;
+use bridge_node::{VIA_OP, local_origin};
 use bridge_sdk::{Client, SdkError};
 use bridge_transport::HttpClient;
 use rand_core::OsRng;
@@ -279,6 +284,70 @@ fn safe_of(body: &Map<String, Value>) -> Result<bool, String> {
         None | Some(Value::Null) => Ok(true),
         Some(value) => value.as_bool().ok_or_else(|| texts::t("browser.safe_bool").to_owned()),
     }
+}
+
+/// The origin of a login node's address (`https://host[:port]`), as the page's CSP names it.
+fn origin_of(base: &str) -> Option<String> {
+    let rest = base.strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next().filter(|host| !host.is_empty())?;
+    host.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+        .then(|| format!("https://{host}"))
+}
+
+/// The origins the page may call for Bridge Login: the login nodes of this PC's networks (docs/11 §23.7).
+pub async fn login_origins(app: &App) -> Vec<String> {
+    let mut origins: Vec<String> =
+        locals(app).await.iter().filter_map(|local| local.entrance.as_deref().and_then(origin_of)).collect();
+    origins.sort();
+    origins.dedup();
+    origins
+}
+
+/// `POST /api/browser/login` `{"node","app","origin"}` (docs/11 §23.7): a node of this PC with an active seal in the
+/// network of `node` vouches to the login node that BridgeControll's own page at `origin` shows `app` - a request
+/// signed with the node's key, for the login node only, used once. → `{"via", "login"}` (the login node's address).
+pub async fn login_vouch(app: &App, body: &Map<String, Value>) -> Result<Value, String> {
+    let local = local_of(app, text(body, "node")).await?;
+    let target = Id::parse(text(body, "app")).map_err(|_| texts::t("site.no_app_id").to_owned())?;
+    let origin = text(body, "origin");
+    let own = [format!("http://127.0.0.1:{}", app.port), format!("http://localhost:{}", app.port)];
+    if !local_origin(origin) || !own.iter().any(|own| own == origin) {
+        return Err(texts::t("browser.login_origin").into());
+    }
+    let login = local.entrance.clone().ok_or_else(|| texts::t("browser.login_none").to_owned())?;
+    let now = now_ms();
+    // The login node and the nodes of this PC in the network that hold a seal now - the browser's node first.
+    let nodes: Vec<NodeEntry> = app.config.lock().await.nodes.clone();
+    let mut login_node = None;
+    let mut sealed: Vec<(NodeEntry, Id)> = Vec::new();
+    for entry in nodes {
+        let cache = app.poller.cache(&entry.id);
+        let cache = cache.read().await;
+        let (Some(view), Some(info)) = (&cache.net, &cache.info) else { continue };
+        if view.net != local.net {
+            continue;
+        }
+        if entry.id == local.entry.id {
+            login_node = view.state.login_node(now).map(|(id, _)| id);
+        }
+        let id = info.card.id().clone();
+        if !view.state.seals(&id, now).is_empty() {
+            let first = entry.id == local.entry.id;
+            sealed.insert(if first { 0 } else { sealed.len() }, (entry, id));
+        }
+    }
+    let login_node = login_node.ok_or_else(|| texts::t("browser.login_none").to_owned())?;
+    let (entry, id) = sealed.into_iter().next().ok_or_else(|| texts::t("browser.login_no_seal").to_owned())?;
+    let path = app.node_dir(&entry).join(KEY_FILE);
+    let key = tokio::task::spawn_blocking(move || bridge_node::keyfile::load_existing(&path))
+        .await
+        .map_err(|e| e.to_string())??
+        .filter(|key| key.id() == &id)
+        .ok_or_else(|| texts::t("browser.login_no_seal").to_owned())?;
+    let body = json!({"app": target.as_str(), "origin": origin});
+    let via = SignedRequest::sign(&key, &login_node, VIA_OP, body, now, &mut OsRng).map_err(|e| e.to_string())?;
+    Ok(json!({"via": via.to_value(), "login": login}))
 }
 
 /// The local node the browser uses in the network of `node` (a node ID of this PC).
@@ -642,6 +711,8 @@ fn resolved_value(view: &NameView, local: &Local, safe: bool) -> Value {
         })),
         "url": url,
         "public": public,
+        // Bridge Login in this page (docs/11 §23.7): the login node's address, when the app opens here.
+        "login": url.as_ref().and(local.entrance.as_ref()),
         "gate": gate,
         "blocked": blocked,
     })

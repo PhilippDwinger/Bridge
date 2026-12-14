@@ -74,7 +74,10 @@
   var APP_ID = /^[a-z2-7]{16,64}$/;
   var SITE_NAME = /^[a-z0-9.-]{1,64}$/;
   var NONCE = /^[A-Za-z0-9_-]{22}$/;
-  var ORIGIN = /^(https:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?|http:\/\/localhost(:[0-9]{1,5})?)$/;
+  var ORIGIN = /^(https:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?|http:\/\/localhost(:[0-9]{1,5})?|http:\/\/127\.0\.0\.1:[0-9]{1,5})$/;
+  // A page on the visitor's own PC (the Bridge-Browser, docs/11 §23.7): only with a node's vouch (`via`).
+  var LOCAL = /^http:\/\/(127\.0\.0\.1|localhost):[0-9]{1,5}$/;
+  var MAX_VIA = 4096;
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -798,7 +801,11 @@
   // The window's lines: for which website on which address, and one status line.
   function windowShow(text, problem) {
     root.textContent = "";
-    if (opener) root.appendChild(el("p", "", t("login.window_for", { site: siteName, host: hostOf(opener.origin) })));
+    if (opener) {
+      var whom = { site: siteName, host: hostOf(opener.origin) };
+      var line = opener.via ? t("login.window_for_browser", whom) : t("login.window_for", whom);
+      root.appendChild(el("p", "", line));
+    }
     if (text) root.appendChild(el("p", problem ? "bl-err" : "bl-muted", text));
   }
 
@@ -819,14 +826,16 @@
     granting = true;
     windowShow(t("login.window_working"));
     try {
-      var answer = await call("window", {
+      var asked = {
         session: session,
         app: app,
         name: siteName,
         origin: opener.origin,
         credential_id: mine || "",
         remember: remember,
-      });
+      };
+      if (opener.via) asked.via = opener.via;
+      var answer = await call("window", asked);
       granted = true;
       // Only to the origin the browser named - if the opener is somewhere else by now, it gets nothing.
       opener.source.postMessage(
@@ -875,7 +884,18 @@
     if (typeof data.name !== "string" || !SITE_NAME.test(data.name)) return;
     if (typeof data.nonce !== "string" || !NONCE.test(data.nonce)) return;
     if (typeof event.origin !== "string" || !ORIGIN.test(event.origin)) return;
-    opener = { source: event.source, origin: event.origin, nonce: data.nonce };
+    // The Bridge-Browser vouches for its page with a request the login node checks; nobody else sends one.
+    var via = null;
+    if (data.via !== undefined) {
+      if (!LOCAL.test(event.origin) || !data.via || typeof data.via !== "object" || Array.isArray(data.via)) return;
+      try {
+        if (JSON.stringify(data.via).length > MAX_VIA) return;
+      } catch (ignored) {
+        return;
+      }
+      via = data.via;
+    }
+    opener = { source: event.source, origin: event.origin, nonce: data.nonce, via: via };
     app = data.app;
     siteName = data.name;
     windowShow("");

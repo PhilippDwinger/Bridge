@@ -948,3 +948,63 @@ Wie „Mit … anmelden“ bei großen Anbietern: ein kleines Fenster von L, die
   den Ursprung von H behauptet; die Hülle nimmt nichts mit falscher Nonce, in falscher Form oder von einem anderen
   Ursprung; die Website bekommt das Zeichen; Abmelden; „angemeldet bleiben“ übersteht das Neuladen.
 - Paddy testet (Plan-Karte).
+
+### 23.7 Im Bridge-Browser: ein Knoten dieses PCs bürgt (Teil 47, Ziel 2f, 14.12.2026)
+Bisher (docs/08 §12) zeigte der Bridge-Browser Websites ohne Login. Angemeldet wurde nur an der öffentlichen Adresse
+des Anmelde-Knotens („Mit Bridge Login öffnen“). Jetzt ist die Seite von BridgeControll die Hülle
+(`http://127.0.0.1:<bc-port>`, auch `localhost`) und öffnet dasselbe Login-Fenster wie §23.2.
+- **Problem**: Eine Adresse auf diesem PC steht auf keiner Karte. L kann sie nicht aus dem Log prüfen, und jedes
+  Programm mit eigenem Webserver auf diesem PC hätte eine Adresse derselben Art.
+- **Lösung: Ein Knoten dieses PCs bürgt** (`via`). BridgeControll unterschreibt mit dem Schlüssel eines eigenen
+  Knotens, der im Netz ein **aktives Siegel** hat (der Knoten des Bridge-Browsers zuerst), eine Anfrage (`rq`, docs/04
+  §7): `aud` = L, `op` = `browser-login`, Körper genau `{app, origin}`. Das kann nur, wer den Ordner des Knotens hat;
+  ein fremder Webserver auf diesem PC kann es nicht.
+- **Ablauf**:
+  1. Die Website im Rahmen bittet ums Anmelden, oder der Nutzer klickt „Anmelden“ in der Leiste. Der Rahmen hat wie in
+     der Hülle ein Einmal-Geheimnis (docs/07 §5a): BridgeControll hängt `#bridge=<pass>` an seine Adresse und antwortet
+     nur mit passendem `pass` über den Port der Frage. Die Seite öffnet `<login_url>/login/window`. Sperrt der Browser
+     das Fenster (ohne Klick), zeigt sie einen Dialog mit dem Knopf „Anmelden“.
+  2. Meldet das Fenster `ready` (nur dieses Fenster, nur vom Ursprung von L), holt die Seite die Bürgschaft:
+     `POST /api/browser/login {node, app, origin}`. BridgeControll unterschreibt nur für den eigenen Ursprung
+     (`http://127.0.0.1:<bc-port>` oder `http://localhost:<bc-port>`) und nur, wenn das Netz einen Anmelde-Knoten hat.
+     Die Seite antwortet dem Fenster `{bridge:"login-window", app, name, nonce, via}`.
+  3. Das Fenster nimmt `http://127.0.0.1:<port>` als Ursprung an. Es zeigt „Log in to <name> in the Bridge-Browser on
+     this PC“ und schickt `via` mit `POST /v4/login/window`.
+  4. L prüft wie in §23.3, nur statt „Ursprung zeigt die Website“:
+     - `origin` ist `http://127.0.0.1:<port>` oder `http://localhost:<port>` (Port 1–65535, ohne führende Null);
+     - `via` ist eine Anfrage für L (`aud`) mit `op` `browser-login`, höchstens **30 Minuten** alt (Zeit zum Anmelden,
+       auch mit neuem Konto; ±5 Minuten Uhrabweichung) und mit dem Körper genau `{app, origin}` dieser Anfrage;
+     - sie ist von einem Knoten mit aktivem Siegel im Netz unterschrieben (nicht gesperrt);
+     - die Nonce gilt nur einmal (zweimal → `409`). Verbraucht wird sie erst nach Geräte- und Zustimmungs-Prüfung:
+       „Allow“ im Fenster fragt mit derselben Bürgschaft noch einmal.
+     - Sonst `403 ORIGIN_NOT_ALLOWED`; `via` zu einem Ursprung im Internet oder nicht in der Form einer Anfrage → `400`.
+  5. Der Schlüssel merkt sich den bürgenden Knoten (Schema 19, Spalte `via`). Bei `site` muss dessen Siegel noch
+     gelten und der Knoten darf nicht gesperrt sein, sonst endet er (wie „Ursprung darf nicht mehr zeigen“).
+  6. Die Seite hält Schlüssel und Zeichen im Speicher. Mit „Angemeldet bleiben“ legt sie den Schlüssel im
+     `localStorage` von BridgeControll ab (`bridge4.login.<app>`, mit der Adresse von L und dem Ablauf). Neue Zeichen
+     und Abmelden gehen direkt an L (`/v4/login/site`, `/site/end`).
+  7. Die Website bekommt Nutzer, Name und Zeichen wie in der Hülle: nur mit `pass` und nur über ihren Port. Ihre
+     Server-Aufrufe gehen über den Leser an einen Host (Ziel 2c), der das Zeichen prüft.
+- **Seite von BridgeControll** (nur `/`):
+  - `connect-src 'self'` plus die `https`-Ursprünge der Anmelde-Knoten der Netze dieses PCs;
+  - `Cross-Origin-Opener-Policy: same-origin-allow-popups`, damit sie das Fenster erreicht, das sie öffnet.
+- **Restrisiken**:
+  - Ein Programm, das die Schlüsseldatei eines Knotens lesen kann (es läuft als dieser Windows-Nutzer), kann bürgen. Es
+    könnte ohnehin alles, was BridgeControll kann.
+  - Ein Schlüssel für `127.0.0.1` gibt nur Zeichen für diese eine Website und nur, solange der bürgende Knoten
+    gesiegelt ist.
+  - Wer bürgt, ist der Nutzer selbst: Ein fremder Knoten kann für `127.0.0.1` bürgen, aber der Browser liefert das
+    Ergebnis nur an die Seite auf dem PC, an dem der Nutzer sitzt.
+- **Abnahme**:
+  - e2e (`phase10_window`): Mit Bürgschaft gibt es Schlüssel, Zeichen und `site`. Angriffe, die scheitern müssen:
+    - ohne `via`;
+    - `via` für einen anderen Knoten, eine andere App oder einen anderen Ursprung;
+    - falsches `op`, zu alt, zweimal benutzt;
+    - von einem Schlüssel ohne Siegel, mit kaputter Unterschrift;
+    - `via` mit Internet-Ursprung.
+
+    Wird das Siegel entzogen oder der Knoten gesperrt, endet der Schlüssel.
+  - Speicher: Schema 19.
+  - BridgeControll: `/api/browser/login` unterschreibt nur für den eigenen Ursprung und mit einem gesiegelten Knoten;
+    CSP und COOP der Seite.
+  - Browser-Test des Fensters: Ursprung `127.0.0.1`, `via` geht an L.

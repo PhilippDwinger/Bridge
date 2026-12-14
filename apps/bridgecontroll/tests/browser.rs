@@ -172,6 +172,14 @@ async fn browse_report_and_moderate() -> TestResult {
     assert_eq!((shop["safety"]["status"].clone(), shop["safety"]["warnings"].clone()), (json!("ok"), json!([])));
     assert_eq!((shop["net"]["contact"].clone(), shop["gate"].clone()), (json!(CONTACT), Value::Null));
     assert_eq!(shop["description"], "Mein <b>Laden</b>", "as text - the page sets it with textContent");
+    assert_eq!(shop["login"], Value::Null, "no login node in this network: no Bridge Login in the page");
+    let (status, answer) = app
+        .post(
+            "/api/browser/login",
+            &json!({"node": owner, "app": app_id.as_str(), "origin": format!("http://127.0.0.1:{}", app.port)}),
+        )
+        .await?;
+    assert!(status == 400 && answer.to_string().contains("no login node"), "{status} {answer}");
     let page = reqwest::get(&url).await.map_err(|e| e.to_string())?;
     assert_eq!(page.status().as_u16(), 200);
     let csp =

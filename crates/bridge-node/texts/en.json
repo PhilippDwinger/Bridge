@@ -226,6 +226,7 @@
   "login.window_back": "You are logged in. Go back to the website and choose “Log in” there.",
   "login.window_done": "Done – you are logged in. This window closes.",
   "login.window_for": "Log in to {site} on {host}",
+  "login.window_for_browser": "Log in to {site} in the Bridge-Browser on this PC ({host})",
   "login.window_intro": "You log in with the login of {net} in a small window – you stay on this page.",
   "login.window_loading": "One moment …",
   "login.window_not_here": "This address is not the login node of this network. Open the login from a website.",

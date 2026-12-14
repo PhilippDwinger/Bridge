@@ -41,3 +41,21 @@
   - Nach dem Neuladen bleibt man an H angemeldet nur mit „Angemeldet bleiben“ (Schlüssel im `localStorage` von H, wie
     das Merk-Cookie an L ein bewusstes Restrisiko, docs/11 §9.5, §16).
   - Der Server-Code fremder Websites über den Leser („View“, Bridge-Browser) bleibt eine eigene Aufgabe (Ziel 2c).
+
+## Nachtrag 1 (14.12.2026, Teil 47, Ziel 2f): Bridge-Browser
+- **Kontext**: Der Bridge-Browser in BridgeControll zeigt Websites unter `127.0.0.1`. Diese Adresse steht auf keiner
+  Karte, L kann sie nicht prüfen.
+- **Entscheidung**: Die Seite von BridgeControll ist die Hülle und öffnet dasselbe Fenster. Für ihren Ursprung
+  (`http://127.0.0.1:<port>` oder `http://localhost:<port>`) gibt L einen Schlüssel nur mit einer **Bürgschaft**: eine
+  frische, einmalige Anfrage (`rq`, `op` `browser-login`, höchstens 30 Minuten alt) an L, unterschrieben von einem
+  Knoten mit aktivem Siegel, mit genau dieser App und diesem Ursprung. Der Schlüssel endet, wenn das Siegel endet
+  (docs/11 §23.7).
+- **Alternativen**:
+  - **Jeden Ursprung auf 127.0.0.1 annehmen**: Jedes Programm mit Webserver auf dem PC bekäme Schlüssel, bei einem
+    gemerkten Login sogar ohne Klick.
+  - **Geräte-Code wie bei Fernsehern** (BridgeControll holt den Schlüssel selbst bei L): Der Code ließe sich einem
+    Opfer unterschieben (bekanntes Phishing-Muster), und BridgeControll bräuchte eine eigene TLS-Verbindung zu L.
+  - **Mitglieds-Schlüssel statt Knoten-Schlüssel**: Nicht jeder PC hat einen Mitglieds-Schlüssel mit Stufe, und seine
+    Karte steht nicht sicher im Log.
+- **Folgen**: Schema 19 (Spalte `via`). Das Fenster nimmt `127.0.0.1` als Ursprung an. BridgeControll unterschreibt
+  Bürgschaften (`/api/browser/login`), und seine Seite darf L erreichen und Fenster öffnen.

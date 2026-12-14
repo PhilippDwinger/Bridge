@@ -2990,19 +2990,240 @@
       warnings.length ? h('ul', { class: 'bc-warnings' }, warnings) : null);
   }
 
-  // ---------- Bridge Login in the Bridge Browser (docs/08 §12) ----------
+  // ---------- Bridge Login in the Bridge Browser (docs/08 §12, docs/11 §23.7) ----------
 
-  // A passkey belongs to the public address of the network's login node - under 127.0.0.1 there is no login. The
-  // browser is the app's frame without one: the app hears "nobody" at once, its "Log in with Bridge" leads to the
-  // public address. Only messages of exactly the shown frame count.
-  let loginFrame = null;
-  window.addEventListener('message', (event) => {
+  // This page is the app's shell, like Bridge's shell at a node (docs/07 §5a): the frame's address carries a fresh
+  // pass; only a question with that pass and exactly one MessagePort gets an answer - over that port. Unasked the frame
+  // only hears "changed". Logging in opens the login node's window; a node of this PC vouches for this page's origin
+  // (/api/browser/login). The website key stays in this page's memory - with "stay logged in" in localStorage.
+  const LOGIN_KEY = /^[A-Za-z0-9_-]{43}$/;
+  const LOGIN_USER = /^[a-z2-7]{1,64}$/;
+  const LOGIN_TOKEN = /^[A-Za-z0-9_-]{1,4096}$/;
+  const LOGIN_APP = /^[a-z2-7]{16,64}$/;
+  const LOGIN_NAME_MAX = 64;
+  const LOGIN_REFRESH_MS = 5 * 60 * 1000;
+  const LOGIN_STORE = 'bridge4.login.';
+  let loginFrame = null; // the shown frame: {frame, found, pass, bar}
+  let loginWindow = null; // the window this page opened: {win, current, nonce, origin, asked}
+  const logins = new Map(); // app ID → {key, keyExp, login, remember, user, name, token, exp}
+
+  function randomText(bytes) {
+    const raw = crypto.getRandomValues(new Uint8Array(bytes));
+    return btoa(String.fromCharCode(...raw)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  // Compares the whole text, however early it differs.
+  function sameText(given, wanted) {
+    if (typeof given !== 'string' || given.length !== wanted.length) return false;
+    let diff = 0;
+    for (let i = 0; i < wanted.length; i++) diff |= given.charCodeAt(i) ^ wanted.charCodeAt(i);
+    return diff === 0;
+  }
+
+  /** The login node's address for an app opened here (https only), or null. */
+  function loginBase(found) {
+    return typeof found.login === 'string' && /^https:\/\/[^\s"'<>\\`]{1,300}$/.test(found.login) ? found.login : null;
+  }
+
+  function loginOrigin(found) {
+    try { return new URL(loginBase(found)).origin; } catch (_) { return null; }
+  }
+
+  function appOf(found) {
+    return typeof found.target === 'string' && LOGIN_APP.test(found.target) ? found.target : null;
+  }
+
+  /** A user, token and expiry as the login node sends them - or null. */
+  function checkedUser(data) {
+    if (!data || typeof data.user !== 'string' || !LOGIN_USER.test(data.user)) return null;
+    if (typeof data.token !== 'string' || !LOGIN_TOKEN.test(data.token)) return null;
+    if (typeof data.name !== 'string' || [...data.name].length > LOGIN_NAME_MAX) return null;
+    if (typeof data.exp !== 'number' || !Number.isFinite(data.exp)) return null;
+    return { user: data.user, name: data.name, token: data.token, exp: data.exp };
+  }
+
+  // The key kept with "stay logged in" - only for the same login node, only while it holds.
+  function keptLogin(app, base) {
+    if (logins.has(app)) return;
+    let kept = null;
+    try { kept = JSON.parse(localStorage.getItem(LOGIN_STORE + app) || 'null'); } catch (_) { kept = null; }
+    if (!kept || typeof kept !== 'object') return;
+    if (!LOGIN_KEY.test(String(kept.key)) || typeof kept.exp !== 'number' || kept.exp <= Date.now() || kept.login !== base) {
+      try { localStorage.removeItem(LOGIN_STORE + app); } catch (_) { /* nothing kept */ }
+      return;
+    }
+    logins.set(app, { key: kept.key, keyExp: kept.exp, login: base, remember: true, user: null, name: '', token: null, exp: 0 });
+  }
+
+  function forgetLogin(app) {
+    logins.delete(app);
+    try { localStorage.removeItem(LOGIN_STORE + app); } catch (_) { /* nothing kept */ }
+    loginChanged(app);
+  }
+
+  // Calls the login node (CORS without cookies, like every /v4/ call); the page's CSP allows only its address.
+  async function loginCall(base, call, body) {
+    const response = await fetch(base + '/v4/login/' + call, {
+      method: 'POST', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    let data = null;
+    try { data = await response.json(); } catch (_) { data = null; }
+    return { status: response.status, data };
+  }
+
+  // A new app token for the key (shortly before the old one ends; one call at a time); the key no longer holds:
+  // logged out.
+  function freshToken(app) {
+    const entry = logins.get(app);
+    if (!entry) return Promise.resolve();
+    if (!entry.asking) {
+      entry.asking = (async () => {
+        let answer;
+        try { answer = await loginCall(entry.login, 'site', { key: entry.key, app }); } catch (_) { return; }
+        if (logins.get(app) !== entry) return;
+        if (answer.status === 401 || answer.status === 403) { forgetLogin(app); return; }
+        const user = answer.status === 200 ? checkedUser(answer.data) : null;
+        if (!user) return;
+        const had = !!entry.token;
+        Object.assign(entry, user);
+        if (!had && loginFrame && appOf(loginFrame.found) === app) showLoginBar(loginFrame);
+      })().finally(() => { entry.asking = null; });
+    }
+    return entry.asking;
+  }
+
+  async function loginAnswer(app) {
+    const entry = logins.get(app);
+    if (entry && (!entry.token || entry.exp - LOGIN_REFRESH_MS < Date.now())) await freshToken(app);
+    const now = logins.get(app);
+    if (!now || !now.token || now.exp <= Date.now()) return { bridge: 'login', user: null };
+    return { bridge: 'login', user: now.user, name: now.name, token: now.token, exp: now.exp };
+  }
+
+  // Something changed for `app`: the bar shows it, the frame hears "changed" (never a value) and asks with its pass.
+  function loginChanged(app) {
+    const current = loginFrame;
+    if (!current || appOf(current.found) !== app) return;
+    showLoginBar(current);
+    if (current.frame.isConnected && current.frame.contentWindow) {
+      current.frame.contentWindow.postMessage({ bridge: 'login', changed: true }, '*');
+    }
+  }
+
+  function showLoginBar(current) {
+    const bar = current.bar;
+    if (!bar) return;
+    const entry = logins.get(appOf(current.found));
+    if (entry && entry.token) {
+      bar.replaceChildren(h('span', { class: 'bc-muted', text: t('browser.logged_in', { name: entry.name || '–' }) }),
+        h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('browser.logout'), onclick: () => logout(current) }));
+    } else {
+      bar.replaceChildren(h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('browser.login'), onclick: () => openLogin(current) }));
+    }
+  }
+
+  function logout(current) {
+    const app = appOf(current.found);
+    const entry = logins.get(app);
+    if (entry) loginCall(entry.login, 'site/end', { key: entry.key }).catch(() => {});
+    forgetLogin(app);
+  }
+
+  // Opens the login node's window (from a click; asked by the app it may be blocked: then a dialog with the button).
+  function openLogin(current) {
+    const base = loginBase(current.found);
+    if (!base || !appOf(current.found)) { loginNone(current.found); return; }
+    if (loginWindow && !loginWindow.win.closed && loginWindow.current === current) { loginWindow.win.focus(); return; }
+    const win = window.open(base + '/login/window', 'bridge-login', 'popup,width=480,height=680');
+    if (!win) { loginBlocked(current); return; }
+    loginWindow = { win, current, nonce: randomText(16), origin: loginOrigin(current.found), asked: false };
+  }
+
+  function loginBlocked(current) {
+    if (document.querySelector('[data-login-dialog]')) return;
+    const go = h('button', { class: 'b-btn b-btn--primary', type: 'button', text: t('browser.login') });
+    const dialog = h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlg-title', 'data-login-dialog': '' },
+      h('h3', { id: 'dlg-title', text: t('browser.login_title') }), h('p', { text: t('browser.login_popup') }),
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.cancel'), onclick: () => close() }), go));
+    const close = openDialog(dialog);
+    go.addEventListener('click', () => { close(); openLogin(current); });
+  }
+
+  function loginNone(found) {
+    if (document.querySelector('[data-login-dialog]')) return;
+    const link = publicFrame(found);
+    const dialog = h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlg-title', 'data-login-dialog': '' },
+      h('h3', { id: 'dlg-title', text: t('browser.login_title') }), h('p', { text: t('browser.login_none') }),
+      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: t('common.close'), onclick: () => close() }),
+        link ? publicLink(found, true) : null));
+    const close = openDialog(dialog);
+    const anchor = dialog.querySelector('a');
+    if (anchor) anchor.addEventListener('click', () => close());
+  }
+
+  // The window said "ready": a node of this PC vouches for this page, the window gets app, name, nonce and the vouch -
+  // only at the login node's origin.
+  async function vouch(w) {
+    const found = w.current.found;
+    let answer;
+    try {
+      answer = await api('POST', '/api/browser/login', { node: found.node, app: appOf(found), origin: location.origin });
+    } catch (error) {
+      // Nobody vouches: the window could not log in for this page - it goes, the reason shows here.
+      if (loginWindow === w) loginWindow = null;
+      try { w.win.close(); } catch (_) { /* gone already */ }
+      toast('err', t('browser.login_failed'), error.message);
+      return;
+    }
+    if (loginWindow !== w || w.win.closed || !answer || typeof answer.via !== 'object') return;
+    w.win.postMessage({ bridge: 'login-window', app: appOf(found), name: found.name, nonce: w.nonce, via: answer.via }, w.origin);
+  }
+
+  // Only the window this page opened, only from the login node's origin, the answer only with its nonce and in form.
+  function fromLoginWindow(event) {
+    const w = loginWindow;
+    if (!w || event.source !== w.win || event.origin !== w.origin) return false;
+    const data = event.data;
+    if (!data || typeof data !== 'object' || data.bridge !== 'login-window') return true;
+    if (data.ready === true) {
+      if (!w.asked) { w.asked = true; vouch(w); }
+      return true;
+    }
+    if (!sameText(data.nonce, w.nonce) || typeof data.key !== 'string' || !LOGIN_KEY.test(data.key)) return true;
+    if (typeof data.key_exp !== 'number' || !(data.key_exp > Date.now())) return true;
+    const user = checkedUser(data);
+    if (!user) return true;
+    loginWindow = null;
+    const app = appOf(w.current.found);
+    const entry = { key: data.key, keyExp: data.key_exp, login: loginBase(w.current.found), remember: data.remember === true, ...user };
+    logins.set(app, entry);
+    try {
+      if (entry.remember) localStorage.setItem(LOGIN_STORE + app, JSON.stringify({ key: entry.key, exp: entry.keyExp, login: entry.login }));
+      else localStorage.removeItem(LOGIN_STORE + app);
+    } catch (_) { /* memory only */ }
+    loginChanged(app);
+    return true;
+  }
+
+  // Questions of the shown frame: only with its pass and one port of its own; the answer goes only over that port.
+  function fromFrame(event) {
     const current = loginFrame;
     if (!current || !current.frame.isConnected || event.source !== current.frame.contentWindow) return;
     const data = event.data;
     if (!data || typeof data !== 'object' || data.bridge !== 'login') return;
-    if (data.ask === true) loginElsewhere(current.found);
-    else current.frame.contentWindow.postMessage({ bridge: 'login', user: null }, '*');
+    const port = event.ports && event.ports.length === 1 ? event.ports[0] : null;
+    if (!port || !sameText(data.pass, current.pass)) return;
+    const app = appOf(current.found);
+    if (data.ask === true && !(logins.get(app) || {}).token) openLogin(current);
+    loginAnswer(app).then((answer) => {
+      try { port.postMessage(answer); } catch (_) { /* the page is gone */ }
+      port.close();
+    });
+  }
+
+  window.addEventListener('message', (event) => {
+    if (!fromLoginWindow(event)) fromFrame(event);
   });
 
   /** The public frame of a resolved app, if it is one we may link to (https only). */
@@ -3010,22 +3231,9 @@
     return typeof found.public === 'string' && /^https:\/\/[^\s"'<>\\`]+$/.test(found.public) ? found.public : null;
   }
 
-  function loginLink(found, primary) {
+  function publicLink(found, primary) {
     return h('a', { class: 'b-btn b-btn--sm ' + (primary ? 'b-btn--primary' : 'b-btn--ghost'), href: publicFrame(found), target: '_blank', rel: 'noopener noreferrer' },
-      icon('external'), t('browser.open_login'));
-  }
-
-  function loginElsewhere(found) {
-    if (document.querySelector('[data-login-elsewhere]')) return;
-    const link = publicFrame(found);
-    const text = link ? t('browser.login_elsewhere') : t('browser.login_none');
-    const dialog = h('div', { class: 'b-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlg-title', 'data-login-elsewhere': '' },
-      h('h3', { id: 'dlg-title', text: t('browser.login_title') }), h('p', { text }),
-      h('div', { class: 'b-dialog__btns' }, h('button', { class: 'b-btn b-btn--secondary', type: 'button', text: link ? t('common.cancel') : t('common.close'), onclick: () => close() }),
-        link ? loginLink(found, true) : null));
-    const close = openDialog(dialog);
-    const anchor = dialog.querySelector('a');
-    if (anchor) anchor.addEventListener('click', () => close());
+      icon('external'), t('browser.open_public'));
   }
 
   function renderPage(page, found) {
@@ -3039,17 +3247,28 @@
       frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-downloads');
       frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.setAttribute('title', t('browser.frame_title', { name: found.name }));
-      loginFrame = { frame, found };
-      frame.src = found.url;
+      // A fresh pass for every load (docs/07 §5a): only the page loaded here can ask for the login.
+      const current = { frame, found, pass: randomText(16), bar: loginBar };
+      loginFrame = current;
+      const app = appOf(found);
+      if (app && loginBase(found)) {
+        keptLogin(app, loginBase(found));
+        const kept = logins.get(app);
+        if (kept && !kept.token) freshToken(app);
+      }
+      frame.src = found.url + '#bridge=' + current.pass;
       frameBox.replaceChildren(frame);
       newTab.hidden = false;
-      if (login) login.hidden = false;
+      if (publicOpen) publicOpen.hidden = false;
+      if (loginBar) { loginBar.hidden = false; showLoginBar(current); }
     };
     const newTab = h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: found.url || '#', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), t('browser.new_tab'));
     newTab.hidden = true;
-    const login = !found.blocked && publicFrame(found) ? loginLink(found, false) : null;
-    if (login) login.hidden = true;
-    tools.push(newTab, login, report);
+    const publicOpen = !found.blocked && publicFrame(found) ? publicLink(found, false) : null;
+    if (publicOpen) publicOpen.hidden = true;
+    const loginBar = !found.blocked && loginBase(found) && appOf(found) ? h('span', { class: 'bc-row' }) : null;
+    if (loginBar) loginBar.hidden = true;
+    tools.push(loginBar, newTab, publicOpen, report);
     if (found.blocked) {
       frameBox.replaceChildren(h('div', { class: 'b-empty bc-frame-note' }, h('h3', { text: t('safety.blocked') }), h('p', { text: found.blocked })));
     } else if (found.gate === 'adult') {

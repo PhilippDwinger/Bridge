@@ -209,6 +209,8 @@ const MIGRATIONS: &[&str] = &[
                                    PRIMARY KEY (net, hash)) WITHOUT ROWID;
      CREATE INDEX login_site_keys_account ON login_site_keys (net, account, exp);
      CREATE INDEX login_site_keys_exp ON login_site_keys (net, exp);",
+    // 19: a website key of the Bridge-Browser (docs/11 §23.7): the node that vouched for the page on its PC.
+    "ALTER TABLE login_site_keys ADD COLUMN via TEXT;",
 ];
 
 /// An identity counts as idle (its card may be forgotten when the table is full) after one day without login.

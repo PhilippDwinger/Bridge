@@ -31,6 +31,8 @@ pub struct SiteKey {
     pub app: String,
     /// The origin of the page that holds it.
     pub origin: String,
+    /// The node that vouched for a page on its own PC (docs/11 §23.7), else `None`.
+    pub via: Option<String>,
     /// When it ends (ms).
     pub exp: i64,
 }
@@ -244,9 +246,9 @@ impl Store {
             params![net, MAX_SITE_KEYS - 1],
         )?;
         transaction.execute(
-            "INSERT OR REPLACE INTO login_site_keys (net, hash, account, cred_id, app, origin, exp)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![net, hash.as_slice(), key.account, key.cred_id, key.app, key.origin, key.exp],
+            "INSERT OR REPLACE INTO login_site_keys (net, hash, account, cred_id, app, origin, via, exp)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![net, hash.as_slice(), key.account, key.cred_id, key.app, key.origin, key.via, key.exp],
         )?;
         transaction.commit()?;
         Ok(())
@@ -257,7 +259,7 @@ impl Store {
         let connection = self.lock()?;
         let found: Option<SiteKey> = connection
             .query_row(
-                "SELECT account, cred_id, app, origin, exp FROM login_site_keys WHERE net = ?1 AND hash = ?2",
+                "SELECT account, cred_id, app, origin, via, exp FROM login_site_keys WHERE net = ?1 AND hash = ?2",
                 params![net, hash.as_slice()],
                 |r| {
                     Ok(SiteKey {
@@ -265,7 +267,8 @@ impl Store {
                         cred_id: r.get(1)?,
                         app: r.get(2)?,
                         origin: r.get(3)?,
-                        exp: r.get(4)?,
+                        via: r.get(4)?,
+                        exp: r.get(5)?,
                     })
                 },
             )
@@ -323,6 +326,7 @@ mod tests {
             cred_id: b"c1".to_vec(),
             app: app.into(),
             origin: "https://a.example".into(),
+            via: None,
             exp,
         }
     }
@@ -350,6 +354,14 @@ mod tests {
             (0..70u8).filter(|n| store.login_site_key("net", &[10 + n; 32], 1).ok().flatten().is_some()).collect();
         assert_eq!(kept, (6..70).collect::<Vec<_>>(), "the newest 64 of the account");
         assert!(store.login_site_key("net", &[200; 32], 1)?.is_some(), "another account");
+        // A key of the Bridge-Browser keeps the node that vouched for it (schema 19).
+        let vouched = SiteKey {
+            origin: "http://127.0.0.1:7390".into(),
+            via: Some("node".into()),
+            ..site_key("c", "app3", 9_000)
+        };
+        store.login_site_key_add("net", &[201; 32], &vouched, 0)?;
+        assert_eq!(store.login_site_key("net", &[201; 32], 1)?, Some(vouched));
         Ok(())
     }
 

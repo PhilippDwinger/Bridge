@@ -16,7 +16,7 @@
 //! | `POST /api/nodes/<id>/login-on` | the public owner node becomes the login node (docs/11 §18) |
 //! | `POST /api/nodes/<id>/login-node` | sets or switches the login node `{"node"}` (docs/11 §18.4) |
 //! | `POST /api/nodes/<id>/bridge3-add` · `/api/bridge3/settings` · `/api/bridge3/<id>/start\|stop\|delete`, `GET /api/bridge3/<id>/log` | Bridge 3 servers (docs/11 §8) |
-//! | `GET /api/browser` · `POST /api/browser/resolve` · `/api/browser/search` | the Bridge-Browser |
+//! | `GET /api/browser` · `POST /api/browser/resolve` · `/api/browser/search` · `/api/browser/login` | the Bridge-Browser |
 //! | `POST /api/wizard/start` · `short` · `confirm` · `check` · `create` · `cancel` | assistant "Neues BridgeNet" |
 //! | `POST /api/join/check` · `/api/join` | "Netz beitreten" |
 //! | `POST /api/qr` · `/api/settings` · `/api/quit` | QR code, start with the system, end the app |
@@ -82,6 +82,7 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
         ["wizard", step] => wizard(app, step, &body).await,
         ["browser", "resolve"] => result(browser::resolve(app, &body).await),
         ["browser", "search"] => result(browser::search(app, &body).await),
+        ["browser", "login"] => result(browser::login_vouch(app, &body).await),
         ["join", "check"] => Answer::json(200, &ops::join_check(text(&body, "link")).await),
         ["public", "preview"] => Answer::json(200, &crate::public::preview(app, &body).await),
         ["join"] => result(join(app, &body).await),

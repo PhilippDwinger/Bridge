@@ -48,6 +48,7 @@
     "wizard/*",
     "browser/resolve",
     "browser/search",
+    "browser/login",
     "join/check",
     "join",
     "public/preview",

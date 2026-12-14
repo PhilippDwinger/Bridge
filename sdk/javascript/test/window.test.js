@@ -10,6 +10,9 @@
 // 2. ATTACK: E opens L's window and claims H's origin - the window names E's real origin to L, and E gets nothing.
 // 3. ATTACK: a false window at L's origin: a wrong nonce, a key out of form, and the right nonce sent from another origin
 //    after the window navigated away - H takes none of them.
+// 4. The Bridge-Browser (docs/11 §23.7): a page at http://127.0.0.1:<port> sends a node's vouch (`via`); the window
+//    names that origin, hands the vouch to L and the key back to the page.
+// 5. ATTACK: a vouch out of form - the window ignores the page (it asks L for nothing).
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -379,4 +382,85 @@ const button = (text) => [...bar().querySelectorAll('button')].find((b) => b.tex
   assert.ok(!after.bar.includes('Mallory') && after.bar.includes('Log in'), JSON.stringify(after));
   assert.equal(after.kept, null, 'nothing kept');
   assert.ok(!of(reports, 'app', 'user').includes('TOKEN_FALSE'), JSON.stringify(reports));
+});
+
+/** The Bridge-Browser's page on 127.0.0.1: opens L's window, answers "ready" with `via`, reports what it heard. */
+const browserPage = (l, via) => `${reporter('', 'browser')}
+const heard = [];
+const NONCE = 'BbBbBbBbBbBbBbBbBbBbBb';
+const win = window.open('${l.origin}${PREFIX}/login/window', '_blank', 'popup');
+let sent = false;
+addEventListener('message', (event) => {
+  if (event.source !== win || event.origin !== '${l.origin}') return;
+  heard.push(event.data);
+  if (event.data && event.data.ready && !sent) {
+    sent = true;
+    win.postMessage({ bridge: 'login-window', app: '${A}', name: 'shop', nonce: NONCE, via: ${JSON.stringify(via)} }, '${l.origin}');
+  }
+  if (event.data && event.data.key) report('heard', heard);
+});
+setTimeout(() => report('heard', heard), 7000);`;
+
+/** Serves `page` as the Bridge-Browser at http://127.0.0.1:<port>; `done(report)` gets its first report. */
+async function bridgeBrowser(page, done) {
+  const b = await serve((method, url, body, send) => {
+    if (url === '/report' && method === 'POST') {
+      send(204, 'text/plain', '', { 'access-control-allow-origin': '*' });
+      return done(JSON.parse(body));
+    }
+    if (url === '/') {
+      return send(200, 'text/html; charset=utf-8', '<!doctype html><script src="/page.js"></script>', {
+        'cross-origin-opener-policy': 'same-origin-allow-popups',
+      });
+    }
+    if (url === '/page.js') return send(200, 'text/javascript', page());
+    send(404, 'text/plain', 'not found');
+  });
+  b.local = `http://127.0.0.1:${b.address().port}`;
+  return b;
+}
+
+test("the Bridge-Browser on 127.0.0.1 logs in with its node's vouch", { skip: SKIP, timeout: 90000 }, async () => {
+  const calls = [];
+  const VIA = { v: 4, t: 'rq', op: 'browser-login', n: 'vouch-nonce', body: { app: A, origin: 'checked by L' } };
+  let got = null;
+  let done;
+  const finished = new Promise((resolve) => (done = resolve));
+  let b;
+  const l = await nodeL(calls, { allowed: () => b.local });
+  b = await bridgeBrowser(() => browserPage(l, VIA), (report) => {
+    got = got || report;
+    done();
+  });
+  await browse(`${b.local}/`, [b, l], finished, () => `no report of the page: ${JSON.stringify(calls)}`);
+  const windows = calls.filter((c) => c.call === 'window');
+  assert.equal(windows.length, 1, JSON.stringify(calls));
+  assert.deepEqual(windows[0].body, {
+    session: 'S'.repeat(40),
+    app: A,
+    name: 'shop',
+    origin: b.local,
+    credential_id: 'cred',
+    remember: true,
+    via: VIA,
+  });
+  const heard = got.data;
+  assert.ok(heard.some((m) => m && m.key === KEY && m.nonce === 'BbBbBbBbBbBbBbBbBbBbBb'), JSON.stringify(heard));
+});
+
+test('ATTACK: a vouch out of form - the window does not take the page', { skip: SKIP, timeout: 90000 }, async () => {
+  const calls = [];
+  let got = null;
+  let done;
+  const finished = new Promise((resolve) => (done = resolve));
+  let b;
+  const l = await nodeL(calls, { allowed: () => b.local });
+  const huge = { v: 4, pad: 'x'.repeat(5000) };
+  b = await bridgeBrowser(() => browserPage(l, huge), (report) => {
+    got = got || report;
+    done();
+  });
+  await browse(`${b.local}/`, [b, l], finished, () => `no report of the page: ${JSON.stringify(calls)}`);
+  assert.equal(calls.filter((c) => c.call === 'window').length, 0, `L was asked for nothing: ${JSON.stringify(calls)}`);
+  assert.ok(!got.data.some((m) => m && (m.key || m.token)), JSON.stringify(got.data));
 });

@@ -82,6 +82,7 @@ pub const DB_FILE: &str = "node.db";
 /// Folder of the blob files inside the data folder.
 pub const BLOB_DIR: &str = "blobs";
 pub use apps::APP_CSP;
+pub use login_window::{VIA_MS, VIA_OP, local_origin};
 
 /// Where time comes from (tests can pass their own).
 pub trait Clock: Send + Sync + 'static {

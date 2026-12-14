@@ -9,17 +9,20 @@
 //! - `POST /v4/login/site {key, app}` (from the frame at its own origin, CORS without cookies like all of `/v4/`): a new
 //!   app token while the key holds - not expired, its app, its device still in the account, the consent still given,
 //!   its origin still allowed; else the key goes and the answer is `401`.
+//! - The Bridge-Browser (docs/11 §23.7): a page on the visitor's own PC (`http://127.0.0.1:<port>`) is on no card, so
+//!   `window` takes it only with `via` - a fresh request (`op` [`VIA_OP`], at most [`VIA_MS`] old, used once) to this
+//!   node, signed by an identity with an active seal, for exactly this app and origin ([`Node::vouched_by`]). The key
+//!   keeps the voucher and ends when its seal does.
 //! - `POST /v4/login/site/end {key}`: the key goes; `{"ok":true}` either way.
 //! - Only the key's SHA-256 is kept (`login_site_keys`): 12 hours, or 30 days with "stay logged in"; at most
 //!   `MAX_SITE_KEYS_PER_ACCOUNT` per account. A key gives app tokens for its one app - no session, no account ID.
 
-use bridge_core::Id;
-use bridge_core::KeyCard;
 use bridge_core::crypto::sha256;
 use bridge_core::encoding::{b64, b64_fixed, b64_var};
 use bridge_core::login::Account;
 use bridge_core::webauthn::{MAX_CREDENTIAL_ID, relying_party};
-use bridge_net::shows_hosted_apps;
+use bridge_core::{CLOCK_SKEW_MS, Id, KeyCard, SignedRequest};
+use bridge_net::{NetState, shows_hosted_apps};
 use bridge_store::SiteKey;
 use bridge_transport::Request;
 use rand_core::{OsRng, RngCore};
@@ -33,6 +36,29 @@ use crate::{Node, NodeError, NodeResult, body_object};
 const SITE_KEY_MS: i64 = bridge_core::login::SESSION_LIFETIME_MS;
 /// Longest origin taken.
 const MAX_ORIGIN: usize = 200;
+/// The operation a node signs to vouch for the Bridge-Browser on its PC (docs/11 §23.7).
+pub const VIA_OP: &str = "browser-login";
+/// How old a vouch may be: time to log in in the window, also with a new account.
+pub const VIA_MS: i64 = 30 * 60 * 1000;
+
+/// Whether `origin` is a page on the visitor's own PC (docs/11 §23.7): `http://127.0.0.1:<port>` or
+/// `http://localhost:<port>`, the port 1-65535 as a browser writes it (no sign, no leading zero).
+#[must_use]
+pub fn local_origin(origin: &str) -> bool {
+    let Some(port) = origin.strip_prefix("http://127.0.0.1:").or_else(|| origin.strip_prefix("http://localhost:"))
+    else {
+        return false;
+    };
+    port.parse::<u16>().is_ok_and(|number| number != 0 && number.to_string() == port)
+}
+
+/// The card of `id` if it has an active seal in the network (not banned) - who may vouch for a page on its PC.
+fn sealed_card(state: &NetState, id: &Id, now: i64) -> Option<KeyCard> {
+    if state.seals(id, now).is_empty() {
+        return None;
+    }
+    state.card_of(id).cloned()
+}
 
 /// The origin of an address as a browser writes it (docs/11 §23.3): `scheme://host[:port]` as for a relying party
 /// (`https`, or `http` only for `localhost`), the default port left out - `None` for anything else.
@@ -53,6 +79,10 @@ fn key_of(body: &Map<String, Value>) -> NodeResult<[u8; 32]> {
 }
 
 /// The answer for a key that does not hold (any more).
+fn not_allowed() -> NodeError {
+    NodeError::new(403, "ORIGIN_NOT_ALLOWED", "this page may not use the login of this network")
+}
+
 fn ended() -> NodeError {
     NodeError::new(401, "NO_SESSION", "this website key does not hold (any more) - log in again")
 }
@@ -75,7 +105,12 @@ impl Node {
         let app = Id::parse(field(body, "app")?)?;
         self.website_label(field(body, "name")?, &app, now)?;
         let origin = field(body, "origin")?;
-        if origin.len() > MAX_ORIGIN || site_origin(origin).as_deref() != Some(origin) {
+        let via = body.get("via");
+        if via.is_some() {
+            if !local_origin(origin) {
+                return Err(NodeError::bad_format("via: only for a page on this PC (http://127.0.0.1:<port>)"));
+            }
+        } else if origin.len() > MAX_ORIGIN || site_origin(origin).as_deref() != Some(origin) {
             return Err(NodeError::bad_format("origin: scheme://host[:port] of the page"));
         }
         let cred_id = b64_var(field(body, "credential_id")?, "credential_id", MAX_CREDENTIAL_ID)?;
@@ -89,9 +124,12 @@ impl Node {
         if !account.allows(&app) {
             return Err(NodeError::new(403, "CONSENT_NEEDED", "this website is not allowed to use the login yet"));
         }
-        if !self.origin_shows(&app, origin, now).await {
-            return Err(NodeError::new(403, "ORIGIN_NOT_ALLOWED", "this page may not use the login of this network"));
-        }
+        // Last: a vouch is used up only by a grant (the window asks again after "Allow").
+        let via = match via {
+            Some(via) => Some(self.vouched_by(via, &app, origin, now)?.to_string()),
+            None if self.origin_shows(&app, origin, now).await => None,
+            None => return Err(not_allowed()),
+        };
         let mut key = [0u8; 32];
         OsRng.fill_bytes(&mut key);
         let key_exp = now.saturating_add(if remember { REMEMBER_MS } else { SITE_KEY_MS });
@@ -100,6 +138,7 @@ impl Node {
             cred_id,
             app: app.to_string(),
             origin: origin.to_owned(),
+            via,
             exp: key_exp,
         };
         let (net, hash) = (self.inner.net.to_string(), sha256(&key));
@@ -137,10 +176,33 @@ impl Node {
         if account.device(&stored.cred_id).is_none() || !account.allows(app) {
             return Ok(None);
         }
-        if !self.origin_shows(app, &stored.origin, now).await {
-            return Ok(None);
+        let shows = match &stored.via {
+            Some(via) => Id::parse(via)
+                .is_ok_and(|via| self.with_core(|core| sealed_card(&core.state, &via, now).is_some()).unwrap_or(false)),
+            None => self.origin_shows(app, &stored.origin, now).await,
+        };
+        Ok(shows.then_some(account))
+    }
+
+    /// Who vouches for a page of the Bridge-Browser at `origin` on its PC (docs/11 §23.7): `via` is a request to this
+    /// node, `op` [`VIA_OP`], at most [`VIA_MS`] old, for exactly `app` and `origin`, signed by an identity with an
+    /// active seal, its nonce not seen before. Its form wrong: `400`; anything else: `403 ORIGIN_NOT_ALLOWED`.
+    fn vouched_by(&self, via: &Value, app: &Id, origin: &str, now: i64) -> NodeResult<Id> {
+        let request = SignedRequest::from_value(via.clone())?;
+        let fresh = request.iat() <= now.saturating_add(CLOCK_SKEW_MS) && now.saturating_sub(request.iat()) <= VIA_MS;
+        if request.aud() != self.inner.identity.id() || request.op() != VIA_OP || !fresh {
+            return Err(not_allowed());
         }
-        Ok(Some(account))
+        if request.body() != &json!({"app": app.as_str(), "origin": origin}) {
+            return Err(not_allowed());
+        }
+        let card = self.with_core(|core| sealed_card(&core.state, request.iss(), now)).ok().flatten();
+        if !card.is_some_and(|card| request.verify(&card).is_ok()) {
+            return Err(not_allowed());
+        }
+        let until = request.iat().saturating_add(VIA_MS + CLOCK_SKEW_MS);
+        self.inner.guard.remember_nonce(request.iss(), request.nonce(), until, now)?;
+        Ok(request.iss().clone())
     }
 
     async fn site_end(&self, body: &Map<String, Value>) -> NodeResult<Value> {
@@ -188,6 +250,30 @@ mod tests {
         assert_eq!(site_origin("http://localhost:80/").as_deref(), Some("http://localhost"));
         for bad in ["http://pc.example", "https://192.168.1.2", "ftp://x.example", "https://user@x.example", "x"] {
             assert_eq!(site_origin(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn local_origins_are_this_pc_with_a_port() {
+        for good in ["http://127.0.0.1:7390", "http://localhost:7390", "http://127.0.0.1:1", "http://127.0.0.1:65535"] {
+            assert!(local_origin(good), "{good}");
+        }
+        for bad in [
+            "http://127.0.0.1",
+            "http://127.0.0.1:",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:07390",
+            "http://127.0.0.1:+7390",
+            "http://127.0.0.1:65536",
+            "http://127.0.0.1:7390/",
+            "https://127.0.0.1:7390",
+            "http://127.0.0.2:7390",
+            "http://127.0.0.1.evil.example:7390",
+            "http://LOCALHOST:7390",
+            "http://[::1]:7390",
+            "null",
+        ] {
+            assert!(!local_origin(bad), "{bad}");
         }
     }
 }

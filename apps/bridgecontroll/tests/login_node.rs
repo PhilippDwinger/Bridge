@@ -126,6 +126,38 @@ async fn one_login_node_set_refused_twice_and_switched() -> TestResult {
     let again = app.ok(&path, &json!({"node": owner_id})).await?;
     assert_eq!(again["already"], json!(true));
 
+    // Bridge Login in the Bridge-Browser (docs/11 §23.7): the owner node (sealed) vouches to the login node that
+    // BridgeControll's own page shows an app - nothing else.
+    let shop = bridge_core::Identity::generate(&mut rand_core::OsRng);
+    let mine = format!("http://127.0.0.1:{}", app.port);
+    let login = |origin: &str| json!({"node": owner, "app": shop.id().as_str(), "origin": origin});
+    let vouched = app.ok("/api/browser/login", &login(&mine)).await?;
+    assert_eq!(vouched["login"], json!("https://pc.tail1234.ts.net/bridge4/testnetz"), "{vouched}");
+    let via = bridge_core::SignedRequest::from_value(vouched["via"].clone()).map_err(|e| e.to_string())?;
+    let owner_card = bridge_core::Id::parse(&owner_id).map_err(|e| e.to_string())?;
+    assert_eq!((via.iss(), via.aud()), (&owner_card, &owner_card), "the owner node vouches to itself, the login node");
+    assert_eq!((via.op(), via.body()), ("browser-login", &json!({"app": shop.id().as_str(), "origin": mine})));
+    via.check(&owner_card, bridgecontroll::now_ms()).map_err(|e| e.to_string())?;
+    let local = format!("http://localhost:{}", app.port);
+    assert_eq!(app.ok("/api/browser/login", &login(&local)).await?["via"]["body"]["origin"], json!(local));
+    // Attacks: another page (another port, the Internet, a look-alike), no app, a node that is not of this PC.
+    for origin in [
+        format!("http://127.0.0.1:{}", app.port.wrapping_add(1)),
+        "https://evil.example".to_owned(),
+        format!("http://127.0.0.1:{}/", app.port),
+        format!("http://127.0.0.1:0{}", app.port),
+        String::new(),
+    ] {
+        let (status, answer) = app.post("/api/browser/login", &login(&origin)).await?;
+        assert!(status == 400 && answer.to_string().contains("own page"), "{origin}: {status} {answer}");
+    }
+    let (status, _) = app.post("/api/browser/login", &json!({"node": owner, "app": "kaputt", "origin": mine})).await?;
+    assert_eq!(status, 400, "no app");
+    let (status, _) = app
+        .post("/api/browser/login", &json!({"node": "a".repeat(52), "app": shop.id().as_str(), "origin": mine}))
+        .await?;
+    assert_eq!(status, 400, "no node of this PC");
+
     // Its public address (as "Erreichbar machen" would set it on another PC).
     let row = app.row(&second).await?;
     app.ok(

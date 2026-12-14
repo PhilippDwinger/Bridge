@@ -65,7 +65,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Login | Angemeldet bleiben, Zustimmung je Website | fertig | node `remember.rs`, `login.rs` | e2e `phase8_remember`, `phase9_consent` | P8.6/T39 | – |
 | Login | Umzug des Anmelde-Knotens | fertig | node `login_move.rs`, `move.js` | e2e `phase7_login`, bc-t `login_node` | T45 | – |
 | Login | Login-Fenster: Anmelden auf der Website selbst (Hülle an anderem Knoten → Fenster des Anmelde-Knotens, Website-Schlüssel je App und Ursprung, „angemeldet bleiben“ 30 Tage) | fertig | node `login_window.rs`, `login.rs` (`app_token`), `public.rs` (`/login/window`, CSP/COOP der Hülle), `login.js`, store `login.rs` (Schema 18 `login_site_keys`), net `state.rs` (`website_entrances`) | e2e `phase10_window`, `phase7_login`, store U, net U, gate-Tests, sdk `window.test.js` (Browser) | T47 Z2e | Paddy-Test mit Passkey über Tailscale (PLAN_TEIL47); Bridge-Browser nutzt es noch nicht |
-| Login | Anmelden im Bridge-Browser | halb | bc `browser.rs` (nur Hinweis `login_elsewhere`) | bc-t `browser` | P8.6 | Anmelden geht nur an der Adresse des Anmelde-Knotens |
+| Login | Anmelden im Bridge-Browser (Seite von BC = Hülle, Login-Fenster des Anmelde-Knotens; ein gesiegelter Knoten dieses PCs bürgt für `127.0.0.1`, docs/11 §23.7) | fertig | node `login_window.rs` (`via`, `vouched_by`), store (Schema 19 `via`), `login.js` (Fenster nimmt `127.0.0.1` mit Bürgschaft), bc `browser.rs` (`login_vouch`, `login_origins`), `http.rs` (CSP `connect-src`, COOP der Seite), `ui/app.js` (Pass + Port, Anmelden/Abmelden) | e2e `phase10_window` (Bürgschaft + Angriffe), js `window.test.js`, bc-t `login_node`, `browser`, bc `http` | T47 Z2f | Die Hülle in BC hat keinen Browser-Test (nur Paddys Test); Seiten-Speicher (`bridge:"store"`) gibt es in BC nicht |
 
 ## Speicher, Rechnen, KI, SDKs
 | Bereich | Feature | Status | Code | Tests | Teil | Was fehlt |
@@ -84,7 +84,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 |---|---|---|---|---|---|---|
 | BC | Knoten verwalten (Start/Stop, Watchdog, Log, Einstellungen) | getestet | bc `supervisor.rs`, `ops.rs` | bc-t `control`, `supervision` | P3 | – |
 | BC | Owner-Dashboard (Mitglieder, Siegel, Log-Alarm, „Was kann mein Netz?“) | fertig | bc `ops.rs`, `ui/app.js` | bc-t `control`, `smoke.py` | P3/P7 | Mitglieds-Dashboard: eigene Stufe + „Your websites“ (T47 Z2a), „Hosting requests“ in jedem Dashboard (Z2b-1), Hosts/Adresse/„Public“ für Mitglieds-Websites (Z2b-2); Mitglieder heißen nach Siegel-Karte bzw. „Operator of <Knoten>“, Betreiber-Schlüssel stehen in der Liste (Z2d) |
-| BC | Bridge-Browser | fertig | bc `browser.rs` | bc-t `browser`, `security` | P4 | Login (s. o.) |
+| BC | Bridge-Browser | fertig | bc `browser.rs` | bc-t `browser`, `security` | P4 | – (Login s. o.) |
 | BC | Selbst-Update | halb | bc `update.rs`, bin `release.rs`, `release.yml` | bc-t `update`, bin `tests/release.rs` | P8.4 | **inaktiv**: `RELEASE_KEYS` leer (T48) |
 | BC | Owner-Backup, Netz wiederherstellen | fertig | bc `backup.rs`, bin `backup.rs` | bc-t `backup`, e2e `phase8_backup`, net-t `net_backup` | P8.5 | Knoten anderer PCs halten ein neues Backup erst nach Zustimmung (T47 Z2b-1); „auf n Hosts“ zählt die genannten |
 | BC | Installieren, Startmenü, Autostart | fertig | bc `startmenu.rs`, `autostart.rs` | bc-t `startmenu` | P8 | – |
