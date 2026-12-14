@@ -151,15 +151,16 @@ pub const USAGE: &str = "Usage:
                              (loads the files of the GitHub release itself, signs size and SHA-256)
   bridge-node release verify --file <bridgecontroll.json> [--public <key>]";
 
-/// Flags as `(name, value)` pairs; every flag takes a value.
+/// Flags as `(name, value)` pairs; every flag takes a value. `--version` without a value shows the program's version;
+/// with one it is a flag like any other (`plugin sign --version 2`).
 fn flags(args: impl Iterator<Item = String>) -> Result<Vec<(String, String)>, String> {
     let mut out = Vec::new();
-    let mut args = args;
+    let mut args = args.peekable();
     while let Some(flag) = args.next() {
         if flag == "--help" || flag == "-h" {
             return Err(USAGE.to_owned());
         }
-        if flag == "--version" {
+        if flag == "--version" && args.peek().is_none_or(|next| next.starts_with("--")) {
             return Err(format!("bridge-node {}", env!("CARGO_PKG_VERSION")));
         }
         if !flag.starts_with("--") {
@@ -1316,6 +1317,21 @@ mod tests {
 
     fn args(list: &[&str]) -> Result<Flags, String> {
         flags(list.iter().map(|text| (*text).to_owned())).map(Flags)
+    }
+
+    /// `--version` alone shows the version; with a value it is the flag of `plugin sign` or `blocklist publish`.
+    #[test]
+    fn version_shows_the_version_or_takes_a_value() -> Result<(), String> {
+        for alone in [&["--version"][..], &["--version", "--data", "d"], &["--data", "d", "--version"]] {
+            assert!(args(alone).is_err_and(|message| is_info(&message) && message.starts_with("bridge-node ")));
+        }
+        let signed = args(&["--key", "k.json", "--version", "2", "--name", "Counter"])?;
+        assert_eq!((signed.one("--version"), signed.one("--name")), (Some("2"), Some("Counter")));
+        assert_eq!(signed.number::<u64>("--version", 0)?, 2);
+        // ATTACK: a value that is no number is refused by the command, not taken as "show the version".
+        let bad = args(&["--version", "x"])?;
+        assert!(bad.number::<u64>("--version", 0).is_err());
+        Ok(())
     }
 
     #[test]

@@ -48,12 +48,13 @@ pub fn list(data: &Path) -> Vec<String> {
     plugins::list(data, now())
         .into_iter()
         .map(|(manifest, disabled)| {
+            let capabilities = manifest.capabilities();
             format!(
-                "{}  {} v{}  capabilities: {:?}{}",
+                "{}  {} v{}  capabilities: {}{}",
                 manifest.plugin,
                 manifest.name,
                 manifest.version,
-                manifest.grants,
+                if capabilities.is_empty() { "none".to_owned() } else { capabilities.join(",") },
                 if disabled { "  [OFF]" } else { "" }
             )
         })
@@ -64,4 +65,56 @@ pub fn list(data: &Path) -> Vec<String> {
 pub fn set_disabled(data: &Path, id: &str, disabled: bool) -> Result<(), String> {
     let id = Id::parse(id).map_err(|_| "--id: a plugin ID".to_owned())?;
     plugins::set_disabled(data, &id, disabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plugin with `kv` and `caller` and no other import.
+    fn module() -> Result<Vec<u8>, String> {
+        wat::parse_str(
+            r#"(module
+              (import "bridge" "kv_get" (func (param i32 i32 i32 i32) (result i32)))
+              (import "bridge" "caller" (func (param i32 i32) (result i32)))
+              (memory (export "memory") 1)
+              (func (export "alloc") (param i32) (result i32) i32.const 1024)
+              (func (export "handle") (param i32 i32) (result i64) i64.const 0))"#,
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    /// Signed, installed, listed with its capabilities in words, switched off - and the list skips what is no plugin.
+    #[test]
+    fn the_list_names_capabilities_and_skips_what_is_no_plugin() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let (data, files) = (dir.path().join("node"), dir.path().join("files"));
+        std::fs::create_dir_all(&files).map_err(|e| e.to_string())?;
+        let (wasm, manifest) = (files.join("plugin.wasm"), files.join("plugin.json"));
+        std::fs::write(&wasm, module()?).map_err(|e| e.to_string())?;
+        let spec = PluginSpec {
+            name: "Counter".into(),
+            version: 1,
+            capabilities: vec!["kv".into(), "caller".into()],
+            fuel: 1_000_000,
+            kv: 1024,
+        };
+        let wasm_text = wasm.display().to_string();
+        let id = key(&files.join("key.json"))?;
+        std::fs::write(&manifest, sign(&files.join("key.json"), &spec, &wasm_text)?).map_err(|e| e.to_string())?;
+        install(&data, &manifest.display().to_string(), &wasm_text, false)?;
+        assert_eq!(list(&data), vec![format!("{id}  Counter v1  capabilities: kv,caller")]);
+        set_disabled(&data, id.as_str(), true)?;
+        assert_eq!(list(&data), vec![format!("{id}  Counter v1  capabilities: kv,caller  [OFF]")]);
+
+        // ATTACK: a folder that is no plugin ID, and a plugin folder whose statement is damaged, are not listed.
+        let plugins_dir = data.join(plugins::PLUGINS_DIR);
+        std::fs::create_dir_all(plugins_dir.join("..evil")).map_err(|e| e.to_string())?;
+        let damaged = plugins_dir.join(key(&files.join("other.json"))?.as_str());
+        std::fs::create_dir_all(&damaged).map_err(|e| e.to_string())?;
+        std::fs::write(damaged.join(plugins::MANIFEST_FILE), b"{\"plugin\": 1}").map_err(|e| e.to_string())?;
+        assert_eq!(list(&data).len(), 1);
+        assert!(set_disabled(&data, "../keys", false).is_err(), "only a plugin ID");
+        Ok(())
+    }
 }
