@@ -301,11 +301,12 @@ impl AdminClient {
     /// Loads `admin-key.json` from `data_dir`. `node_url` overrides the stored address of the owner node.
     pub fn load(data_dir: &Path, node_url: Option<&str>) -> Result<Self, String> {
         let path = data_dir.join(ADMIN_KEY_FILE);
-        let bytes = Zeroizing::new(std::fs::read(&path).map_err(|e| {
+        let secret = keyfile::read_required(&path).map_err(|e| {
             fill("admin.key_unreadable", &[("file", &path.display().to_string()), ("error", &e.to_string())])
-        })?);
+        })?;
+        let bytes = secret.bytes();
         let damaged = |what: &str| fill("admin.damaged", &[("file", &path.display().to_string()), ("what", what)]);
-        let Value::Object(object) = parse_strict(&bytes, 2048).map_err(|_| damaged(t("admin.damaged_json")))? else {
+        let Value::Object(object) = parse_strict(bytes, 2048).map_err(|_| damaged(t("admin.damaged_json")))? else {
             return Err(damaged(t("admin.damaged_object")));
         };
         if object.get("v") != Some(&json!(4)) || object.get("t") != Some(&json!("admin-key")) {
@@ -319,6 +320,7 @@ impl AdminClient {
         let url = node_url.map_or_else(|| text("url"), str::to_owned);
         let http = HttpClient::new(&url, Duration::from_secs(30))
             .map_err(|e| fill("admin.address", &[("url", &url), ("error", &e.to_string())]))?;
+        secret.valid();
         Ok(Self { identity: Identity::from_secret_bytes(&sign, &receive), net, node, url, http })
     }
 

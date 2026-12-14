@@ -359,7 +359,8 @@ Owner-Knotens **„Neue Version“** (Version + 1, dieselben Hosts). Dahinter di
 `apps/<id>.json` anlegen, Owner-Schlüssel aufnehmen, hochladen, abgeben. Dazu:
 - Vorher wird der Ordner geprüft (Anzahl, Größe, Dateinamen nach §3, Startdatei) und **abgelehnt, wenn er Schlüssel
   enthalten könnte**: im App-Ordner von BridgeControll oder ihn enthaltend, oder mit `admin-key.json`, `owner-key.json`,
-  `node-key.json` oder App-Schlüsseln darunter.
+  `node-key.json`, `node-tls.pem`, `backup-app.json`, App-Schlüsseln oder geschützten Schlüsseldateien (`.json`/`.pem`
+  mit `"t":"protected"`, ADR 0040) darunter.
 - Der Owner-Knoten wird Host; ohne `web`-Siegel siegelt BridgeControll ihn neu (Stufe 3, bisherige Dienste + `web`).
 - „Ansehen“ öffnet die Website über den Leser dieses PCs in einem neuen Tab (jeder Browser dieses PCs).
 - *Phase 8*: Ist das Netz öffentlich, zeigt jede Website mit Namen die Adresse und **„Öffentlich“** (`<öffentliche

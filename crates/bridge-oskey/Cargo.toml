@@ -1,0 +1,29 @@
+[package]
+name = "bridge-oskey"
+description = "Bridge 4: secrets protected by the operating system's key store (Windows DPAPI, ADR 0040) - the only crate with unsafe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+# Not the workspace lints: they forbid unsafe, and a forbid cannot be lifted for one module. The same lints, with
+# unsafe denied instead - only the Windows module allows it (ADR 0040) - and every unsafe block must say why it is safe.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+
+[dependencies]
+zeroize.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

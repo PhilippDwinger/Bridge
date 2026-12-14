@@ -9,7 +9,9 @@ use std::time::SystemTime;
 
 use bridge_core::{Id, JoinLink};
 use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient};
-use bridge_node::keyfile::{KEEPER_KEY_FILE, KEY_FILE, load_existing, load_or_create_at, write_new_secret};
+use bridge_node::keyfile::{
+    KEEPER_KEY_FILE, KEY_FILE, load_existing, load_or_create_at, read_required, write_new_secret,
+};
 
 use crate::config::NODES_DIR;
 use crate::ops::JOIN_LINK_FILE;
@@ -62,12 +64,13 @@ pub fn ensure(app_dir: &Path, dir: &Path) -> Result<bool, String> {
     // The owner node first, then the oldest node.
     sources.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     for (_, _, source) in &sources {
-        // Only a key that loads is copied (a damaged file stays where it is).
+        // Only a key that loads is copied (a damaged file stays where it is) - its content: written anew, it is
+        // protected again (ADR 0040).
         if load_existing(source).ok().flatten().is_none() {
             continue;
         }
-        let bytes = zeroize::Zeroizing::new(std::fs::read(source).map_err(|e| e.to_string())?);
-        write_new_secret(&target, &bytes)?;
+        let secret = read_required(source).map_err(|e| e.to_string())?;
+        write_new_secret(&target, secret.bytes())?;
         return Ok(true);
     }
     load_or_create_at(&target)?;

@@ -27,7 +27,7 @@ pub enum Reach {
 
 /// Connects the service's identity (key file, made on first use).
 pub async fn connect(key: &Path, reach: &Reach) -> Result<Client, String> {
-    let identity = keyfile::load_or_create_at(key)?;
+    let identity = keyfile::load_or_create_shared(key)?;
     match reach {
         Reach::Join(link) => Client::join(identity, link).await.map_err(|e| format!("joining: {e}")),
         Reach::Node(url) => {

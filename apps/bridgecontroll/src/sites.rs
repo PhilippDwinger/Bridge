@@ -25,8 +25,9 @@ use bridge_net::names::check_name;
 use bridge_net::statements::check_text;
 use bridge_net::{Service, Services, is_web_host};
 use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient, YEAR_MS};
-use bridge_node::keyfile::KEY_FILE;
+use bridge_node::keyfile::{KEY_FILE, TLS_FILE};
 use bridge_node_cli::apps::{APPS_DIR, OWNER_KEY_FILE};
+use bridge_node_cli::backup::BACKUP_APP_KEY;
 use serde_json::{Map, Value, json};
 
 use crate::browser::reader_origin;
@@ -44,8 +45,9 @@ const MAX_ENTRIES: usize = 4 * MAX_APP_FILES;
 /// Names of disallowed files shown.
 const MAX_BAD_SHOWN: usize = 5;
 /// Files that hold secret keys of a node folder: a folder with one of them anywhere below is never published.
-pub const KEY_FILES: [&str; 3] = [ADMIN_KEY_FILE, OWNER_KEY_FILE, KEY_FILE];
-/// Bytes read of a `.json` below a folder `apps` to see whether it is an app key.
+pub const KEY_FILES: [&str; 5] = [ADMIN_KEY_FILE, OWNER_KEY_FILE, KEY_FILE, TLS_FILE, BACKUP_APP_KEY];
+/// Bytes read of a `.json` to see whether it is a protected secret file (ADR 0040) or, below a folder `apps`, an app
+/// key.
 const KEY_SNIFF_BYTES: usize = 512;
 /// How long a fresh seal of the owner node may take until its log counts it.
 const SEAL_WAIT: Duration = Duration::from_secs(20);
@@ -201,19 +203,21 @@ pub fn scan(folder: &Path, start: &str) -> Result<FolderInfo, String> {
     Ok(info)
 }
 
-/// A node key file by name, or an app key (`apps/<id>.json` with `"t":"app-key"` in its first bytes).
+/// A node key file by name, a protected secret file anywhere (`"t":"protected"` in its first bytes, ADR 0040) or an
+/// app key (`apps/<id>.json` with `"t":"app-key"` in its first bytes).
 fn is_key_file(path: &Path, name: &str, parent: &str) -> bool {
     if KEY_FILES.iter().any(|key| name.eq_ignore_ascii_case(key)) {
         return true;
     }
-    let in_apps = parent.rsplit('/').next().is_some_and(|last| last.eq_ignore_ascii_case(APPS_DIR));
-    if !in_apps || !name.to_ascii_lowercase().ends_with(".json") {
+    let lower = name.to_ascii_lowercase();
+    if !lower.ends_with(".json") && !lower.ends_with(".pem") {
         return false;
     }
     let mut head = vec![0u8; KEY_SNIFF_BYTES];
     let read = std::fs::File::open(path).and_then(|mut file| file.read(&mut head)).unwrap_or(0);
     let head = String::from_utf8_lossy(&head[..read]).replace(char::is_whitespace, "");
-    head.contains("\"t\":\"app-key\"")
+    let in_apps = parent.rsplit('/').next().is_some_and(|last| last.eq_ignore_ascii_case(APPS_DIR));
+    head.contains("\"t\":\"protected\"") || (in_apps && head.contains("\"t\":\"app-key\""))
 }
 
 /// The folder as JSON for the dialog.
@@ -692,6 +696,13 @@ mod tests {
         write(&site.join("index.html"), b"x");
         write(&site.join("apps/abc.json"), br#"{ "v": 4, "t": "app-key", "app": "x" }"#);
         assert_eq!(scan(&site, "index.html")?.key.as_deref(), Some("apps/abc.json"));
+        // A protected secret file (ADR 0040) under any name: a copy of a key, renamed.
+        for name in ["apps/abc.json", "kopie.json", "daten/alt.pem"] {
+            let site = dir.path().join(format!("geschuetzt-{}", name.replace('/', "-")));
+            write(&site.join("index.html"), b"x");
+            write(&site.join(name), br#"{"v":4, "t": "protected","by":"windows-user","data":"AAAA"}"#);
+            assert_eq!(scan(&site, "index.html")?.key.as_deref(), Some(name), "{name}");
+        }
         // An ordinary JSON file in a folder called apps is fine.
         let site = dir.path().join("normal");
         write(&site.join("index.html"), b"x");

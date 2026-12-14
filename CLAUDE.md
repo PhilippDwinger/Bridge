@@ -9,11 +9,13 @@ Zuerst lesen: `docs/00_GRUNDSAETZE.md` (Zero Trust Z1–Z10, Struktur S1–S6, C
   direkt auf. Einzige Ausnahme: TLS im Abteil `transport` (rustls mit ring, rcgen; ADR 0011).
 - **Abteile = Crates**, Abhängigkeiten nur nach unten: `bridge-core` → `bridge-store` / `bridge-transport` →
   `bridge-guard` → `bridge-net` → `bridge-node` → `services/*` (z. B. `services/ai`, nur `bridge-plugin-api` +
-  `bridge-core`; Dienste nur über `bridge-plugin-api`). `bridge-wasm` (Sandbox, ADR 0020) hängt nur von wasmi ab,
+  `bridge-core`; Dienste nur über `bridge-plugin-api`). `bridge-oskey` (Schlüsselspeicher von Windows, ADR 0040) hängt
+  nur von windows-sys ab und ist das einzige Crate mit `unsafe`; nur `bridge-core::crypto` nutzt es. `bridge-wasm`
+  (Sandbox, ADR 0020) hängt nur von wasmi ab,
   `bridge-design` (ADR 0035) nur von `bridge-core` + geprüften Parsern, `bridge-gate` (das Tor, ADR 0025) von keinem
   Bridge-Crate, nur von hyper; `sdk/rust` nur von `bridge-core` + `bridge-transport`. SDKs in `sdk/` (Rust, Python,
   JavaScript, Java, Luau) bestehen die Testvektoren in `sdk/vectors` (ADR 0021). `tests/e2e` (Crate `bridge-tests`)
-  testet über alle Abteile. Kein globaler Zustand, `#![forbid(unsafe_code)]` überall.
+  testet über alle Abteile. Kein globaler Zustand, `#![forbid(unsafe_code)]` überall (außer `bridge-oskey`).
 - **Spezifikation vor Code**, wenn sich Verhalten, Protokoll, Format oder Sicherheit ändert: erst `docs/`, größere
   Entscheidungen als ADR (`docs/adr/`), dann bauen.
 - **Tests**: jede Funktion mit normalen Tests **und** Angriffs-Tests. Während der Arbeit nur die betroffenen

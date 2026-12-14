@@ -124,7 +124,9 @@ die Dateien (die liegen im Netz), Pfade dieses PCs (Website-Ordner). Höchstens 
 Der PC kennt die 24 Wörter nicht (sie werden nie gespeichert). Er verschlüsselt **für** den Empfangs-Schlüssel des
 Hauptschlüssels (X25519, steht in dessen Karte im Genesis-Manifest): X25519 mit einem Einmal-Schlüssel → HKDF-SHA256
 (`info = "bridge4/backup\n" ‖ Netz-ID`) → ChaCha20-Poly1305 (`bridge-core::backup`). Öffnen kann es nur, wer die
-24 Wörter hat. Format: `B4BACKUP1` ‖ Einmal-Schlüssel (32) ‖ Nonce (12) ‖ Chiffretext.
+24 Wörter hat. Format: `B4BACKUP1` ‖ Einmal-Schlüssel (32) ‖ Nonce (12) ‖ Chiffretext. Darin steht der **Inhalt** der
+Schlüsseldateien, nicht die mit Windows geschützte Datei (ADR 0040): Die öffnet sich nur beim selben Windows-Benutzer,
+das Backup ist für einen neuen PC; die Wiederherstellung schreibt sie dort wieder geschützt.
 
 ### 10.3 Wo es liegt: als App, auf die das Log zeigt
 - Das Backup ist eine **Bridge-App** mit einer Datei `owner-backup.b4` (eigener App-Schlüssel `backup-app.json` im

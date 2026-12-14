@@ -16,7 +16,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Kern | Umschlag, Krypto B4-1, N1, kanonisches JSON | fertig | core `crypto`, `envelope`, `json` | U, core `envelope_attacks`, e2e `phase2_*` | P2 | – |
 | Kern | Nachrichten senden/abholen/ack, Replay-Schutz | fertig | node `lib.rs` (`/v4/send\|poll\|ack`), store | e2e `phase2_e2e`, `phase2_attacks` | P2 | Oberfläche kommt erst mit Chat (Phase 14) |
 | Kern | Grenzen, Kontingente, PoW unter Last | fertig | `bridge-guard` | U, e2e `phase2_attacks` | P2 | – |
-| Kern | Schlüsseldateien der Knoten verschlüsselt | geplant | node `keyfile.rs` (heute Klartext, Unix 0600) | – | P2 | Passphrase/OS-Schlüsselspeicher; Bridge-PIN |
+| Kern | Schlüsseldateien geschützt (Windows: DPAPI) | fertig | `bridge-oskey`, core `crypto::os_protect`, node `keyfile.rs` (alle Schlüssel des Daten-Ordners; alte Klartext-Dateien werden umgestellt) | U `keyfile`, `bridge-oskey`, core, bc `sites` | ADR 0040 | Linux/macOS weiter Klartext 0600; Bridge-PIN für den Admin-Schlüssel (Sperre nach Inaktivität) |
 | Netz | Netz erstellen (24 Wörter, Manifest, Assistent) | getestet | net `state.rs`, bc `wizard.rs` | net-t `net_build`, bc-t `control`, `smoke.py` | P3 | – |
 | Netz | Beitreten per Link/QR, Einladungen | getestet | core `link.rs`, node `network/`, bc `ops.rs` | e2e `phase3_net`, bc-t `control` | P3 | Echttest mit zweitem PC (Paddy hat keinen) |
 | Netz | Beitritts-Anker im Link | fertig | core `link.rs`, `merkle.rs`, alle SDKs | e2e `join_anchor` | T37 | Paddy-Test (PLAN_TEIL37) |

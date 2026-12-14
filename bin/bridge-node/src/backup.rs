@@ -64,14 +64,18 @@ pub fn collect(data: &Path, net: &Id, settings: &Value) -> Result<Vec<u8>, Strin
         return Err(t("backup.settings").into());
     }
     let mut files = BTreeMap::new();
+    // The content of each file, not what is on disk: a file protected by Windows (ADR 0040) opens only on this PC,
+    // the backup is for another one (sealed for the net key, docs/12 §10.2).
     let mut add = |name: String, path: PathBuf| -> Result<(), String> {
-        match std::fs::read(&path) {
-            Ok(bytes) if bytes.len() <= MAX_FILE_BYTES => {
-                files.insert(name, Value::String(b64(&bytes)));
+        match keyfile::read_secret(&path) {
+            Ok(Some(secret)) if secret.bytes().len() <= MAX_FILE_BYTES => {
+                files.insert(name, Value::String(b64(secret.bytes())));
                 Ok(())
             }
-            Ok(_) => Err(fill("backup.file_too_large", &[("file", &path.display().to_string())])),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Ok(Some(_)) | Err(keyfile::SecretError::TooLarge) => {
+                Err(fill("backup.file_too_large", &[("file", &path.display().to_string())]))
+            }
+            Ok(None) => Ok(()),
             Err(error) => Err(format!("{}: {error}", path.display())),
         }
     };
@@ -106,8 +110,8 @@ pub struct Made {
 /// The ID of the folder's backup app, if it has one (it is no website: lists of apps leave it out).
 #[must_use]
 pub fn app_of(data: &Path) -> Option<Id> {
-    let bytes = Zeroizing::new(std::fs::read(data.join(BACKUP_APP_KEY)).ok()?);
-    let value = parse_strict(&bytes, 2048).ok()?;
+    let secret = keyfile::read_secret(&data.join(BACKUP_APP_KEY)).ok()??;
+    let value = parse_strict(secret.bytes(), 2048).ok()?;
     Id::parse(value.get("app")?.as_str()?).ok()
 }
 
@@ -120,11 +124,10 @@ pub fn last(data: &Path) -> Option<Value> {
 
 fn load_or_create_app_key(data: &Path) -> Result<Identity, String> {
     let path = data.join(BACKUP_APP_KEY);
-    match std::fs::read(&path) {
-        Ok(bytes) => {
-            let bytes = Zeroizing::new(bytes);
+    match keyfile::read_secret(&path) {
+        Ok(Some(secret)) => {
             let damaged = || fill("backup.damaged", &[("file", &path.display().to_string())]);
-            let Value::Object(object) = parse_strict(&bytes, 2048).map_err(|_| damaged())? else {
+            let Value::Object(object) = parse_strict(secret.bytes(), 2048).map_err(|_| damaged())? else {
                 return Err(damaged());
             };
             let text = |name: &str| object.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -134,9 +137,10 @@ fn load_or_create_app_key(data: &Path) -> Result<Identity, String> {
             if text("app") != identity.id().as_str() || text("t") != "app-key" {
                 return Err(damaged());
             }
+            secret.valid();
             Ok(identity)
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Ok(None) => {
             let app = Identity::generate(&mut OsRng);
             let (sign, receive) = app.secret_bytes();
             let content = Zeroizing::new(

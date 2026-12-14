@@ -4,6 +4,8 @@
 //! - Signatures: Ed25519 with domain separation (`"bridge4/<domain>\n" + canonical bytes`), strict verification.
 //! - Key agreement: X25519, only contributory results are accepted (no all-zero shared secret).
 //! - Key derivation: HKDF-SHA256. Encryption: ChaCha20-Poly1305. Hash: SHA-256.
+//! - Secret files on disk (ADR 0040): the operating system's key store (Windows DPAPI, user scope) through
+//!   `bridge-oskey`, bound to [`OS_ENTROPY`].
 //! - Passkeys (Bridge Login, ADR 0027): only *verifying* WebAuthn signatures - ES256 (ECDSA P-256 + SHA-256, key as
 //!   SPKI DER, signature as DER) and EdDSA (Ed25519, key as SPKI DER, strict) without a Bridge domain (the format is
 //!   WebAuthn's).
@@ -309,6 +311,32 @@ pub fn leading_zero_bits(hash: &[u8; 32]) -> u32 {
     bits
 }
 
+/// Extra input that binds a protected secret file to Bridge: a blob of another program does not open as ours.
+pub const OS_ENTROPY: &[u8] = b"bridge4/secret-file/v1";
+
+/// The key store of the operating system that protects secret files here (`"windows-user"`), if there is one.
+#[must_use]
+pub const fn os_store() -> Option<&'static str> {
+    bridge_oskey::kind()
+}
+
+/// Protects a secret for the signed-in user of this system (ADR 0040). Fails where [`os_store`] is `None`.
+pub fn os_protect(secret: &[u8]) -> CoreResult<Vec<u8>> {
+    bridge_oskey::protect(secret, OS_ENTROPY).map_err(os_error)
+}
+
+/// Opens a blob of [`os_protect`] - only as the same user on the same system. Wiped from memory when dropped.
+pub fn os_unprotect(blob: &[u8]) -> CoreResult<Zeroizing<Vec<u8>>> {
+    bridge_oskey::unprotect(blob, OS_ENTROPY).map_err(os_error)
+}
+
+fn os_error(error: bridge_oskey::Error) -> CoreError {
+    match error {
+        bridge_oskey::Error::TooLarge => CoreError::TooLarge("protected secret".into()),
+        bridge_oskey::Error::Unsupported | bridge_oskey::Error::Refused => CoreError::CannotOpen,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use rand_core::OsRng;
@@ -393,5 +421,20 @@ mod tests {
         hash[1] = 0x1f;
         assert_eq!(leading_zero_bits(&hash), 11);
         assert_eq!(leading_zero_bits(&[0u8; 32]), 256);
+    }
+
+    /// Secret files (ADR 0040): only where the system has a key store, and only with Bridge's entropy.
+    #[test]
+    fn os_protection_round_trips_where_there_is_a_key_store() -> CoreResult<()> {
+        let secret = b"{\"v\":4,\"t\":\"secret\"}";
+        if os_store().is_none() {
+            assert_eq!(os_protect(secret), Err(CoreError::CannotOpen));
+            return Ok(());
+        }
+        let blob = os_protect(secret)?;
+        assert_eq!(os_unprotect(&blob)?.as_slice(), secret);
+        let foreign = bridge_oskey::protect(secret, b"another program").map_err(|_| CoreError::CannotOpen)?;
+        assert_eq!(os_unprotect(&foreign), Err(CoreError::CannotOpen), "a blob of another program");
+        Ok(())
     }
 }

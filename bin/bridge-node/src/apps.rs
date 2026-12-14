@@ -99,11 +99,12 @@ pub fn create(data: &Path, name: &str) -> Result<Id, String> {
 /// Loads the app key `apps/<app-id>.json`: (key, name).
 pub fn load(data: &Path, app: &Id) -> Result<(Identity, String), String> {
     let path = app_key_path(data, app);
-    let bytes = Zeroizing::new(std::fs::read(&path).map_err(|e| {
+    let secret = keyfile::read_required(&path).map_err(|e| {
         fill("apps.key_unreadable", &[("file", &path.display().to_string()), ("error", &e.to_string())])
-    })?);
+    })?;
+    let bytes = secret.bytes();
     let damaged = |what: &str| fill("apps.damaged", &[("file", &path.display().to_string()), ("what", what)]);
-    let Value::Object(object) = parse_strict(&bytes, 2048).map_err(|_| damaged(t("apps.damaged_json")))? else {
+    let Value::Object(object) = parse_strict(bytes, 2048).map_err(|_| damaged(t("apps.damaged_json")))? else {
         return Err(damaged(t("apps.damaged_object")));
     };
     if object.get("v") != Some(&json!(4)) || object.get("t") != Some(&json!("app-key")) {
@@ -116,7 +117,9 @@ pub fn load(data: &Path, app: &Id) -> Result<(Identity, String), String> {
     if identity.id() != app || text("app") != app.as_str() {
         return Err(damaged(t("apps.damaged_other_app")));
     }
-    Ok((identity, text("name")))
+    let name = text("name");
+    secret.valid();
+    Ok((identity, name))
 }
 
 /// The owner's client identity of the data folder (`owner-key.json`, made on first use): owner of the apps and

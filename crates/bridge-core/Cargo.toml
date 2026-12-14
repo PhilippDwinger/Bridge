@@ -16,6 +16,8 @@ workspace = true
 test-vectors = []
 
 [dependencies]
+# The OS key store (Windows DPAPI, ADR 0040) - reached only through `crypto::os_protect` / `os_unprotect`.
+bridge-oskey.workspace = true
 ed25519-dalek.workspace = true
 x25519-dalek.workspace = true
 chacha20poly1305.workspace = true

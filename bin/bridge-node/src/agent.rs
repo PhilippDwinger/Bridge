@@ -12,7 +12,7 @@ fn owner(path: &str) -> Result<bridge_core::Identity, String> {
     if !Path::new(path).exists() {
         return Err(format!("{path}: the owner's key file is missing"));
     }
-    keyfile::load_or_create_at(Path::new(path))
+    keyfile::load_or_create_shared(Path::new(path))
 }
 
 async fn connected(owner_key: &str, node_url: &str) -> Result<Client, String> {
@@ -29,7 +29,7 @@ pub async fn issue(
     rights: &AgentRights,
 ) -> Result<(Id, Vec<u8>), String> {
     let client = connected(owner_key, node_url).await?;
-    let agent = keyfile::load_or_create_at(Path::new(agent_key))?;
+    let agent = keyfile::load_or_create_shared(Path::new(agent_key))?;
     let card = agent.key_card(Role::Client, rights.note.as_deref(), now()).map_err(|e| e.to_string())?;
     let statement = client.issue_agent(&card, rights).map_err(|e| e.to_string())?;
     Ok((agent.id().clone(), statement.canonical_bytes().to_vec()))

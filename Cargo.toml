@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/bridge-core",
+    "crates/bridge-oskey",
     "crates/bridge-store",
     "crates/bridge-transport",
     "crates/bridge-guard",
@@ -40,6 +41,8 @@ panic = "warn"
 # One place for internal crate paths: layers are enforced by which crate lists which dependency.
 [workspace.dependencies]
 bridge-core = { path = "crates/bridge-core" }
+# The only crate with unsafe: the OS key store (Windows DPAPI, ADR 0040); only bridge-core::crypto uses it.
+bridge-oskey = { path = "crates/bridge-oskey" }
 bridge-store = { path = "crates/bridge-store" }
 bridge-transport = { path = "crates/bridge-transport" }
 bridge-guard = { path = "crates/bridge-guard" }
@@ -98,6 +101,8 @@ qrcodegen = "1.8"
 # BridgeControll (review 8): the single-instance lock (flock / LockFileEx through rustix / windows-sys, no own unsafe;
 # std's File::lock needs Rust 1.89, the MSRV is 1.85).
 fs4 = { version = "1", default-features = false, features = ["sync"] }
+# DPAPI (ADR 0040), only in bridge-oskey: Microsoft's bindings, already in the tree through tokio, mio and fs4.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 # Dev and test builds without debug info - exactly as Claude builds and tests (CI too): the programs stay small (the
 # self-update test serves the real program, at most 256 MiB, docs/12 §3), builds and the CI cache are faster. Panic

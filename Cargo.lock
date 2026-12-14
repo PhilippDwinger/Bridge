@@ -153,6 +153,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bip39",
+ "bridge-oskey",
  "chacha20poly1305",
  "ed25519-dalek",
  "hkdf",
@@ -253,6 +254,14 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
+name = "bridge-oskey"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

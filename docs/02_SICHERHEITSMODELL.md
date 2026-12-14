@@ -72,6 +72,13 @@ Software wie Luau), keine Timing-Lücken in Software.
   Hauptschlüssel zurück prüfen – ein böser Empfänger kann kein fremdes Netz vortäuschen.
 - **Schlüssel auf der Platte** sind mit einem Passwort (Argon2id) verschlüsselt; Programme ohne Mensch (Knoten,
   Bots) nutzen den Schlüsselspeicher des Betriebssystems, wo möglich.
+  - **Gebaut (ADR 0040, 14.12.2026)**: Unter Windows schützt DPAPI (Benutzer-Bereich) alle Schlüsseldateien des
+    Daten-Ordners (`node-key.json`, `node-tls.pem`, `admin-key.json`, `owner-key.json`, `apps/<id>.json`,
+    `backup-app.json`): `{"v":4,"t":"protected","by":"windows-user","data":"…"}`, darin der bisherige Inhalt.
+    Klartext-Dateien werden beim ersten Lesen geschützt neu geschrieben. Linux/macOS: `0600` wie bisher. Schlüssel
+    für die SDKs (`--agent-key`, KI-Dienst) bleiben im SDK-Format. Ein kopierter Ordner öffnet sich nur beim selben
+    Windows-Benutzer; auf einen neuen PC kommt man über das Owner-Backup.
+  - **Offen**: Bridge-PIN (Argon2id) für den Admin-Schlüssel mit Sperre nach Inaktivität.
 
 ### Owner- und Admin-Schlüssel
 - **Hauptschlüssel** des Netzes: wird beim Erstellen erzeugt, als **24 Wiederherstellungs-Wörter** angezeigt (auf
