@@ -311,6 +311,12 @@
     return box;
   }
 
+  // The last automatic renewal of a website did not work (docs/07 §9): why, at its row - until a round renews it.
+  function renewProblem(key) {
+    if (!key || typeof key.renew_error !== 'string' || !key.renew_error) return null;
+    return h('span', { class: 'b-hint b-hint--err', 'data-renew-error': '' }, icon('warn'), t('app.renew_error', { error: key.renew_error }));
+  }
+
   // ---------- Dialogs ----------
 
   function openDialog(content, options) {
@@ -1514,7 +1520,8 @@
         h('span', { class: 'srv__nr', text: nr(index) }),
         h('div', { class: 'srv__body' }, h('span', { class: 'srv__name', text: a.name || short(a.id) }),
           h('div', { class: 'srv__meta' }, a.banned ? pill('err', t('ban.banned')) : (a.state === 'serving' ? pill('ok', t('update.version', { version: a.version })) : pill('info', t('app.fetching', { version: a.version }), 'spin')),
-            a.address ? chip(a.address) : null, chip(plural(a.hosts, t('chip.hosts_one'), t('chip.hosts_many'))), chip(t('chip.app', { id: short(a.id) })), chip(t('chip.owner', { id: short(a.owner) })))),
+            a.address ? chip(a.address) : null, chip(plural(a.hosts, t('chip.hosts_one'), t('chip.hosts_many'))), chip(t('chip.app', { id: short(a.id) })), chip(t('chip.owner', { id: short(a.owner) }))),
+          renewProblem(key)),
         h('div', { class: 'srv__actions' },
           serving && a.public ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.public, target: '_blank', rel: 'noopener noreferrer', title: t('app.public_hint') }, icon('globe'), t('app.public')) : null,
           serving && a.view ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.view, target: '_blank', rel: 'noopener noreferrer', title: t('app.view_hint') }, icon('external'), t('app.view')) : null,
@@ -1689,7 +1696,8 @@
         h('div', { class: 'srv__body' }, h('span', { class: 'srv__name', text: a.name || short(a.id) }),
           h('div', { class: 'srv__meta' }, state, a.address ? chip(a.address) : null,
             a.hosts ? chip(plural(a.hosts, t('chip.hosts_one'), t('chip.hosts_many'))) : null, chip(t('chip.app', { id: short(a.id) }))),
-          why ? h('span', { class: 'bc-muted', 'data-public-why': a.public_reason, text: why }) : null),
+          why ? h('span', { class: 'bc-muted', 'data-public-why': a.public_reason, text: why }) : null,
+          renewProblem(key)),
         h('div', { class: 'srv__actions' },
           serving && a.public ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.public, target: '_blank', rel: 'noopener noreferrer', title: t('app.public_hint') }, icon('globe'), t('app.public')) : null,
           serving && a.view ? h('a', { class: 'b-btn b-btn--ghost b-btn--sm', href: a.view, target: '_blank', rel: 'noopener noreferrer', title: t('app.view_hint') }, icon('external'), t('app.view')) : null,

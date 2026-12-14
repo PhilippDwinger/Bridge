@@ -55,8 +55,54 @@ pub async fn renew_rounds(app: Arc<App>) {
     }
 }
 
+/// Most renewal problems kept (one per website; beyond, the oldest information goes).
+const MAX_RENEW_ERRORS: usize = 4096;
+
+/// The last renewal problem per website (app ID → why), shown at its row in the dashboards until a round renews it or
+/// finds it not due.
+#[derive(Default)]
+pub struct RenewErrors(std::sync::Mutex<std::collections::BTreeMap<String, String>>);
+
+impl RenewErrors {
+    fn map(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, String>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Keeps the problem of `app` (or forgets it with `None`).
+    pub fn set(&self, app: &str, error: Option<String>) {
+        let mut map = self.map();
+        match error {
+            Some(error) => {
+                if !map.contains_key(app) && map.len() >= MAX_RENEW_ERRORS {
+                    map.clear();
+                }
+                map.insert(app.to_owned(), error);
+            }
+            None => {
+                map.remove(app);
+            }
+        }
+    }
+
+    /// The problem of `app`, if the last round had one.
+    #[must_use]
+    pub fn get(&self, app: &str) -> Option<String> {
+        self.map().get(app).cloned()
+    }
+
+    /// Adds `"renew_error"` to every row of a dashboard's `app_keys` (`null` without a problem).
+    pub fn annotate(&self, keys: &mut [Value]) {
+        for key in keys {
+            let error = key.get("id").and_then(Value::as_str).and_then(|id| self.get(id));
+            if let Some(row) = key.as_object_mut() {
+                row.insert("renew_error".into(), json!(error));
+            }
+        }
+    }
+}
+
 /// One round of [`renew_rounds`]: every running node, every app key in its folder (`app renew`). Returns how many
-/// versions were renewed; problems are logged and tried again next round.
+/// versions were renewed; problems are logged, shown at the website in the dashboards and tried again next round.
 pub async fn renew_all(app: &App) -> usize {
     let nodes: Vec<NodeEntry> = app.config.lock().await.nodes.clone();
     let mut renewed = 0;
@@ -77,10 +123,14 @@ pub async fn renew_all(app: &App) -> usize {
             match bridge_node_cli::apps::renew(&dir, &site, Some(&entry.local_url())).await {
                 Ok(Some(done)) => {
                     renewed += 1;
+                    app.renew_errors.set(site.as_str(), None);
                     tracing::info!(node = %entry.id, app = %site, %name, version = done.version, "website renewed");
                 }
-                Ok(None) => {}
-                Err(error) => tracing::warn!(node = %entry.id, app = %site, %name, %error, "website not renewed"),
+                Ok(None) => app.renew_errors.set(site.as_str(), None),
+                Err(error) => {
+                    tracing::warn!(node = %entry.id, app = %site, %name, %error, "website not renewed");
+                    app.renew_errors.set(site.as_str(), Some(error));
+                }
             }
         }
     }
@@ -690,6 +740,24 @@ fn ids(list: &[Id]) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A renewal problem shows at its website until a round clears it; the list stays bounded.
+    #[test]
+    fn renewal_problems_show_at_their_website_until_cleared() {
+        let errors = RenewErrors::default();
+        errors.set("a", Some("Renewal waits".into()));
+        let mut keys = vec![json!({"id": "a", "name": "Shop"}), json!({"id": "b", "name": "Blog"}), json!("odd")];
+        errors.annotate(&mut keys);
+        assert_eq!(keys[0]["renew_error"], json!("Renewal waits"));
+        assert_eq!(keys[1]["renew_error"], Value::Null);
+        assert_eq!(keys[2], json!("odd"), "a row that is no object stays as it is");
+        errors.set("a", None);
+        assert_eq!(errors.get("a"), None, "renewed or not due: gone");
+        for n in 0..MAX_RENEW_ERRORS + 10 {
+            errors.set(&n.to_string(), Some("x".into()));
+        }
+        assert!(errors.map().len() <= MAX_RENEW_ERRORS, "bounded");
+    }
 
     fn write(path: &Path, bytes: &[u8]) {
         if let Some(parent) = path.parent() {

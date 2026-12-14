@@ -173,6 +173,8 @@ pub struct App {
     pub updater: update::Updater,
     /// The last error of the owner backup per node (docs/12 §10).
     pub backup_errors: backup::Errors,
+    /// The last renewal problem per website (docs/07 §9).
+    pub renew_errors: sites::RenewErrors,
     /// The design packages, the chosen design and motion (docs/14).
     pub designs: designs::Designs,
 }
@@ -328,6 +330,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         bridge3: bridge3::Checks::default(),
         updater: update::Updater::new(options.update.clone(), &options.app_dir),
         backup_errors: backup::Errors::default(),
+        renew_errors: sites::RenewErrors::default(),
         designs: designs::Designs::load(&options.app_dir, options.standard),
         options,
     });

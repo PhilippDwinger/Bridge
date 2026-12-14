@@ -393,7 +393,8 @@ Owner-Knotens **„Neue Version“** (Version + 1, dieselben Hosts). Dahinter di
 - Welche Hosts gelten, sagt ein Client nicht selbst nach (er hat das Log nicht): die Karten aus `/v4/app/manifest` sind
   das Wort des Knotens (nur Karten, die die Version nennt; Adresse und ID prüft der Client beim Verbinden).
 - Eine Version gilt max. 1 Jahr; BridgeControll signiert sie 60 Tage vor dem Ende automatisch neu (§8 `app renew`).
-  Ohne BridgeControll (nur Kommandozeile) muss man `app renew` selbst aufrufen.
+  Geht das nicht, steht der Grund in beiden Dashboards an der Website, bis eine Runde sie erneuert oder sie nicht
+  mehr fällig ist. Ohne BridgeControll (nur Kommandozeile) muss man `app renew` selbst aufrufen.
 - Die Kommandozeile braucht den Ordner des Owner-Knotens (Admin-Schlüssel); Owner ohne eigenen Knoten → später
   BridgeControll bzw. das SDK.
 - Stürzt ein Knoten zwischen dem Löschen der Zeile und der Datei ab, bleibt eine verwaiste Datei in `blobs/` (wird

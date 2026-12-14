@@ -1280,12 +1280,13 @@ async fn member_sites(app: &App, entry: &NodeEntry) -> Value {
     let keeper = keeper_in(&dir).await;
     let mut app_keys = crate::moderation::app_keys(&dir).await;
     let files_dir = dir.clone();
-    let (hosted, keys) = tokio::task::spawn_blocking(move || {
+    let (hosted, mut keys) = tokio::task::spawn_blocking(move || {
         crate::templates::annotate(&files_dir, &mut app_keys);
         (admin::hosted_apps(&files_dir, 100).unwrap_or_default(), app_keys)
     })
     .await
     .unwrap_or_default();
+    app.renew_errors.annotate(&mut keys);
     let origin = crate::browser::reader_origin(entry);
     let now = now_ms();
     let cache = app.poller.cache(&entry.id);
@@ -1720,6 +1721,7 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
         .await
         .unwrap_or_default();
     }
+    app.renew_errors.annotate(&mut app_keys);
     let operator = crate::moderation::operator_id(&dir);
     answer["net"] = json!({
         "id": view.net.as_str(),

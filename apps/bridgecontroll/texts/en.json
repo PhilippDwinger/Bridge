@@ -37,6 +37,7 @@
   "app.not_login_link": "not a login link of this app",
   "app.public": "Public",
   "app.public_hint": "Through the public address – with Bridge Login",
+  "app.renew_error": "Automatic renewal did not work: {error} BridgeControll tries again every 6 hours.",
   "app.running_already": "BridgeControll is running already for {dir}",
   "app.this_app": "this app",
   "app.view": "View",
