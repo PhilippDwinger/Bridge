@@ -144,8 +144,16 @@ async fn only_built_in_files_and_bounded_bodies() -> TestResult {
     }
     // Bodies: at most 64 KiB, also when the length lies.
     let big = "x".repeat(70 * 1024);
-    let answer = app.post("/api/join/check", &json!({"link": big})).await?;
-    assert_eq!(answer.0, 413);
+    let mut status = 0;
+    for _ in 0..3 {
+        // The 413 comes before the body is read; under load a client still sending can see the connection closed
+        // first (Windows) - then once more. Any other answer ends the loop and fails.
+        if let Ok((code, _)) = app.post("/api/join/check", &json!({"link": big})).await {
+            status = code;
+            break;
+        }
+    }
+    assert_eq!(status, 413);
     let lying = format!(
         "POST /api/join/check HTTP/1.1\r\nHost: {host}\r\nCookie: {}\r\nOrigin: {}\r\nContent-Type: application/json\r\n\
          Content-Length: 99999999\r\nConnection: close\r\n\r\n{{}}",
