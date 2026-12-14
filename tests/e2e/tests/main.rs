@@ -41,6 +41,7 @@ mod phase8_remember;
 mod phase9_consent;
 mod phase9_records;
 mod sdk_vectors;
+mod workflows;
 
 /// A file in `tests/` that is not listed above would never be compiled or run - this test names it.
 #[test]
