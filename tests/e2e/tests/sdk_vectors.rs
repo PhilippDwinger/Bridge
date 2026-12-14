@@ -1,6 +1,6 @@
 //! Test vectors for the SDKs in other languages (docs/10 §2.2, ADR 0021): made by the Rust core, **deterministic**
 //! (fixed secrets, a fixed random source), compared with `sdk/vectors/vectors.json`. Any change of a format shows up
-//! here first. `BRIDGE_WRITE_VECTORS=1 cargo test -p bridge-tests --test e2e sdk_vectors::` writes the file anew.
+//! here first. `BRIDGE_WRITE_VECTORS=1 cargo test -p bridge-tests --test e2e sdk_vectors` writes the file anew.
 
 use std::collections::BTreeSet;
 

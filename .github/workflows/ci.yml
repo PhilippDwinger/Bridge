@@ -107,7 +107,7 @@ jobs:
           toolchain: 1.97.0
       - uses: Swatinem/rust-cache@v2
       - name: Vectors are up to date
-        run: cargo test -p bridge-tests --test e2e sdk_vectors::
+        run: cargo test -p bridge-tests --test e2e sdk_vectors
       - name: Build sdk-fixture
         run: cargo build -p bridge-tests --bin sdk-fixture
       - uses: actions/setup-python@v6
