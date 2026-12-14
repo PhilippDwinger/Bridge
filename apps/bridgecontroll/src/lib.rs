@@ -29,6 +29,7 @@ pub mod logfile;
 pub mod moderation;
 pub mod ops;
 pub mod plugins;
+pub mod powershell;
 pub mod public;
 pub mod qr;
 pub mod sites;

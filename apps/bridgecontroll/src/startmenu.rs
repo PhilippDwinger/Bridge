@@ -5,7 +5,8 @@
 //!   Programs`) to this program, with the Bridge 4 icon (`bridgecontroll4.ico`, written into the app folder). Made
 //!   with the shell's own `WScript.Shell` object through PowerShell (like the Bridge 3 build script) - no extra crate,
 //!   no registry. The script is passed as `-EncodedCommand` (UTF-16LE, Base64): no quoting of the command line; paths
-//!   go into single-quoted PowerShell strings (`'` doubled), control characters are refused.
+//!   go into single-quoted PowerShell strings ([`crate::powershell::quote`]: every kind of single quote doubled),
+//!   control characters are refused.
 //! - **"Übernehmen"** (the button) also renames a desktop shortcut `BridgeControll.lnk` that points to another program
 //!   (Bridge 3's `BUILD_EXE.bat` made one) to `BridgeControll 3.lnk` - it keeps working, the search finds both apart.
 //!   Never without the button, never if `BridgeControll 3.lnk` exists already.
@@ -17,8 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use base64::Engine as _;
-
+use crate::powershell::{self, encoded};
 use crate::texts;
 
 /// Name of the entry (what the search finds).
@@ -71,13 +71,14 @@ pub fn exists(dir: &Path) -> bool {
     entry_path(dir).is_file() && standard_path(dir).is_file()
 }
 
-/// A path as a single-quoted PowerShell string (`'` doubled); control characters are refused.
+/// A path as a single-quoted PowerShell string ([`powershell::quote`]); control characters are refused.
 pub fn ps_quote(path: &Path) -> Result<String, String> {
     let text = path.to_str().ok_or(texts::t("startmenu.path_text"))?;
-    if text.is_empty() || text.chars().any(char::is_control) || !path.is_absolute() {
-        return Err(texts::fill("startmenu.bad_path", &[("path", &format!("{:?}", text))]));
+    let bad = || texts::fill("startmenu.bad_path", &[("path", &format!("{:?}", text))]);
+    if text.is_empty() || !path.is_absolute() {
+        return Err(bad());
     }
-    Ok(format!("'{}'", text.replace('\'', "''")))
+    powershell::quote(text).ok_or_else(bad)
 }
 
 /// The PowerShell script for Windows: the two shortcuts in `menu` to `exe` with `icon` (the second one with
@@ -123,13 +124,6 @@ pub fn windows_script(menu: &Path, exe: &Path, icon: &Path, rename_old: bool) ->
     Ok(script)
 }
 
-/// The script as PowerShell's `-EncodedCommand` (UTF-16LE, Base64).
-#[must_use]
-pub fn encoded(script: &str) -> String {
-    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
 /// The XDG entry for Linux desktops (`standard`: the entry "BridgeControll (standard design)").
 pub fn xdg_entry(exe: &Path, icon: &Path, standard: bool) -> Result<String, String> {
     let text = |path: &Path| {
@@ -165,7 +159,7 @@ pub fn set(menu: &Path, app_dir: &Path, exe: &Path, rename_old: bool) -> Result<
         let icon = app_dir.join(ICON_FILE_WINDOWS);
         std::fs::write(&icon, ICON_ICO).map_err(|e| format!("{}: {e}", icon.display()))?;
         let script = windows_script(menu, exe, &icon, rename_old)?;
-        let output = powershell(&encoded(&script))?;
+        let output = run_script(&encoded(&script))?;
         Ok(Done { entry: entry_path(menu), renamed_old: output.lines().any(|line| line.trim() == "renamed") })
     } else {
         let icon = app_dir.join(ICON_FILE_XDG);
@@ -179,18 +173,9 @@ pub fn set(menu: &Path, app_dir: &Path, exe: &Path, rename_old: bool) -> Result<
 }
 
 /// Runs PowerShell with an encoded script (no window); its standard output, or the error it printed.
-fn powershell(encoded: &str) -> Result<String, String> {
-    let mut command = std::process::Command::new("powershell.exe");
-    command
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded])
-        .stdin(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    let output = command.output().map_err(|e| texts::fill("startmenu.no_powershell", &[("error", &e.to_string())]))?;
+fn run_script(encoded: &str) -> Result<String, String> {
+    let output =
+        powershell::run(encoded).map_err(|e| texts::fill("startmenu.no_powershell", &[("error", &e.to_string())]))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
@@ -213,6 +198,9 @@ mod tests {
     #[test]
     fn powershell_strings_cannot_break_out() -> Result<(), String> {
         assert_eq!(ps_quote(&abs("Users/O'Neil/x.exe"))?.matches("''").count(), 1);
+        // ATTACK: a typographic single quote ends a PowerShell string too - doubled as well.
+        let smart = ps_quote(&abs("Users/x\u{2019}; Write-Output INJECTED; \u{2019}/x.exe"))?;
+        assert_eq!(smart.matches("\u{2019}\u{2019}").count(), 2, "{smart}");
         assert!(ps_quote(&abs("a\nb")).is_err(), "control characters");
         assert!(ps_quote(Path::new("relativ.exe")).is_err());
         let script = windows_script(&abs("menu"), &abs("Bridge Test/O'Neil/bridgecontroll.exe"), &abs("i.ico"), true)?;
@@ -231,12 +219,6 @@ mod tests {
         );
         assert_eq!(script.matches("Arguments").count(), 1, "the normal entry has no arguments");
         Ok(())
-    }
-
-    #[test]
-    fn encoded_is_utf16_base64() {
-        let decoded = base64::engine::general_purpose::STANDARD.decode(encoded("ü'x")).unwrap_or_default();
-        assert_eq!(decoded, vec![0xFC, 0, b'\'', 0, b'x', 0]);
     }
 
     // XDG entries exist on Linux only (a Windows path has `\`, which the entry refuses on purpose).
