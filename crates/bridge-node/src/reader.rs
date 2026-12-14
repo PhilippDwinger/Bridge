@@ -18,6 +18,13 @@
 //! - **Memory**: parts and hash lists in an LRU in RAM (default 64 MiB, at most 4,096 entries), separate from the
 //!   host's quotas, never pinned, empty after a restart; at most 256 versions.
 //! - Every request checks the version again against the current network state (ban, label, expiry).
+//! - **Server code** (docs/08 §8 point 6, Teil 47 Ziel 2c): `POST /app/<id>/api/<route>` of an app with server code
+//!   goes on to a host of the current version - the same callers, the same checks as for files, a route of plain
+//!   path characters only (never another endpoint of the host), the body at most 64 KiB, at most
+//!   [`MAX_API_CALLS`] at once. The host that answered last is asked first (what was just written is read there); the
+//!   next host only while none could be reached - a call that may have arrived is never sent twice. The answer keeps
+//!   status, checked type and body, with the app's sandbox headers; its content is the host's word, as when the
+//!   browser asks the host itself.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
@@ -116,6 +123,10 @@ const ENOUGH_ANSWERS: usize = 2;
 const MAX_WEB_HOSTS: usize = 4_096;
 /// Longest wait for a slow browser per streamed part.
 const STREAM_PART_TIMEOUT: Duration = Duration::from_secs(30);
+/// Most calls of server code the reader passes on at the same time.
+const MAX_API_CALLS: usize = 16;
+/// Most hosts tried for one call of server code (the next only while none could be reached).
+const MAX_API_HOSTS: usize = 4;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {
@@ -181,12 +192,15 @@ struct Memory {
     versions: BTreeMap<Id, Known>,
     misses: BTreeMap<Id, i64>,
     lru: Lru,
+    /// Per app: the host that answered the last call of its server code (at most [`MAX_VERSIONS`]).
+    api_hosts: BTreeMap<Id, Id>,
 }
 
 /// The reader of one node.
 pub(crate) struct Reader {
     config: ReaderConfig,
     memory: Mutex<Memory>,
+    api_calls: Arc<tokio::sync::Semaphore>,
 }
 
 impl Reader {
@@ -197,7 +211,8 @@ impl Reader {
 
     pub(crate) fn new(config: ReaderConfig) -> Self {
         let lru = Lru { entries: HashMap::new(), order: BTreeMap::new(), bytes: 0, stamp: 0, cap: config.cache_bytes };
-        Self { config, memory: Mutex::new(Memory { versions: BTreeMap::new(), misses: BTreeMap::new(), lru }) }
+        let memory = Memory { versions: BTreeMap::new(), misses: BTreeMap::new(), lru, api_hosts: BTreeMap::new() };
+        Self { config, memory: Mutex::new(memory), api_calls: Arc::new(tokio::sync::Semaphore::new(MAX_API_CALLS)) }
     }
 
     fn cached(&self, key: &Key) -> Option<Cached> {
@@ -447,6 +462,61 @@ impl Node {
             .with_header("etag", format!("\"{}\"", id.to_text())))
     }
 
+    /// `POST /app/<app-id>/api/<route>` for an app this node does not host: passed on to a host (see module docs).
+    pub(crate) async fn reader_api(&self, request: &Request, app: &Id, route: &str, now: i64) -> NodeResult<Response> {
+        if !self.reader_allows(request) || check_path(route).is_err() {
+            return Err(NodeError::not_found());
+        }
+        let (version, hosts) = self.reader_version(app, now).await.map_err(|_| NodeError::not_found())?;
+        if !self.public_visible(request, &version.manifest.owner, now) || version.manifest.server.is_none() {
+            return Err(NodeError::not_found());
+        }
+        if request.body.len() > crate::appserver::MAX_API_BODY {
+            return Err(NodeError::new(413, "TOO_LARGE", "request too large"));
+        }
+        let _slot = Arc::clone(&self.inner.reader.api_calls).try_acquire_owned().map_err(|_| NodeError {
+            retry_after: Some(1),
+            ..NodeError::new(429, "RATE_LIMITED", "too many calls at once")
+        })?;
+        let me = self.inner.identity.id().clone();
+        let last = lock(&self.inner.reader.memory).api_hosts.get(app).cloned();
+        let mut order: Vec<_> = hosts.into_iter().filter(|(host, card)| host != &me && card.is_some()).collect();
+        // The last host first, then an order fixed per app (calls of one app keep going to the same host).
+        order.sort_by_key(|(host, _)| {
+            (Some(host) != last.as_ref(), sha256_parts(&[app.as_str().as_bytes(), host.as_str().as_bytes()]))
+        });
+        let path = format!("/app/{app}/api/{route}");
+        for (host, card) in order.into_iter().take(MAX_API_HOSTS) {
+            let Some(card) = card else { continue };
+            for endpoint in self.endpoints_of(&host, card.tls().copied(), card.urls()) {
+                let sent = self.peer_app_call(&endpoint, &path, request.login.as_deref(), request.body.to_vec()).await;
+                match sent {
+                    Ok(answer) => {
+                        self.remember_api_host(app, &host);
+                        return forwarded(answer);
+                    }
+                    Err(bridge_transport::TransportError::Unreachable(error)) => {
+                        tracing::debug!(%app, %host, %endpoint, %error, "reader: host not reached for server code");
+                    }
+                    Err(error) => {
+                        // It may have arrived: never a second time (an entry would be written twice).
+                        tracing::warn!(%app, %host, %error, "reader: no answer to a call of server code");
+                        return Err(NodeError::unavailable());
+                    }
+                }
+            }
+        }
+        Err(NodeError::unavailable())
+    }
+
+    fn remember_api_host(&self, app: &Id, host: &Id) {
+        let mut memory = lock(&self.inner.reader.memory);
+        if !memory.api_hosts.contains_key(app) && memory.api_hosts.len() >= MAX_VERSIONS {
+            memory.api_hosts.clear();
+        }
+        memory.api_hosts.insert(app.clone(), host.clone());
+    }
+
     /// The verified hash list of a blob (memory, else from the sources).
     async fn reader_list(&self, id: &BlobId, size: u64, sources: &[Vec<Endpoint>]) -> NodeResult<Arc<HashList>> {
         let key = Key::List(*id);
@@ -519,6 +589,24 @@ impl Node {
         }
         self.reader_known(app, now)
     }
+}
+
+/// The answer of a host to a call of server code, as the reader passes it on: status 200-599 (else `502`), a type of
+/// at most 100 printable characters (else `application/octet-stream`), the body - nothing else of the host's headers.
+fn forwarded(answer: bridge_transport::AppAnswer) -> NodeResult<Response> {
+    if !(200..=599).contains(&answer.status) {
+        return Err(NodeError::new(502, "BAD_GATEWAY", "the host answered nonsense"));
+    }
+    let kind = answer
+        .content_type
+        .filter(|kind| kind.len() <= 100 && kind.bytes().all(|b| b.is_ascii_graphic() || b == b' '))
+        .unwrap_or_else(|| "application/octet-stream".to_owned());
+    let mut response = Response::ok(answer.body).with_header("content-type", kind);
+    response.status = answer.status;
+    if answer.status == 429 {
+        response.retry_after = Some(1);
+    }
+    Ok(response)
 }
 
 /// The loopback listener of a node for its own browser ([`crate::NodeConfig::reader_listen`]): the reader (`GET
@@ -598,6 +686,37 @@ mod tests {
         assert!(local_reader_path(Method::Post, "/v4/names/search"));
         assert!(!local_reader_path(Method::Post, "/v4/names/submit"), "nothing that writes");
         assert!(!local_reader_path(Method::Post, "/v4/send") && !local_reader_path(Method::Get, "/v4/info"));
+    }
+
+    /// A lying host (Teil 47, 2c): only status, a checked type and the body go on - never its headers, never a status
+    /// outside 200-599, never a type that could smuggle another header line.
+    #[test]
+    fn a_hosts_answer_to_server_code_is_cleaned() {
+        let answer = |status: u16, kind: Option<&str>| bridge_transport::AppAnswer {
+            status,
+            content_type: kind.map(str::to_owned),
+            body: b"x".to_vec(),
+        };
+        let kind = |response: &Response| {
+            response.headers.iter().find(|(name, _)| name == "content-type").map(|(_, value)| value.clone())
+        };
+        let fine = forwarded(answer(201, Some("application/json"))).ok();
+        assert_eq!(fine.as_ref().map(|r| (r.status, r.body.clone())), Some((201, b"x".to_vec())));
+        assert_eq!(fine.as_ref().and_then(kind).as_deref(), Some("application/json"));
+        for status in [0, 101, 199, 600, 999] {
+            assert!(forwarded(answer(status, None)).is_err(), "{status}");
+        }
+        let long = "a".repeat(101);
+        for bad in ["text/html\r\nset-cookie: a=b", "text/html\u{7f}", "text/ä", long.as_str()] {
+            let response = forwarded(answer(200, Some(bad))).ok();
+            assert_eq!(response.as_ref().and_then(kind).as_deref(), Some("application/octet-stream"), "{bad:?}");
+        }
+        assert_eq!(
+            forwarded(answer(200, None)).ok().as_ref().and_then(kind).as_deref(),
+            Some("application/octet-stream")
+        );
+        let busy = forwarded(answer(429, None)).ok();
+        assert_eq!(busy.map(|r| (r.status, r.retry_after)), Some((429, Some(1))));
     }
 
     #[test]

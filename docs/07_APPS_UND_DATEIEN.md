@@ -594,9 +594,10 @@ Mitglieds waren nur im Netz zu sehen – kein Mithosten, keine Adresse, nichts �
 - BridgeControll: Anfrage erscheint beim Mitglieds-Knoten, Annehmen → die Website des Owners wird dort ausgeliefert,
   Hosts-Dialog-Status, Austreten.
 
-### 11.7 App-API über den Leser (Schritt 2c – Entwurf)
-- Der Leser reicht `POST /app/<id>/api/…` an einen Host der App weiter, damit Vorlagen mit Einträgen (Gästebuch & Co.)
-  auch im Bridge-Browser und unter „View“ gehen, wenn der eigene Knoten nicht Host ist.
+### 11.7 App-API über den Leser (Schritt 2c, gebaut 14.12.2026)
+- Der Leser reicht `POST /app/<id>/api/…` an einen Host der aktuellen Version weiter, damit Vorlagen mit Einträgen
+  (Gästebuch & Co.) auch im Bridge-Browser, unter „View“ und auf einem Eingang gehen, der die Website nur liest. Regeln,
+  Grenzen und Vertrauen: docs/08 §8 Punkt 6 (ADR 0018 Nachtrag 2).
 
 ### 11.8 Übersicht beim Owner: Websites des Netzes, Namen der Mitglieder (Schritt 2d, gebaut 10.12.2026)
 Paddy (10.12.): im Owner-Dashboard alle Websites sehen, ohne dass die Seite bei vielen voll wird; bei „Members“ stand

@@ -336,8 +336,8 @@ fremdes Konto übernehmen (`bridge-core::login`):
 - Ob Tailscale den Pfad `/bridge4` abschneidet, hängt von der Version ab – das Tor kann beides; Paddys erster Echttest
   zeigt es.
 - ~~Öffentliche Knoten von Mitgliedern~~ und ~~Tor-Neustart bei jeder Änderung~~: gelöst in §13 (Phase 8).
-- App-API (`/app/<id>/api/…`) öffentlich nur, wenn der öffentliche Knoten die App selbst hostet (docs/09 §9 bleibt
-  offen).
+- ~~App-API (`/app/<id>/api/…`) öffentlich nur, wenn der öffentliche Knoten die App selbst hostet~~: gelöst in Teil 47
+  Ziel 2c – ein Eingang, der die App nur liest, reicht die Aufrufe an einen Host weiter (docs/08 §8 Punkt 6).
 
 ## 13. Phase 8, Schritt 2: Eingänge auf PCs von Mitgliedern (gebaut 13.11.2026)
 Damit ein PC außerhalb des LANs dem Netz helfen kann (Speicher, Empfänger, zweiter Login-Knoten), müssen die anderen

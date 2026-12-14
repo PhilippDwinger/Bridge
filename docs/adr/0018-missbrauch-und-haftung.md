@@ -95,3 +95,22 @@
      Tailscale Funnel zu“ (vorher Grenze in docs/08 §11).
   8. **Knoten-Namen ohne Siegel**: Die Antwort nennt `card_verified: false` und warnt `card_unverified` – die Adressen
      sind nur die Angabe des Knotens.
+
+- **Nachtrag 2 (Teil 47 Ziel 2c, 14.12.2026) – Server-Code über den Leser**: Der Leser reicht `POST /app/<id>/api/…`
+  an einen Host der aktuellen Version weiter (docs/08 §8 Punkt 6). Entschieden:
+  1. **Weiterreichen statt selbst rechnen**: Der Leser führt keinen fremden Server-Code aus (er ist kein Host, hat keine
+     Ereignisse, keine Zustimmung zum Hosten, ADR 0038) – er fragt einen Host, den der Owner signiert genannt hat.
+  2. **Kein offener Proxy**: dieselben Aufrufer wie für Dateien, nur Hosts der geprüften Version, nur der Pfad
+     `/app/<id>/api/<route>` mit einer Route aus reinen Pfad-Zeichen (sonst erreichte `..` andere Endpunkte des Hosts),
+     Body ≤ 64 KiB, ≤ 16 gleichzeitig.
+  3. **Nie zweimal**: Zum nächsten Host nur, wenn keine Verbindung zustande kam (der Transport unterscheidet das:
+     `Unreachable`). Ein Aufruf, der angekommen sein kann, wird nicht wiederholt – ein `503` ist besser als ein doppelter
+     Eintrag.
+  4. **Gleicher Host zuerst**: Der Host, der zuletzt geantwortet hat, kommt zuerst dran – so liest man, was man eben
+     geschrieben hat, obwohl Hosts Ereignisse nur je App-Runde austauschen.
+  5. **Antwort gesäubert, Inhalt nicht geprüft**: Status, Typ und Body, nie Kopfzeilen des Hosts, immer die Sandbox der
+     App. Den Inhalt kann niemand prüfen (Server-Code ist nicht deterministisch und nicht signiert) – Vertrauen wie beim
+     direkten Aufruf des Hosts.
+  **Verworfen**: Antworten signieren lassen (beweist nur, wer antwortete, nicht dass es stimmt – bei einem Host, den der
+  Owner ohnehin nennt, kein Gewinn); mehrere Hosts fragen und vergleichen (Server-Code ist nicht deterministisch, und
+  Schreib-Aufrufe liefen mehrfach).

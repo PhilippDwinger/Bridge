@@ -25,7 +25,7 @@ use crate::apps::Version;
 use crate::{Node, NodeError, NodeResult, body_object};
 
 /// Largest request body of the server code.
-const MAX_API_BODY: usize = 64 * 1024;
+pub(crate) const MAX_API_BODY: usize = 64 * 1024;
 /// Largest event.
 pub const MAX_EVENT_BYTES: usize = 4096;
 /// Most events one call appends.

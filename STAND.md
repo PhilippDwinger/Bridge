@@ -1,4 +1,4 @@
-# STAND – was es in Bridge 4 wirklich gibt (aus dem Code, Stand 12.12.2026)
+# STAND – was es in Bridge 4 wirklich gibt (aus dem Code, Stand 14.12.2026)
 
 Diese Datei beschreibt den **Code**, nicht die Pläne. Pläne liegen nur in `Bridge_Claude` (PLAN_TEIL…), STAND.md nur
 hier. Jeder Teil endet mit einem Update dieser Datei (CLAUDE.md).
@@ -40,7 +40,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Apps | Website aus Vorlage (13), Designs, Bearbeiten, Einträge | fertig | bc `templates.rs`, `templates/`, node `records.rs` | bc-t `templates`, e2e `phase9_records`, `smoke.py` | P9/T41 | Vorlagen Fotoalbum, Chat (geplant) |
 | Apps | Apps löschen (`retire`) | fertig | net `retire.rs`, CLI `app delete`, bc `sites.rs` | e2e `phase8_delete`, bc-t `sites` | P8.1 | – |
 | Apps | Server-Code (WASM) + Ereignis-Log je App | fertig | node `appserver.rs`, `bridge-wasm` | e2e `phase5_appserver` (1 Test) | P5 | API nur direkt am Host (Zeile unten) |
-| Apps | App-API über den Leser (Bridge-Browser, „View“) | geplant | – (`node/reader.rs` liefert nur Dateien) | – | T47 Z2c | Gästebuch & Co. gehen dort nur, wenn der eigene Knoten Host ist |
+| Apps | App-API über den Leser (Bridge-Browser, „View“, Eingänge) | fertig | node `reader.rs` (`reader_api`), transport `post_app` | e2e `phase10_reader_api`, U `reader`, transport U | T47 Z2c | Paddy-Test (PLAN_TEIL47, 2c) |
 | Apps | Websites voneinander trennen (Sandbox, Speicher) | fertig | node `apps.rs`, `public.rs`, sdk/javascript | e2e `phase10_sites`, `smoke.py` | T36 | – |
 | Apps | Mithosten: Owner und Mitglieder wählen Hosts, Status je Host im Dialog | fertig | bc `sites.rs` (`app-hosts`, `app-host-states`), `ops.rs` (`member_sites`: `nodes`), node `apps.rs`, `apps/hosting.rs` | bc-t `hosts`, `member_sites`, e2e `phase4_apps`, `phase10_consent` | P8/T47 Z2b-1/2b-2 | Paddy-Test (Status je Host, Hosts beim Mitglied) |
 | Apps | Mithost zeigt Websites, Tor weicht aus, „View“ über laufenden Knoten | fertig | node `public.rs`, gate `route.rs`, `proxy.rs`, bc `public.rs` | bc-t `hosts`, e2e `phase7_public`, gate-Tests | T47 Z1 | Paddy-Nachtest (PLAN_TEIL47) |
@@ -84,7 +84,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 |---|---|---|---|---|---|---|
 | BC | Knoten verwalten (Start/Stop, Watchdog, Log, Einstellungen) | getestet | bc `supervisor.rs`, `ops.rs` | bc-t `control`, `supervision` | P3 | – |
 | BC | Owner-Dashboard (Mitglieder, Siegel, Log-Alarm, „Was kann mein Netz?“) | fertig | bc `ops.rs`, `ui/app.js` | bc-t `control`, `smoke.py` | P3/P7 | Mitglieds-Dashboard: eigene Stufe + „Your websites“ (T47 Z2a), „Hosting requests“ in jedem Dashboard (Z2b-1), Hosts/Adresse/„Public“ für Mitglieds-Websites (Z2b-2); Mitglieder heißen nach Siegel-Karte bzw. „Operator of <Knoten>“, Betreiber-Schlüssel stehen in der Liste (Z2d) |
-| BC | Bridge-Browser | fertig | bc `browser.rs` | bc-t `browser`, `security` | P4 | Login und App-API (s. o.) |
+| BC | Bridge-Browser | fertig | bc `browser.rs` | bc-t `browser`, `security` | P4 | Login (s. o.) |
 | BC | Selbst-Update | halb | bc `update.rs`, bin `release.rs`, `release.yml` | bc-t `update`, bin `tests/release.rs` | P8.4 | **inaktiv**: `RELEASE_KEYS` leer (T48) |
 | BC | Owner-Backup, Netz wiederherstellen | fertig | bc `backup.rs`, bin `backup.rs` | bc-t `backup`, e2e `phase8_backup`, net-t `net_backup` | P8.5 | Knoten anderer PCs halten ein neues Backup erst nach Zustimmung (T47 Z2b-1); „auf n Hosts“ zählt die genannten |
 | BC | Installieren, Startmenü, Autostart | fertig | bc `startmenu.rs`, `autostart.rs` | bc-t `startmenu` | P8 | – |

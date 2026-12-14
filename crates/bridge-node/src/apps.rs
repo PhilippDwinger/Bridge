@@ -1382,10 +1382,12 @@ impl Node {
             return Ok(Response { status: 308, ..Response::ok(Vec::new()) }.with_header("location", format!("{app}/")));
         };
         let Some(version) = self.inner.apps.current(&app) else {
+            // Not hosted here: maybe as reader for the owner's own browser (docs/08 §8) - else 404 as before. Server
+            // code runs at hosts only (docs/09 §13): the reader passes the call on to one.
             if api {
-                return Err(not_found()); // server code runs at hosts only (docs/09 §13)
+                let route = path.strip_prefix("api/").ok_or_else(not_found)?;
+                return self.reader_api(request, &app, route, now).await;
             }
-            // Not hosted here: maybe as reader for the owner's own browser (docs/08 §8) - else 404 as before.
             return self.reader_file(request, &app, path, now).await;
         };
         if self.still_valid(&version, now).is_err() {

@@ -284,6 +284,27 @@ seines Besitzers:
    höchstens 256 App-Versionen.
 5. Jede Anfrage prüft die Version erneut gegen den aktuellen Zustand (Sperre, Kennzeichnung, Ablauf) – ein Not-Aus
    wirkt beim Leser so schnell wie beim Host.
+6. **Server-Code** (Teil 47 Ziel 2c, gebaut 14.12.2026, ADR 0018 Nachtrag 2): `POST /app/<id>/api/<route>` einer App,
+   die der Knoten nicht hostet, reicht der Leser an **einen Host der aktuellen Version** weiter (docs/09 §13 – Server-Code
+   läuft nur bei Hosts). So gehen Gästebuch & Co. auch im Bridge-Browser, unter „View“ und auf einem Eingang, der die
+   Website nur liest.
+   - **Wer**: dieselben Aufrufer und Prüfungen wie bei Dateien (Punkte 1, 2, 5; `public` nur, was Besucher sehen dürfen);
+     die Version muss Server-Code haben (`server`), sonst `404`.
+   - **Nie ein anderer Endpunkt**: `<route>` nur aus `a-z A-Z 0-9 . _ - /`, ohne leere, `.`- oder `..`-Teile, höchstens
+     200 Zeichen (`check_path`, wie Dateipfade) – sonst `404`. Ohne die Prüfung käme `api/../../../v4/…` beim Host an
+     einem ganz anderen Endpunkt an.
+   - **Grenzen**: Body höchstens 64 KiB (wie beim Host, sonst `413`), höchstens 16 Aufrufe gleichzeitig (`429`), Antwort
+     höchstens 2 MiB (Transport), dieselben Zeit- und Raten-Grenzen wie alle Knoten-Aufrufe.
+   - **Welcher Host**: der, der zuletzt geantwortet hat, zuerst (was eben geschrieben wurde, steht dort schon), sonst eine
+     je App feste Reihenfolge; höchstens 4 Hosts. Zum nächsten Host nur, wenn **keine Verbindung** zustande kam – dann
+     wurde nichts gesendet. Nach jedem anderen Fehler (Zeitüberschreitung, Abbruch) `503`: Der Aufruf kann angekommen
+     sein und wird **nie zweimal** gesendet (ein Eintrag stünde sonst doppelt).
+   - **Weiter geht nur**: der Body und das Bridge-Login-App-Zeichen (`X-Bridge-Login`, der Host prüft es wie immer,
+     docs/11 §9.4) – sonst nichts vom Browser (keine Cookies, keine Herkunft). **Zurück geht nur**: Status 200–599
+     (sonst `502`), ein Typ aus höchstens 100 druckbaren Zeichen (sonst `application/octet-stream`) und der Body – mit
+     der Sandbox der App wie jede Antwort unter `/app/`, nie Kopfzeilen des Hosts.
+   - **Vertrauen**: Den Inhalt der Antwort kann der Leser nicht prüfen (Server-Code rechnet, er wird nicht signiert) – er
+     ist das Wort eines Hosts, den der Owner signiert genannt hat, genau wie wenn der Browser den Host selbst fragt.
 
 ## 9. Sperrlisten (`blocklists`, gebaut 12.11.2026)
 - Das Manifest-Feld `blocklists` (0–8 Herausgeber-IDs, §2) sagt, wessen Listen das Netz folgt; der Betreiber setzt es
@@ -416,8 +437,9 @@ Die Oberfläche für §2–§8 (ADR 0017 Nachtrag 2). Alles läuft über die Kno
     einer `https://`-Adresse auf seiner Karte im Log; ein Knoten dieses PCs zuerst, und der nur, wenn seine Websites an
     sind (kein Not-Aus). Nur wenn Besucher die App überhaupt sehen (Netz ohne 18+, Inhaber ab Stufe 2) und nichts sie
     blockiert. Nur `https://` ohne Leer- und Steuerzeichen, höchstens 300 Zeichen; der App wird nichts davon gesagt.
-  - Die Server-Aufrufe der App (`api/…`) gehen weiter an den Leser: Hostet der eigene Knoten die App, laufen sie dort
-    (ohne Login: nur, was ohne Anmeldung geht); sonst antwortet der Leser `404` (App-API über den Leser: noch offen, docs/05 Phase 8 Schritt 6).
+  - Die Server-Aufrufe der App (`api/…`) gehen an den Leser: Hostet der eigene Knoten die App, laufen sie dort, sonst
+    reicht der Leser sie an einen Host weiter (§8 Punkt 6, seit Teil 47 Ziel 2c) – ohne Login nur, was ohne Anmeldung
+    geht.
 - **Schranken**: 18+ öffnet nur in Netzen mit `adult: "allowed"`, mit ausgeschaltetem sicherem Modus und nach dem
   Häkchen „Ich bin volljährig“ (Bridge prüft kein Alter, §2). Im sicheren Modus braucht ein Inhaber unter Stufe 2 ein
   „Trotzdem öffnen“. Namen für Knoten oder Mitglieder öffnen nichts.

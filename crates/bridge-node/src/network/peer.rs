@@ -16,7 +16,7 @@ use std::fmt;
 use bridge_core::encoding::b64_var;
 use bridge_core::json::parse_strict;
 use bridge_core::{Id, SignedRequest};
-use bridge_transport::HttpClient;
+use bridge_transport::{AppAnswer, HttpClient, TransportError};
 use rand_core::OsRng;
 use serde_json::{Map, Value, json};
 
@@ -145,6 +145,28 @@ impl Node {
     pub(crate) async fn peer_post(&self, to: &Endpoint, path: &str, body: Vec<u8>) -> Result<Answer, String> {
         let answer = self.client(to).await?.post(path, None, body).await;
         self.answered(to, answer)
+    }
+
+    /// POST a call of an app's server code to `to` (the reader, docs/08 §8): the raw answer. A client that can not be
+    /// made (a guarded address that is not public …) is [`TransportError::Unreachable`] like a connection that could
+    /// not be made - nothing was sent; such a LAN address is forgotten for that node like in [`Node::answered`].
+    pub(crate) async fn peer_app_call(
+        &self,
+        to: &Endpoint,
+        path: &str,
+        login: Option<&str>,
+        body: Vec<u8>,
+    ) -> Result<AppAnswer, TransportError> {
+        let answer = match self.client(to).await {
+            Ok(client) => client.post_app(path, login, body).await,
+            Err(error) => Err(TransportError::Unreachable(error)),
+        };
+        if let (Err(TransportError::Unreachable(_)), Some(_), Some(node), Some(directory)) =
+            (&answer, to.pin, to.node.as_ref(), self.inner.lan.as_ref())
+        {
+            directory.forget(node, &to.url);
+        }
+        answer
     }
 
     /// Parses an answer; a LAN address that failed (no connection, wrong certificate, nonsense) is forgotten for

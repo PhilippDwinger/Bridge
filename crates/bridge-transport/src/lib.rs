@@ -60,6 +60,9 @@ pub enum TransportError {
     /// Could not connect, timed out, or the connection broke.
     #[error("connection: {0}")]
     Connection(String),
+    /// No connection could be made at all ([`HttpClient::post_app`]): nothing was sent.
+    #[error("unreachable: {0}")]
+    Unreachable(String),
     /// Bad URL or configuration.
     #[error("config: {0}")]
     Config(String),
@@ -827,6 +830,17 @@ pub struct ClientResponse {
     pub body: Vec<u8>,
 }
 
+/// A node's answer to a call of an app's server code ([`HttpClient::post_app`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppAnswer {
+    /// HTTP status.
+    pub status: u16,
+    /// `Content-Type` as the node sent it (at most 200 bytes of text, else none) - not checked here.
+    pub content_type: Option<String>,
+    /// Body.
+    pub body: Vec<u8>,
+}
+
 impl HttpClient {
     /// A client for the node at `base_url` (e.g. `https://pc.tail91b057.ts.net/node1`).
     pub fn new(base_url: &str, timeout: Duration) -> TransportResult<Self> {
@@ -865,9 +879,38 @@ impl HttpClient {
         self.finish(request).await
     }
 
-    async fn finish(&self, request: reqwest::RequestBuilder) -> TransportResult<ClientResponse> {
-        let mut response = request.send().await.map_err(|e| connection_error(&e))?;
+    /// POST `body` to `path` - a call of an app's server code that a reader passes on to a host (docs/08 §8) - with
+    /// the Bridge Login token `login` as `X-Bridge-Login`. [`TransportError::Unreachable`] means no connection was
+    /// made and nothing was sent; after any other error the node may have got the call.
+    pub async fn post_app(&self, path: &str, login: Option<&str>, body: Vec<u8>) -> TransportResult<AppAnswer> {
+        let mut request = self.inner.post(format!("{}{path}", self.base)).body(body);
+        if let Some(token) = login {
+            request = request.header("x-bridge-login", token);
+        }
+        let response = request.send().await.map_err(|error| match connection_error(&error) {
+            TransportError::Connection(text) if error.is_connect() => TransportError::Unreachable(text),
+            other => other,
+        })?;
         let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| value.len() <= 200)
+            .map(str::to_owned);
+        let body = self.read_body(response).await?;
+        Ok(AppAnswer { status, content_type, body })
+    }
+
+    async fn finish(&self, request: reqwest::RequestBuilder) -> TransportResult<ClientResponse> {
+        let response = request.send().await.map_err(|e| connection_error(&e))?;
+        let status = response.status().as_u16();
+        let body = self.read_body(response).await?;
+        Ok(ClientResponse { status, body })
+    }
+
+    /// The body of a response, at most `max_response_bytes`.
+    async fn read_body(&self, mut response: reqwest::Response) -> TransportResult<Vec<u8>> {
         if response.content_length().is_some_and(|length| length > self.max_response_bytes as u64) {
             return Err(TransportError::TooLarge);
         }
@@ -878,7 +921,7 @@ impl HttpClient {
             }
             body.extend_from_slice(&chunk);
         }
-        Ok(ClientResponse { status, body })
+        Ok(body)
     }
 }
 
@@ -914,15 +957,16 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(5)).await;
             }
             let body = format!(
-                r#"{{"path":"{}","peer":"{}","bearer":{},"len":{},"host":"{}","forwarded":{}}}"#,
+                r#"{{"path":"{}","peer":"{}","bearer":{},"len":{},"host":"{}","forwarded":{},"login":{}}}"#,
                 request.path,
                 request.peer,
                 request.bearer.map_or("null".to_owned(), |t| format!("\"{t}\"")),
                 request.body.len(),
                 request.host.unwrap_or_default(),
-                request.forwarded
+                request.forwarded,
+                request.login.map_or("null".to_owned(), |t| format!("\"{t}\"")),
             );
-            Response::ok(body.into_bytes())
+            Response::ok(body.into_bytes()).with_header("content-type", "text/plain; charset=utf-8")
         }
     }
 
@@ -936,6 +980,33 @@ mod tests {
     #[test]
     fn compartment_name_matches_crate() {
         assert_eq!(COMPARTMENT, env!("CARGO_PKG_NAME"));
+    }
+
+    /// A call of an app's server code (the reader passing it to a host): the login token goes along, the answer comes
+    /// with its type. No connection at all is `Unreachable` (nothing sent - another host may be asked); a timeout after
+    /// sending is not (the host may have run the call: never twice).
+    #[tokio::test]
+    async fn app_calls_carry_the_login_and_tell_unreachable_from_maybe_sent() -> TransportResult<()> {
+        let config = ServerConfig { request_timeout: Duration::from_secs(30), ..ServerConfig::default() };
+        let (server, client) = start(config).await?;
+        let answer = client.post_app("/app/x/api/add", Some("token-1"), b"{}".to_vec()).await?;
+        let text = String::from_utf8_lossy(&answer.body).to_string();
+        assert_eq!(answer.status, 200);
+        assert!(text.contains(r#""login":"token-1""#) && text.contains(r#""len":2"#), "{text}");
+        assert_eq!(answer.content_type.as_deref(), Some("text/plain; charset=utf-8"));
+        let none = client.post_app("/app/x/api/me", None, Vec::new()).await?;
+        assert!(String::from_utf8_lossy(&none.body).contains(r#""login":null"#));
+        let slow = HttpClient::new(&format!("http://{}", server.local_addr()), Duration::from_millis(300))?;
+        let timed_out = slow.post_app("/slow", None, Vec::new()).await;
+        assert!(matches!(timed_out, Err(TransportError::Connection(_))), "{timed_out:?}");
+        server.shutdown().await;
+        let closed = TcpListener::bind("127.0.0.1:0").await.map_err(|e| TransportError::Config(e.to_string()))?;
+        let port = closed.local_addr().map_err(|e| TransportError::Config(e.to_string()))?.port();
+        drop(closed);
+        let nobody = HttpClient::new(&format!("http://127.0.0.1:{port}"), Duration::from_secs(5))?;
+        let refused = nobody.post_app("/app/x/api/add", None, Vec::new()).await;
+        assert!(matches!(refused, Err(TransportError::Unreachable(_))), "{refused:?}");
+        Ok(())
     }
 
     /// A client drops idle connections before a node closes them - never a write into a closed connection.

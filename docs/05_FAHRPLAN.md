@@ -355,7 +355,8 @@ Grove-Tools).
      Netze: 1).
    - **2b**: Mithost-Anfragen mit Zustimmung, Mithosts und Adressen für Mitglieder (docs/07 §11.6, ADR 0038) –
      **2b-1** (Zustimmung, Anfragen, Status je Host) und **2b-2** (Hosts, Adresse, „Public“ für Mitglieder) gebaut.
-   - **2c**: App-API über den Leser – Gästebuch & Co. auch dort, wo der eigene Knoten kein Host ist (docs/07 §11.7).
+   - **2c (gebaut)**: App-API über den Leser – Gästebuch & Co. auch dort, wo der eigene Knoten kein Host ist (docs/07
+     §11.7, docs/08 §8 Punkt 6).
    - **2d (gebaut)**: Owner-Übersicht aller Websites mit Adresse, Namen der Mitglieder (docs/07 §11.8).
    - **2e (gebaut)**: Login auf der Website selbst – das Login-Fenster des Anmelde-Knotens gibt der Hülle am Host einen
      Website-Schlüssel, kein Sprung mehr zum Anmelde-Knoten (docs/11 §23, ADR 0039).
