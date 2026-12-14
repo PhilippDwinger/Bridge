@@ -7,6 +7,7 @@ rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
 authors.workspace = true
+autotests = false
 
 [[bin]]
 name = "bridgecontroll"
@@ -41,3 +42,8 @@ fs4.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 reqwest.workspace = true
+
+# One test program for all files in tests/ (tests/main.rs): linked once, the tests run side by side.
+[[test]]
+name = "app"
+path = "tests/main.rs"

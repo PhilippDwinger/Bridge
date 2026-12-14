@@ -4,7 +4,7 @@
 //! `master_plus_sealed_cosigner_manifest_is_missed`, plus a property test against replay), rules that can never be
 //! met and the rescue by the net key (finding 3), and the card of the newest seal (finding 4).
 
-mod common;
+use crate::common;
 
 use bridge_core::{Identity, KeyCard, Role, Statement};
 use bridge_net::state::MAX_AHEAD_CHECKS;

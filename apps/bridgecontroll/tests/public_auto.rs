@@ -8,7 +8,7 @@
 //! - Tailscale not signed in / not installed / Funnel not allowed / every port private → the network or node is
 //!   made anyway (LAN only) with a message that says what to do; an address under "Advanced" wins.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

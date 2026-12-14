@@ -2,7 +2,7 @@
 //! `Origin` + JSON for every change (CSRF), no CORS, security headers, bounded bodies, only built-in files, the
 //! launch key of a second start, and the admin API refusing what would break the network.
 
-mod common;
+use crate::common;
 
 use bridgecontroll::Want;
 use common::{TestResult, raw, start, status_of};

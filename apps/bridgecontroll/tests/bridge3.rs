@@ -4,7 +4,7 @@
 //! gate under `/bridge4/<netz>/bridge3/<id>/` → stop, log, delete. And the refusals: no Bridge 3 folder, a member's
 //! node, reserved IDs, short passwords.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::Command;
@@ -89,6 +89,7 @@ async fn bridge3_servers_in_a_network() -> TestResult {
         eprintln!("no Python on this machine - test skipped");
         return Ok(());
     };
+    let _turn = common::PUBLIC_NODES.lock().await;
     let code = tempfile::tempdir().map_err(|e| e.to_string())?;
     fake_bridge(code.path())?;
     let fake = Arc::new(FakeTailscale { host: Some("pc.tail1234.ts.net".into()), ..FakeTailscale::default() });

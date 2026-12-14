@@ -10,7 +10,7 @@
 //! Step 2b-2: the member gives its website an address (the owner sees it under "Names") and chooses the owner node as
 //! a host - the owner's PC is asked and, after "Accept", lists the website under "Websites".
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

@@ -17,8 +17,9 @@ use tokio::net::TcpListener;
 
 use crate::now_ms;
 
-/// Longest wait for anything in the network to happen (tests normally take well under a second per step).
-pub const PATIENCE: Duration = Duration::from_secs(20);
+/// Longest wait for anything in the network to happen (tests normally take well under a second per step; all tests
+/// of a crate run side by side in one program, so a busy machine may need much longer - a passing test never waits).
+pub const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Waits until `check` holds (polled every 25 ms), at most `PATIENCE`.
 pub async fn wait_for(what: &str, mut check: impl FnMut() -> bool) -> Result<(), String> {

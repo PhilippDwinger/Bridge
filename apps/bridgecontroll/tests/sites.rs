@@ -3,7 +3,7 @@
 //! with `web`, serves the site, the address resolves in the Bridge-Browser → a new version → and the refusals: keys in
 //! the folder, BridgeControll's own folder, bad names, a wrong form, a member node that hosts no websites yet.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

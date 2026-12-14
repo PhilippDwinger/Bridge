@@ -3,7 +3,7 @@
 //! shows its level (from its own log and from the owner's) → a client joins and is banned → the seal is revoked →
 //! the node is deleted (its folder moves to `backup/`).
 
-mod common;
+use crate::common;
 
 use bridge_core::Identity;
 use bridge_sdk::Client;

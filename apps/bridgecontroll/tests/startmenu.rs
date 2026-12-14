@@ -1,7 +1,7 @@
 //! The start menu entry "BridgeControll" (Paddy, 12.11.2026): made at the first start if there is none, renewed with
 //! the button (`POST /api/startmenu`), never without a place set (tests and `Options::new` touch nothing).
 
-mod common;
+use crate::common;
 
 use common::{TestResult, start, start_with, wait_for};
 use serde_json::json;

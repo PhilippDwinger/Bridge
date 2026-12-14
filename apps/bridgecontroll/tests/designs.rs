@@ -1,7 +1,7 @@
 //! Design packages (docs/14, ADR 0035), stage 2: the built-in packages, switching with "Keep this design?", the
 //! ways back to Standard (hotkey route, start menu launch), motion, the served CSS - and the attacks on them.
 
-mod common;
+use crate::common;
 
 use common::{TestResult, raw, start, status_of};
 use serde_json::{Value, json};

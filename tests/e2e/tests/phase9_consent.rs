@@ -2,7 +2,7 @@
 //! signed by a passkey of the account that every holder checks itself and that holds on every device of the account;
 //! `revoke` holds at once. One user ID per website.
 
-mod login_common;
+use crate::login_common;
 
 use bridge_core::encoding::b64;
 use bridge_core::login::app_user;

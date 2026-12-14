@@ -7,6 +7,7 @@ rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
 authors.workspace = true
+autotests = false
 publish = false
 
 [lints]
@@ -36,3 +37,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 bridge-node-cli.workspace = true
 bridge-core = { workspace = true, features = ["test-vectors"] }
+
+# One test program for all files in tests/ (tests/main.rs): linked once, the tests run side by side.
+[[test]]
+name = "e2e"
+path = "tests/main.rs"

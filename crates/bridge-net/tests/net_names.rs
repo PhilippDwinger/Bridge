@@ -2,7 +2,7 @@
 //! reserved names, quotas by level, signers and cards, bans, 18+ policy and labels, search ranking, revocation and
 //! replay determinism.
 
-mod common;
+use crate::common;
 
 use bridge_core::{Id, Identity, Role, Statement};
 use bridge_net::names::skeleton;

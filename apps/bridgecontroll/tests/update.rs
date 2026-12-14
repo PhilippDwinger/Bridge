@@ -3,7 +3,7 @@
 //! nothing; a good one is loaded, checked and handed to the program. As real processes (Linux): the program replaces
 //! itself and the new version runs - a new version that does not start is replaced by the old one again.
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

@@ -1,7 +1,7 @@
 //! Review 9 (phase 4): names can not use up the log, old name statements never come back, labels follow the owner of
 //! a name and 18+ from any side wins, the app key may revoke its name, reserved words in tags and descriptions.
 
-mod common;
+use crate::common;
 
 use bridge_core::{Identity, Role, Statement};
 use bridge_net::{

@@ -2,7 +2,7 @@
 //! banned, at least `apps.min_level`, app ID not banned; hosts count only with a `web` seal (level ≥ 1). App
 //! statements never go into the log.
 
-mod common;
+use crate::common;
 
 use bridge_core::{AppFile, AppManifest, FileType, HashList, Identity, Role, Statement};
 use bridge_net::{

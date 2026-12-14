@@ -3,7 +3,7 @@
 //! bisher"); a copy on a storage node turns the light green; a second login node is refused in German (also below
 //! level 3); the switch moves the role and leaves the old node a copy.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -39,6 +39,7 @@ fn has(standing: &Value, service: &str) -> bool {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_login_node_set_refused_twice_and_switched() -> TestResult {
+    let _turn = common::PUBLIC_NODES.lock().await;
     let fake = Arc::new(FakeTailscale { host: Some("pc.tail1234.ts.net".into()), ..FakeTailscale::default() });
     let shared = Arc::clone(&fake);
     let app = start_with(move |options| {

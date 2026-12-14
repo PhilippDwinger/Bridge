@@ -9,7 +9,7 @@ use bridge_tests::apps::{AppNet, get, header, served};
 use rand_core::OsRng;
 use serde_json::{Value, json};
 
-mod login_common;
+use crate::login_common;
 
 use login_common::{Passkey, code, e, login_node, name_app};
 

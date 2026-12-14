@@ -5,7 +5,7 @@
 //! ended key, consent revoked, recovery, a co-host that may no longer show its websites, a node that is not the login
 //! node.
 
-mod login_common;
+use crate::login_common;
 
 use bridge_core::encoding::b64;
 use bridge_core::login::{AppToken, app_user, token_statement};

@@ -2,7 +2,7 @@
 //! log rules across a manifest change, evicting members by replacement, revoked start gateways coming back, and
 //! filling the ban table. Adapted from the reviewer's scratch tests.
 
-mod common;
+use crate::common;
 
 use bridge_core::{Id, Identity, Role, Statement};
 use bridge_net::state::{MAX_BANS, MAX_BANS_PER_ADMIN_PER_DAY};

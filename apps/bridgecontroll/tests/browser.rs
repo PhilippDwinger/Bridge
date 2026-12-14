@@ -4,7 +4,7 @@
 //! from this PC reaches the owner's dashboard → done → the quick actions (ban the app, revoke a name, label 18+) take
 //! effect in the network.
 
-mod common;
+use crate::common;
 
 use std::future::Future;
 use std::time::Duration;

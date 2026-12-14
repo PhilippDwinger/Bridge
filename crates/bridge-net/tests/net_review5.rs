@@ -10,7 +10,7 @@
 //! - finding 4 (`single_seals_admin_rolls_back_card_via_level_1`): the newest card wins, not the newest seal;
 //! - finding 5 (`known_admin_raised_ahead_is_refused`): a known signer without `rules` is unknown, not invalid.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

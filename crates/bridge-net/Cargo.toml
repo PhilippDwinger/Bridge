@@ -7,6 +7,7 @@ rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
 authors.workspace = true
+autotests = false
 
 [lints]
 workspace = true
@@ -20,3 +21,8 @@ thiserror.workspace = true
 
 [dev-dependencies]
 rand_core.workspace = true
+
+# One test program for all files in tests/ (tests/main.rs): linked once, the tests run side by side.
+[[test]]
+name = "net"
+path = "tests/main.rs"

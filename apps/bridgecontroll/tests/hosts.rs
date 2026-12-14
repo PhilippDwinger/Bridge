@@ -5,7 +5,7 @@
 //! Teil 47: the website stays up while one host runs - the owner node off, every way of opening it (the public link
 //! through the gate, "View", the Bridge-Browser, the co-host's own public address).
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

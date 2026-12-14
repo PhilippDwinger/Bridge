@@ -2,7 +2,7 @@
 //! second app (a new PC): refused with wrong words or while the old owner node runs; after it stopped, the owner node
 //! comes back from the backup on the member's node and runs as the network's owner node again.
 
-mod common;
+use crate::common;
 
 use common::{TestApp, TestResult, start, wait_for};
 use serde_json::{Value, json};

@@ -8,7 +8,7 @@
 //! - finding 6 (`a_card_from_the_future_does_not_win_for_good`): seals with a card more than 5 minutes younger than
 //!   the seal are skipped, and the newest card is decided by `min(card iat, seal iat)`.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

@@ -1,7 +1,7 @@
 //! The watchdog of the node processes (ADR 0017): a node that crashes is started again with backoff, one that
 //! crashes too often is given up, a stop is clean (standard input closed → the node shuts down itself).
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

@@ -1,7 +1,7 @@
 //! The owner backup in the log (docs/12 §10): a `backup` entry names the app that holds it - signed by the net key or
 //! an admin with `rules`, at most a year, the newest counts, revocable by those who could sign it.
 
-mod common;
+use crate::common;
 
 use bridge_net::{Backup, NetError, NetResult, Revoke, RevokeTarget, Right};
 use common::{DAY, MIN, Net, T0, identity};

@@ -3,7 +3,7 @@
 //! with its public address) → start page, frame, app and protocol through the gate → Not-Aus → not public any more
 //! (Funnel off, gate stopped). And the refusals: Tailscale not signed in, Funnel not allowed.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

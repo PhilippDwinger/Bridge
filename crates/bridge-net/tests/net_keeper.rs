@@ -2,7 +2,7 @@
 //! member with the level of its best node, at most 2 - one step only, one keeper per node, bounded, not in closed
 //! networks; bans and revocations of node or keeper end it.
 
-mod common;
+use crate::common;
 
 use bridge_core::{AppFile, AppManifest, FileType, HashList, Identity, Role, Statement};
 use bridge_net::keeper::{KEEPER_ENTRIES_PER_DAY, MAX_KEEPER_LIFETIME_MS, MAX_NODES_PER_KEEPER};

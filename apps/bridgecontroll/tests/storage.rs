@@ -2,7 +2,7 @@
 //! disk, folder), a new amount (the node starts again with `--storage-gib` and offers exactly that), the bounds (at
 //! least 2 GiB, at most the free disk), the owner node sealed as storage node, and the refusals for a member's node.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

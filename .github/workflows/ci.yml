@@ -1,10 +1,28 @@
 name: CI
 
+# Commits that change only documentation build and test nothing (no file below is read by code or tests).
 on:
   push:
     branches: [bridge-4]
+    paths-ignore:
+      - "docs/**"
+      - "STAND.md"
+      - "CLAUDE.md"
+      - "README.md"
+      - "NUTZUNGSREGELN.md"
   pull_request:
     branches: [bridge-4]
+    paths-ignore:
+      - "docs/**"
+      - "STAND.md"
+      - "CLAUDE.md"
+      - "README.md"
+      - "NUTZUNGSREGELN.md"
+
+# A newer push to the same branch cancels the run of the older one (its commit is part of the newer).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -19,16 +37,17 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v5
-      # Pinned (not "stable"): CI checks with exactly the Rust Claude builds and tests with - a new Rust brings new
-      # clippy lints and must not turn a finished commit red overnight. Raise it on purpose, together with the code.
+      # Pinned (not "stable"), the same as rust-toolchain.toml: a new Rust brings new clippy lints and must not turn a
+      # finished commit red overnight. Raise it on purpose, together with the code.
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.97.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      # Programs first, so the artifacts exist even when fmt, clippy or a test fails (Paddy can test meanwhile).
-      - name: Build node program (release)
-        run: cargo build --release -p bridge-node-bin
+      # Programs first, so the artifacts exist even when fmt, clippy or a test fails (Paddy can test meanwhile). Both
+      # in one build (they share most crates); BridgeControll v2 (ADR 0017) is one program for the app and its nodes.
+      - name: Build node program and BridgeControll v2 (release)
+        run: cargo build --release -p bridge-node-bin -p bridgecontroll
       - uses: actions/upload-artifact@v6
         with:
           name: bridge-node-${{ matrix.os }}
@@ -36,9 +55,6 @@ jobs:
             target/release/bridge-node
             target/release/bridge-node.exe
           if-no-files-found: ignore
-      # BridgeControll v2 (ADR 0017): one program for the app and its node processes.
-      - name: Build BridgeControll v2 (release)
-        run: cargo build --release -p bridgecontroll
       - uses: actions/upload-artifact@v6
         with:
           name: bridgecontroll-${{ matrix.os }}
@@ -91,7 +107,7 @@ jobs:
           toolchain: 1.97.0
       - uses: Swatinem/rust-cache@v2
       - name: Vectors are up to date
-        run: cargo test -p bridge-tests --test sdk_vectors
+        run: cargo test -p bridge-tests --test e2e sdk_vectors::
       - name: Build sdk-fixture
         run: cargo build -p bridge-tests --bin sdk-fixture
       - uses: actions/setup-python@v6

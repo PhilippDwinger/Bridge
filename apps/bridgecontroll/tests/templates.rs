@@ -3,7 +3,7 @@
 //! entry → "Edit" (new settings, version 2, same app) → "Delete" forgets the settings. And the refusals: bad
 //! settings, unknown templates and designs change nothing in the network.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

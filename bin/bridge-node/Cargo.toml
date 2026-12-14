@@ -7,6 +7,7 @@ rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
 authors.workspace = true
+autotests = false
 
 [lib]
 name = "bridge_node_cli"
@@ -42,3 +43,8 @@ bridge-tests = { path = "../../tests/e2e" }
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
+
+# One test program for all files in tests/ (tests/main.rs): linked once, the tests run side by side.
+[[test]]
+name = "cli"
+path = "tests/main.rs"

@@ -15,7 +15,7 @@ use bridge_tests::now_ms;
 use rand_core::OsRng;
 use serde_json::json;
 
-mod login_common;
+use crate::login_common;
 
 use login_common::{Entrance, Passkey, code, copy_node, e, login_node, name_app};
 

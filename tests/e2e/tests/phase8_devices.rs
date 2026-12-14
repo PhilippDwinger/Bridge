@@ -2,7 +2,7 @@
 //! pairing code, the new device creates its own passkey, both show the same check digits, the old device approves with
 //! its passkey - an `add` entry every storage node checks itself. Removing works the same way (the last device stays).
 
-mod login_common;
+use crate::login_common;
 
 use bridge_core::encoding::b64;
 use bridge_net::JoinMode;

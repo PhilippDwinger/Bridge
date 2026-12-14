@@ -3,7 +3,7 @@
 //! budget, never above level 1, never for itself, never over somebody else's level-1 seal. Normal cases and attacks;
 //! replay always agrees with the state built entry by entry.
 
-mod common;
+use crate::common;
 
 use bridge_core::{Identity, Role, Statement};
 use bridge_net::{

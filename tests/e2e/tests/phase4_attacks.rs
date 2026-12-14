@@ -14,7 +14,7 @@ use bridge_node::NodeConfig;
 use bridge_sdk::{AppDraft, Client, SdkError};
 use bridge_tests::apps::{AppNet, app_folder, get, header, raw_get, served};
 use bridge_tests::{client, code, now_ms, start_node};
-use bridge_transport::HttpClient;
+use bridge_transport::{HttpClient, TransportError};
 use rand_core::OsRng;
 use serde_json::json;
 
@@ -214,8 +214,13 @@ async fn manifests_types_signatures_hosts_and_rollback() -> TestResult {
     assert!(sign(&big, &[&app, &owner_identity]).is_err(), "the builder refuses it");
     let mut value = sign(&good, &[&app, &owner_identity])?.to_value();
     value["body"]["description"] = json!("y".repeat(1_100_000));
-    let (status, _) = post(&http, "/v4/app/publish", session, value.to_string().into_bytes()).await?;
-    assert_eq!(status, 413);
+    // The node answers 413 before it read the whole body and closes the connection. Windows may then drop that answer
+    // and report the reset instead (os error 10053) - refused either way, never taken.
+    match http.post("/v4/app/publish", session, value.to_string().into_bytes()).await {
+        Ok(answer) => assert_eq!(answer.status, 413),
+        Err(TransportError::Connection(_)) => {}
+        Err(other) => return Err(format!("oversized manifest: {other}")),
+    }
 
     // A version for a host that is not listed: refused there; the listed one takes it.
     let only_other = sign(&manifest(1, vec![other.id()])?, &[&app, &owner_identity])?;

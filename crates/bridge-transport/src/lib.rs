@@ -806,6 +806,9 @@ fn to_http(response: Response, permit: Option<StreamPermit>) -> http::Response<H
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 /// Max length of a base URL.
 const MAX_BASE_URL: usize = 512;
+/// How long a client keeps an idle connection: well below the default [`ServerConfig::header_timeout`] (10 s), after
+/// which a node closes a connection that sends no request.
+pub const CLIENT_IDLE: Duration = Duration::from_secs(4);
 
 /// HTTP client for SDKs and node-to-node calls. Only `http://` and `https://` URLs; responses are size-limited.
 #[derive(Clone)]
@@ -835,11 +838,14 @@ impl HttpClient {
         Ok(Self { inner, base, max_response_bytes: MAX_RESPONSE_BYTES })
     }
 
-    /// Settings every client shares: timeouts, no redirects (a node must not send us elsewhere), our user agent.
+    /// Settings every client shares: timeouts, no redirects (a node must not send us elsewhere), our user agent - and
+    /// idle connections dropped after [`CLIENT_IDLE`], before a node closes them ([`ServerConfig::header_timeout`]):
+    /// a connection the server already closed must never be reused (Windows then aborts the request, os error 10053).
     fn builder(timeout: Duration) -> reqwest::ClientBuilder {
         reqwest::Client::builder()
             .timeout(timeout)
             .connect_timeout(Duration::from_secs(10))
+            .pool_idle_timeout(CLIENT_IDLE)
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("bridge4/", env!("CARGO_PKG_VERSION")))
     }
@@ -930,6 +936,24 @@ mod tests {
     #[test]
     fn compartment_name_matches_crate() {
         assert_eq!(COMPARTMENT, env!("CARGO_PKG_NAME"));
+    }
+
+    /// A client drops idle connections before a node closes them - never a write into a closed connection.
+    #[test]
+    fn clients_drop_idle_connections_before_nodes_do() {
+        assert!(CLIENT_IDLE * 2 <= ServerConfig::default().header_timeout);
+    }
+
+    /// A client waits idle longer than the server's header timeout, then asks again: a new connection, an answer.
+    #[tokio::test]
+    async fn a_request_after_the_server_closed_the_idle_connection_still_works() -> TransportResult<()> {
+        let config = ServerConfig { header_timeout: Duration::from_millis(200), ..ServerConfig::default() };
+        let (server, client) = start(config).await?;
+        assert_eq!(client.get("/a").await?.status, 200);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(client.get("/b").await?.status, 200);
+        server.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]

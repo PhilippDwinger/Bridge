@@ -1,7 +1,7 @@
 //! Builds a whole small network the normal way: master key from 24 words, genesis manifest, admins, invite,
 //! members, seals of level 1-3 (level 3 with several admins), heads, cosignatures, witnessed heads.
 
-mod common;
+use crate::common;
 
 use bridge_core::{Mnemonic, Role};
 use bridge_net::statements::DELEGATION_LIFETIME_MS;

@@ -2,7 +2,7 @@
 //! the path of the entrance; `resume` trades it for a session and a new key (the old one is used up); logout, a
 //! recovery (the device is out) and a foreign `Sec-Fetch-Site` end it.
 
-mod login_common;
+use crate::login_common;
 
 use bridge_core::encoding::b64;
 use bridge_net::JoinMode;

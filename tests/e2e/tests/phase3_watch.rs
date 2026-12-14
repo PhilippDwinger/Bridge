@@ -226,10 +226,17 @@ async fn watcher_limits_are_enforced_by_the_log_operator() -> TestResult {
     }
     let seal = node_seal(&members[2], 1, &[Service::Web])?;
     refused(submit_as(&net, &watcher, &signed(&net, &seal, &watcher)?).await?, (429, "QUOTA_EXCEEDED"))?;
-    let state = state(&net).await?;
-    assert_eq!(state.watch_used(watcher.id(), now_ms()), 2);
-    assert_eq!(state.level(members[0].id(), now_ms()), Some(1));
-    assert_eq!(state.level(members[2].id(), now_ms()), Some(0));
+    // Both accepted seals count against the budget. (Not their levels: the cards name an address no probe reaches, so
+    // with these fast rules the watcher revokes the seals again after two seconds - on a busy machine before a check.)
+    let state = eventually("two watcher seals in the log", || async {
+        let state = state(&net).await?;
+        match state.watch_used(watcher.id(), now_ms()) {
+            2 => Ok(state),
+            used => Err(format!("used {used}")),
+        }
+    })
+    .await?;
+    assert_eq!(state.level(members[2].id(), now_ms()), Some(0), "the third seal was refused");
     // Registration only for members, and only at watchers.
     let registered = register_raw(&net, &gateway, &gateway_key).await?;
     refused(registered, (403, "NOT_MEMBER"))?;

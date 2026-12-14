@@ -1,7 +1,7 @@
 //! Attacks on the network state, the log and the heads (docs/06 §3-§6). Every invalid entry must be skipped -
 //! never accepted, never a panic - and honest data must never be taken for evidence.
 
-mod common;
+use crate::common;
 
 use bridge_core::json::canonical;
 use bridge_core::{Identity, Role, Statement};

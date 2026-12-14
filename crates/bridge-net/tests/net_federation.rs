@@ -1,7 +1,7 @@
 //! Federation in the network state (docs/10 §6.1, ADR 0023): only the net key connects networks, not with itself,
 //! at most 32, a newer statement replaces the older, only the net key revokes, replay gives the same state.
 
-mod common;
+use crate::common;
 
 use bridge_net::federation::MAX_FEDERATIONS;
 use bridge_net::{Federation, JoinMode, NetError, NetResult, Revoke, RevokeTarget, Right};

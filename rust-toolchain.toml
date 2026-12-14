@@ -1,0 +1,6 @@
+# The Rust the CI builds and tests with (ci.yml, release.yml pin the same version): locally the same, so fmt and
+# clippy find exactly what the CI finds. Raise it on purpose, together with the code and both workflows.
+[toolchain]
+channel = "1.97.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
