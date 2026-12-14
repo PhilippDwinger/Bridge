@@ -326,6 +326,13 @@ kennt `/v4/app/…`, `/v4/node/app` und `/app/…` nicht (`404`).
   kleinen Dateien schickt viele Anfragen auf einmal.
 - `bridge-node app hosts --data <ordner> --app <id> [--add <knoten-id>]… [--remove <knoten-id>]… [--node <adresse>]`
   macht eine neue Version mit denselben Dateien und geänderten Hosts.
+- `bridge-node app renew --data <ordner> [--app <id>] [--node <adresse>]` (14.12.2026): Endet die aktuelle Version in
+  höchstens **60 Tagen**, eine neue Version mit denselben Dateien, Hosts und Texten, wieder 1 Jahr gültig (wie
+  `app hosts` ohne Änderung; Besucher merken nichts). Ohne `--app` alle App-Schlüssel des Ordners. Hosts ohne
+  `web`-Siegel: Bis **14 Tage** vor dem Ende wartet die Erneuerung auf sie (Fehler mit ihren IDs, nichts
+  veröffentlicht), danach geht sie ohne sie weiter und sagt ihnen, dass sie aufhören. BridgeControll macht das für alle
+  laufenden Knoten des PCs 10 Minuten nach dem Start und dann alle 6 Stunden; Probleme stehen im Log und werden in der
+  nächsten Runde wieder versucht.
 - *Review 7*: Fallen dabei Hosts weg (`app hosts --remove`, `app publish --host …` mit anderen Hosts), gibt die
   Kommandozeile die neue Version auch an jeden weggefallenen Host (`/v4/app/update`, ohne Anmeldung) – er hört sofort
   auf; wen sie nicht erreicht, meldet sie (der hört auf, sobald er die Version anders erfährt). Weil `app hosts` keine
@@ -385,7 +392,8 @@ Owner-Knotens **„Neue Version“** (Version + 1, dieselben Hosts). Dahinter di
   große Apps verteilen sich entsprechend langsam (einstellbar).
 - Welche Hosts gelten, sagt ein Client nicht selbst nach (er hat das Log nicht): die Karten aus `/v4/app/manifest` sind
   das Wort des Knotens (nur Karten, die die Version nennt; Adresse und ID prüft der Client beim Verbinden).
-- Eine Version gilt max. 1 Jahr; ein automatisches Neu-Signieren vor Ablauf gibt es noch nicht (`app publish` erneut).
+- Eine Version gilt max. 1 Jahr; BridgeControll signiert sie 60 Tage vor dem Ende automatisch neu (§8 `app renew`).
+  Ohne BridgeControll (nur Kommandozeile) muss man `app renew` selbst aufrufen.
 - Die Kommandozeile braucht den Ordner des Owner-Knotens (Admin-Schlüssel); Owner ohne eigenen Knoten → später
   BridgeControll bzw. das SDK.
 - Stürzt ein Knoten zwischen dem Löschen der Zeile und der Datei ab, bleibt eine verwaiste Datei in `blobs/` (wird

@@ -26,6 +26,7 @@
 //!                         [--description <text>] [--node <url>]
 //! bridge-node app hosts   --data <folder> --app <id> [--add <node-id>]... [--remove <node-id>]... [--node <url>]
 //! bridge-node app delete  --data <folder> --app <id> [--node <url>]
+//! bridge-node app renew   --data <folder> [--app <id>] [--node <url>]
 //! ```
 //! `net rescue` reads the 24 words from the terminal or standard input (one line, never shown, stored or logged; past
 //! std's stdin buffer, see `secret`).
@@ -119,6 +120,8 @@ pub const USAGE: &str = "Usage:
   bridge-node app hosts   --data <folder> --app <id> [--add <node-id>]... [--remove <node-id>]... [--node <address>]
                           (new version with the same files and changed hosts)
   bridge-node app delete  --data <folder> --app <id> [--node <address>]   (deletes the app in the whole network, for good)
+  bridge-node app renew   --data <folder> [--app <id>] [--node <address>]   (versions ending within 60 days: valid
+                          for a year again, same files and hosts; without --app all apps of the folder)
   bridge-node net federate --data <folder> --peer <network-id> --gateway <address>... [--days 365] [--node <address>]
                           (connect a network, only with the 24 words; both owners must do it, docs/10 §6)
   bridge-node net unfederate --data <folder> --peer <network-id> [--node <address>]   (disconnect, 24 words)
@@ -1014,6 +1017,25 @@ async fn app_command(command: &str, flags: &Flags) -> Result<(), String> {
         );
         println!("Publish: bridge-node app publish --data {} --app {app} --folder <folder>", data.display());
         return Ok(());
+    }
+    if command == "renew" {
+        flags.only(&["--data", "--app", "--node"])?;
+        let chosen = match flags.one("--app") {
+            Some(app) => vec![Id::parse(app).map_err(|_| "--app: an app ID (32 characters)".to_owned())?],
+            None => apps::list(&data, apps::MAX_LISTED)?.into_iter().map(|(id, _)| id).collect(),
+        };
+        let mut failed = 0;
+        for app in chosen {
+            match apps::renew(&data, &app, flags.one("--node")).await {
+                Ok(Some(done)) => println!("App {app}: renewed as version {} (valid for a year).", done.version),
+                Ok(None) => println!("App {app}: not due (ends in more than 60 days)."),
+                Err(error) => {
+                    failed += 1;
+                    println!("App {app}: {error}");
+                }
+            }
+        }
+        return if failed == 0 { Ok(()) } else { Err(format!("{failed} app(s) not renewed")) };
     }
     let app = Id::parse(flags.need("--app")?).map_err(|_| "--app: an app ID (32 characters)".to_owned())?;
     if command == "delete" {

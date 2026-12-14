@@ -115,6 +115,7 @@
   "apps.no_host_address": "No address for host {host} in the log",
   "apps.no_receiver_host": "No host is a receiver (gateway) too - the owner logs in there to publish.",
   "apps.no_version": "No version of this app found - `app publish` first.",
+  "apps.renew_waits": "Renewal waits: host {hosts} has no web seal at the moment (two weeks before the end it is renewed without it).",
   "apps.owner_not_member": "The owner key did not become a member (rights of the admin key?).",
   "apps.publish": "Publishing: {error}",
   "backup.bad_file_name": "Backup: file {name} not allowed",

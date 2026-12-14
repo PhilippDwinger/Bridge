@@ -6,15 +6,19 @@
 //!   10,000 files, 4 GiB, names after docs/07 §3, the start file present). Nothing is read but names and sizes - and
 //!   the first bytes of a `.json` file below a folder `apps` (is it an app key?).
 //! - **Never publish keys**: a folder inside BridgeControll's app folder or containing it (both resolved) is refused,
-//!   and so is any folder with `admin-key.json`, `owner-key.json`, `node-key.json` or an app key anywhere below it.
+//!   and so is any folder with a key file of a node folder, a protected secret file (ADR 0040) or an app key
+//!   anywhere below it.
 //! - The owner node hosts: without a `web` seal it is sealed again (level 3, its services + `web`, its own card). The
 //!   member key of this PC gets level 2 first (like for names), so the site shows in the safe search.
 //! - A member's node (docs/07 §11.4) hosts the websites of its keeper (the member key in its folder): no admin key,
 //!   nothing sealed here - the node needs its `web` seal from a watcher or the owner, the keeper the level the network
 //!   asks. Addresses and co-hosts for members come with step 2b.
+//! - **Renewal** (docs/07 §9): every few hours each running node of this PC renews the websites in its folder whose
+//!   version ends within two months (`app renew`): same files and hosts, valid for a year again.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use bridge_core::Id;
@@ -33,8 +37,55 @@ use serde_json::{Map, Value, json};
 use crate::browser::reader_origin;
 use crate::config::{NodeEntry, NodeRole};
 use crate::ops::{admin_client, entry_of, patient};
+use crate::supervisor::RunState;
 use crate::texts;
 use crate::{App, now_ms};
+
+/// First renewal round after the start (docs/07 §9): the nodes are up by then.
+const RENEW_FIRST: Duration = Duration::from_secs(10 * 60);
+/// Then every 6 hours: a version is due two months before its end, so BridgeControll running now and then is enough.
+const RENEW_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+/// Renews, now and then, the websites of every running node of this PC whose version ends soon.
+pub async fn renew_rounds(app: Arc<App>) {
+    tokio::time::sleep(RENEW_FIRST).await;
+    loop {
+        renew_all(&app).await;
+        tokio::time::sleep(RENEW_EVERY).await;
+    }
+}
+
+/// One round of [`renew_rounds`]: every running node, every app key in its folder (`app renew`). Returns how many
+/// versions were renewed; problems are logged and tried again next round.
+pub async fn renew_all(app: &App) -> usize {
+    let nodes: Vec<NodeEntry> = app.config.lock().await.nodes.clone();
+    let mut renewed = 0;
+    for entry in nodes {
+        if app.supervisor.status(&entry.id).state != RunState::Running {
+            continue;
+        }
+        let dir = app.node_dir(&entry);
+        let folder = dir.clone();
+        let Ok(Ok(sites)) = tokio::task::spawn_blocking(move || {
+            bridge_node_cli::apps::list(&folder, bridge_node_cli::apps::MAX_LISTED)
+        })
+        .await
+        else {
+            continue;
+        };
+        for (site, name) in sites {
+            match bridge_node_cli::apps::renew(&dir, &site, Some(&entry.local_url())).await {
+                Ok(Some(done)) => {
+                    renewed += 1;
+                    tracing::info!(node = %entry.id, app = %site, %name, version = done.version, "website renewed");
+                }
+                Ok(None) => {}
+                Err(error) => tracing::warn!(node = %entry.id, app = %site, %name, %error, "website not renewed"),
+            }
+        }
+    }
+    renewed
+}
 
 /// Longest folder path accepted.
 pub const MAX_FOLDER_CHARS: usize = 1024;

@@ -103,6 +103,10 @@ async fn upload_a_website_and_a_new_version() -> TestResult {
     })
     .await?;
     assert_eq!(dash["apps"][0]["public"], json!(null), "no public link while the network is not public");
+    // The renewal round (docs/07 §9) leaves a young version alone - and the website served.
+    assert_eq!(bridgecontroll::sites::renew_all(app.running.app()).await, 0, "nothing due");
+    let (status, body) = get_page(&view).await?;
+    assert!(status == 200 && body.contains("Version zwei"), "{status}");
 
     // Löschen (docs/07 §10): gone in the whole network, the address free, the key gone - for good.
     let delete = format!("/api/nodes/{owner}/site-delete");

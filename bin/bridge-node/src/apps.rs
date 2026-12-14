@@ -31,6 +31,8 @@ use zeroize::Zeroizing;
 
 /// Folder of the app keys inside the data folder.
 pub const APPS_DIR: &str = "apps";
+/// Most app keys of one folder that are listed (`app renew` without `--app`, BridgeControll's renewal).
+pub const MAX_LISTED: usize = 2000;
 /// The owner's client identity inside the data folder (the keeper of the folder's node, docs/07 §11.1).
 pub const OWNER_KEY_FILE: &str = keyfile::KEEPER_KEY_FILE;
 /// How long `app publish` waits until the owner is a member at the publishing host.
@@ -488,20 +490,68 @@ pub async fn change_hosts(
         return Err(t("apps.keep_one_host").into());
     }
     owner.check_hosts(&hosts)?;
+    republish(data, &owner, &key, &current, hosts).await
+}
+
+/// A version is renewed once it ends within this time (docs/07 §9): BridgeControll, which does it every few hours,
+/// then has two months to run once.
+pub const RENEW_BEFORE_MS: i64 = 60 * 24 * 3600 * 1000;
+/// From this close to the end, hosts that no longer count (no `web` seal) are left out of a renewal. Before, the
+/// renewal waits for them: a host without its seal for a while is not dropped for good.
+pub const RENEW_WITHOUT_LOST_HOSTS_MS: i64 = 14 * 24 * 3600 * 1000;
+
+/// `app renew` (docs/07 §9): if the current version of `app` ends within [`RENEW_BEFORE_MS`], a new version with the
+/// same files, hosts and texts, valid for a year again - visitors notice nothing. `Ok(None)`: not due yet.
+pub async fn renew(data: &Path, app: &Id, node_url: Option<&str>) -> Result<Option<Done>, String> {
+    renew_at(data, app, node_url, now()).await
+}
+
+/// [`renew`] as if it were `at` (only for the decision whether it is due; the new version is signed with the clock).
+async fn renew_at(data: &Path, app: &Id, node_url: Option<&str>, at: i64) -> Result<Option<Done>, String> {
+    let (key, _) = load(data, app)?;
+    let owner = Owner::open(data, node_url).await?;
+    let current = owner.current(app).await.ok_or(t("apps.no_version"))?;
+    let left = current.statement.times().1.saturating_sub(at);
+    if left > RENEW_BEFORE_MS {
+        return Ok(None);
+    }
+    let counting: Vec<Id> =
+        current.manifest.hosts.iter().filter(|host| is_web_host(&owner.state, host, now())).cloned().collect();
+    if counting.len() < current.manifest.hosts.len() && left > RENEW_WITHOUT_LOST_HOSTS_MS {
+        let lost: Vec<&str> =
+            current.manifest.hosts.iter().filter(|host| !counting.contains(host)).map(Id::as_str).collect();
+        return Err(fill("apps.renew_waits", &[("hosts", &lost.join(", "))]));
+    }
+    if counting.is_empty() {
+        return Err(t("apps.no_host").into());
+    }
+    owner.check_hosts(&counting)?;
+    republish(data, &owner, &key, &current, counting).await.map(Some)
+}
+
+/// A new version of `current` with `hosts`, the same files and texts. Nothing is uploaded: hosts new to it fetch the
+/// files from the others; hosts it leaves out are told to stop.
+async fn republish(
+    data: &Path,
+    owner: &Owner,
+    key: &Identity,
+    current: &AppVersion,
+    hosts: Vec<Id>,
+) -> Result<Done, String> {
     let manifest: &AppManifest = &current.manifest;
     let draft = AppDraft {
         name: manifest.name.clone(),
         description: manifest.description.clone(),
         entry: manifest.entry.clone(),
-        version: manifest.version.saturating_add(1).max(last_published(data, app).saturating_add(1)),
+        version: manifest.version.saturating_add(1).max(last_published(data, key.id()).saturating_add(1)),
         hosts: hosts.clone(),
     };
     let (client, host) = owner.client(&hosts).await?;
-    let statement = client.sign_app(&key, &draft, manifest.files.clone()).map_err(|e| e.to_string())?;
+    let statement = client.sign_app(key, &draft, manifest.files.clone()).map_err(|e| e.to_string())?;
     let published =
         client.publish_app(&statement).await.map_err(|e| fill("apps.publish", &[("error", &e.to_string())]))?;
-    remember_published(data, app, published.version);
-    let (retired, unreached) = owner.retire(Some(&current), &statement, &hosts).await;
+    remember_published(data, key.id(), published.version);
+    let (retired, unreached) = owner.retire(Some(current), &statement, &hosts).await;
     let url = owner.url_of(&host).unwrap_or_default();
     Ok(Done { version: published.version, host, url, active: published.active, hosts, retired, unreached })
 }
@@ -651,6 +701,59 @@ mod tests {
         let listed = list(dir.path(), 10)?;
         assert_eq!(listed, vec![(a, "Erste".to_owned()), (b, "Zweite".to_owned())]);
         assert_eq!(list(dir.path(), 1)?.len(), 1, "bounded");
+        Ok(())
+    }
+
+    /// `app renew` (docs/07 §9): nothing while the version is young; two months before its end a new version with the
+    /// same files and hosts, valid for a year again. A host that lost its web seal is waited for until two weeks before
+    /// the end, then left out.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_version_is_renewed_before_it_ends() -> Result<(), String> {
+        const DAY: i64 = 24 * 3600 * 1000;
+        let net = TestNet::create(bridge_net::JoinMode::Invite).await?;
+        let data = net.owner.dir.path().to_path_buf();
+        let url = Some(net.owner.url.as_str());
+        let services = bridge_node::admin::parse_services("gateway,log,witness,web")?;
+        net.admin.seal(&net.owner.url, &net.owner.id(), 3, services).await?;
+        let host = net.add_node(&[]).await?;
+        net.seal_as(&host, "gateway,web").await?;
+        let (folder, _) = app_folder(100)?;
+        let app = create(&data, "Spiel")?;
+        let first = publish(&data, &app, folder.path(), vec![net.owner.id(), host.id()], None, None, url).await?;
+        assert_eq!(first.version, 1);
+        let ends = |data: PathBuf, app: Id| async move {
+            let owner = Owner::open(&data, url).await?;
+            let current = owner.current(&app).await.ok_or("no version")?;
+            Ok::<_, String>((current.manifest.version, current.statement.times().1))
+        };
+        assert!(renew(&data, &app, url).await?.is_none(), "a fresh version is not due");
+        let (_, end) = ends(data.clone(), app.clone()).await?;
+        assert!(renew_at(&data, &app, url, end - RENEW_BEFORE_MS - DAY).await?.is_none(), "not yet");
+
+        let renewed = renew_at(&data, &app, url, end - 30 * DAY).await?.ok_or("due 30 days before the end")?;
+        assert_eq!((renewed.version, renewed.hosts.clone()), (2, vec![net.owner.id(), host.id()]));
+        let entry = b"<!doctype html><h1>Hallo Bridge-App</h1>";
+        served(&format!("{}/app/{app}/", net.owner.url), entry).await?;
+        served(&format!("{}/app/{app}/", host.url), entry).await?;
+        let (version, new_end) = ends(data.clone(), app.clone()).await?;
+        assert!(version == 2 && new_end > end, "valid for longer: {new_end} > {end}");
+
+        // The host loses its web seal: a month before the end the renewal waits for it ...
+        net.seal_as(&host, "gateway").await?;
+        let waits = renew_at(&data, &app, url, new_end - 30 * DAY).await;
+        assert!(waits.as_ref().err().is_some_and(|error| error.contains(host.id().as_str())), "{:?}", waits.err());
+        assert_eq!(ends(data.clone(), app.clone()).await?.0, 2, "nothing published");
+        // ... ten days before it goes on without it; the host is told to stop.
+        let without = renew_at(&data, &app, url, new_end - 10 * DAY).await?.ok_or("due without the host")?;
+        assert_eq!(
+            (without.version, without.hosts.clone(), without.retired.clone()),
+            (3, vec![net.owner.id()], vec![host.id()])
+        );
+        served(&format!("{}/app/{app}/", net.owner.url), entry).await?;
+        gone(&format!("{}/app/{app}/", host.url)).await?;
+        // An app the folder has no key for is refused, nothing else happens.
+        let stranger = Identity::generate(&mut OsRng);
+        assert!(renew(&data, stranger.id(), url).await.is_err());
         Ok(())
     }
 }

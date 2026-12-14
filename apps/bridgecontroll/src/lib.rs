@@ -364,6 +364,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         tokio::spawn(status_rounds(Arc::clone(&app))),
         tokio::spawn(update::background(Arc::clone(&app))),
         tokio::spawn(backup::rounds(Arc::clone(&app))),
+        tokio::spawn(sites::renew_rounds(Arc::clone(&app))),
         tokio::spawn(design_rounds(Arc::clone(&app))),
     ];
     tracing::info!(port = addr.port(), "BridgeControll ready");
