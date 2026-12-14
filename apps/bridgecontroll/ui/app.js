@@ -1597,6 +1597,7 @@
           minLevelRow(net, id),
           netSitesSection(data, id),
           hostingSection(data, id),
+          pluginsSection(data, id),
           bridge3Section(data, id),
           reportsSection(data, id),
           namesSection(data, id)),
@@ -1662,7 +1663,8 @@
           h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('member.node_id') }),
             node.node_id ? h('span', { class: 'bc-mono', id: 'node-id', text: node.node_id }) : h('span', { class: 'bc-muted', text: '–' })),
           memberSites(data),
-          hostingSection(data, node.id)),
+          hostingSection(data, node.id),
+          pluginsSection(data, node.id)),
         h('aside', { class: 'bc-cols__side' },
           publicSection(data, node.id),
           h('div', { class: 'bc-stack--tight' }, h('h2', { class: 'bc-h2', text: t('reach.label') }),
@@ -1813,6 +1815,98 @@
       h('p', { class: 'bc-muted bc-p0', text: t('netsites.lead') }),
       field('site-search', t('common.search'), input), only,
       netSitesList(s));
+  }
+
+  // Plugins of this node (docs/09 §12): what is installed and its state, the kill switch (one click and a plain
+  // question), switching on again and installing only through the system layer's confirmation.
+  function pluginsSection(data, id) {
+    const list = Array.isArray(data.plugins) ? data.plugins : [];
+    const base = '/api/nodes/' + id + '/';
+    const rows = list.map((p) => {
+      const state = p.banned ? pill('err', t('plugins.banned')) : (p.off ? pill('neutral', t('plugins.state_off')) : pill('ok', t('plugins.state_on')));
+      const off = () => confirmDialog(t('plugins.off_title', { name: p.name }), t('plugins.off_text'), t('plugins.switch_off'), async () => {
+        await api('POST', base + 'plugin-off', { plugin: p.id });
+        toast('ok', t('plugins.switched_off'));
+        refresh();
+      });
+      const on = () => SYS.confirm({ title: sys('plugins.on_title', { name: p.name }), text: sys('plugins.on_text'), ok: sys('plugins.switch_on'),
+        danger: false, path: base + 'plugin-on',
+        run: (pass) => api('POST', base + 'plugin-on', { plugin: p.id }, pass).then(() => { toast('ok', t('plugins.switched_on')); refresh(); }) });
+      return h('div', { class: 'srv', 'data-plugin': p.id },
+        h('div', { class: 'srv__body' }, h('span', { class: 'srv__name', text: p.name }),
+          h('div', { class: 'srv__meta' }, state, chip(t('update.version', { version: p.version })), chip(t('plugins.id', { id: short(p.id) })),
+            h('span', { class: 'bc-muted', text: capabilityText(p.capabilities) + ' · ' + t('plugins.limits', { memory: bytesText(p.memory), kv: bytesText(p.kv) }) }))),
+        h('div', { class: 'srv__actions' },
+          p.off
+            ? h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('plugins.switch_on'), onclick: on })
+            : h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('plugins.switch_off'), onclick: off })));
+    });
+    return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': t('plugins.title'), 'data-plugins': String(list.length) },
+      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2 bc-list-title', text: t('plugins.title') }),
+        h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', onclick: () => pluginDialog(id) }, icon('plus'), t('plugins.install'))),
+      list.length ? h('div', { class: 'bc-list' }, rows) : h('p', { class: 'bc-muted bc-p0', text: t('plugins.none') }));
+  }
+
+  // The capabilities of a plugin in words.
+  function capabilityText(capabilities) {
+    const words = { kv: t('plugins.cap_kv'), log: t('plugins.cap_log'), caller: t('plugins.cap_caller') };
+    const known = (capabilities || []).filter((c) => Object.prototype.hasOwnProperty.call(words, c)).map((c) => words[c]);
+    return known.length ? known.join(', ') : t('plugins.cap_none');
+  }
+
+  // Install or update a plugin (docs/09 §12): the paths of its two files, a check that writes nothing, then the system
+  // layer's confirmation with what the check found - it installs only the statement checked.
+  function pluginDialog(id) {
+    const base = '/api/nodes/' + id + '/';
+    const manifest = h('input', { class: 'b-input b-input--mono', autocomplete: 'off', spellcheck: 'false', maxlength: '1100', placeholder: t('plugins.manifest_example') });
+    const wasm = h('input', { class: 'b-input b-input--mono', autocomplete: 'off', spellcheck: 'false', maxlength: '1100', placeholder: t('plugins.wasm_example') });
+    const out = h('div', { class: 'bc-stack--tight', 'aria-live': 'polite' });
+    let checked = null;
+    const forget = () => { checked = null; out.replaceChildren(); };
+    manifest.addEventListener('input', forget);
+    wasm.addEventListener('input', forget);
+    const paths = () => ({ manifest: manifest.value, wasm: wasm.value });
+    const show = (result) => {
+      const p = result.plugin;
+      const line = result.previous
+        ? t('plugins.checked_update', { name: p.name, old: result.previous.version, version: p.version })
+        : t('plugins.checked_new', { name: p.name, version: p.version });
+      out.replaceChildren(
+        h('p', { class: 'bc-p0' }, pill('ok', t('plugins.check_ok')), ' ', line),
+        h('p', { class: 'bc-muted bc-p0', text: capabilityText(p.capabilities) }),
+        result.more ? h('p', { class: 'b-hint b-hint--err bc-p0' }, icon('warn'), t('plugins.checked_more')) : null);
+    };
+    const check = async () => {
+      const result = await api('POST', base + 'plugin-check', paths());
+      checked = { request: paths(), result };
+      show(result);
+      return result;
+    };
+    const checkBtn = h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('plugins.check') });
+    checkBtn.addEventListener('click', () => act(checkBtn, check));
+    const body = [
+      field('plugin-manifest', t('plugins.manifest'), manifest, t('plugins.path_hint')),
+      field('plugin-wasm', t('plugins.wasm'), wasm),
+      h('div', { class: 'bc-row' }, checkBtn), out,
+    ];
+    const dialog = formDialog(t('plugins.dialog_title'), t('plugins.dialog_lead'), body, t('plugins.next'), async () => {
+      if (!checked) await check();
+      const { request, result } = checked;
+      const p = result.plugin;
+      const path = base + 'plugin-install';
+      const done = await SYS.confirm({
+        title: sys('plugins.install_title', { name: p.name }), text: sys('plugins.install_text'), ok: sys('plugins.install_ok'), danger: false, wide: true, path,
+        details: [[sys('plugins.detail_version'), result.previous ? result.previous.version + ' → ' + p.version : String(p.version)],
+          [sys('plugins.detail_id'), p.id], [sys('plugins.detail_capabilities'), (p.capabilities || []).join(', ') || '–']],
+        warn: result.more ? [sys('plugins.more_lead'), sys('plugins.more_text')] : null,
+        run: (pass) => api('POST', path, { manifest: request.manifest, wasm: request.wasm, statement: result.statement, allow_new: !!result.more }, pass),
+      });
+      if (!done) return false;
+      toast('ok', t('plugins.installed', { name: p.name, version: p.version }));
+      refresh();
+      return true;
+    }, { wide: true });
+    return dialog;
   }
 
   // Hosting for others (docs/07 §11.6): requests to host the websites of other PCs (accept/decline) and the ones this

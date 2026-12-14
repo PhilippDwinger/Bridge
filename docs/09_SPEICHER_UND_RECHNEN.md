@@ -138,6 +138,24 @@ Alles andere sind die Blob-Endpunkte von 07 §7.
 - **Aufruf**: `POST /v4/plugin/<id>/call` (Sitzung, Mitglied) `{"input":"<b64>"}` → `{"output"}`; Einstieg `handle`.
 - **Not-Aus**: `bridge-node plugin disable` (lokal) und ein `ban` der Plugin-ID im Netz-Log – jeder Knoten startet das
   Plugin dann nicht mehr. Die Daten (`kv`) bleiben in Quarantäne liegen.
+- **In BridgeControll** (14.12.2026): Abschnitt „Plugins“ im Dashboard jedes Knotens (Owner und Mitglied), direkt auf
+  dem Ordner des Knotens wie die Kommandozeile.
+  - **Liste**: Name, Version, Plugin-ID, Fähigkeiten, Grenzen (Arbeitsspeicher, eigener Speicher); Zustand an, aus
+    oder im Netz gesperrt (`ban` im Log). Höchstens 256 (wie `plugin list`).
+  - **Ausschalten** (Not-Aus) ohne Hürde: ein Klick, eine einfache Rückfrage (`POST /api/nodes/<id>/plugin-off
+    {plugin}`).
+  - **Einschalten** nur über die Bestätigung der System-Ebene (gefährlich, docs/14 §6.3; `plugin-on`). Ein im Netz
+    gesperrtes Plugin bleibt trotzdem aus.
+  - **Installieren / Update** in zwei Schritten:
+    1. Pfade zu `plugin.json` und `plugin.wasm` auf diesem PC (absolut, je höchstens 1024 Zeichen; Dateien höchstens
+       64 KiB bzw. 4 MiB). `plugin-check` prüft wie `install` (Unterschrift, Hash, Sandbox, höhere Version, mehr
+       Fähigkeiten?) und schreibt nichts.
+    2. Die System-Ebene zeigt Name, Version (neu oder Update von …), Plugin-ID und Fähigkeiten. Will ein Update
+       mehr Fähigkeiten, steht das dort, und erst die Bestätigung erlaubt sie (`plugin-install {manifest, wasm,
+       statement, allow_new}`, gefährlich). `statement` ist der SHA-256 der geprüften Aussage (aus `plugin-check`; sie
+       enthält den Hash des Moduls): Haben sich die Dateien seit der Prüfung geändert, wird nichts installiert.
+       Geprüft wird beim Installieren noch einmal ganz.
+  - Entfernen gibt es nicht (wie in der Kommandozeile): Ausschalten reicht, die Daten bleiben.
 
 ## 13. Apps Stufe 2: Server-Code und Ereignis-Log
 - Das App-Manifest bekommt das optionale Feld `server`: Pfad einer `.wasm`-Datei der Version. Jeder Host führt sie für

@@ -33,7 +33,9 @@ pub const MODULE_FILE: &str = "plugin.wasm";
 /// Present: the plugin is switched off.
 pub const DISABLED_FILE: &str = "disabled";
 /// Largest plugin statement.
-const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+/// Largest module (the sandbox's bound).
+pub const MAX_MODULE_BYTES: usize = bridge_wasm::MAX_MODULE_BYTES;
 /// Most fuel per call a plugin may ask for.
 pub const MAX_PLUGIN_FUEL: u64 = 1_000_000_000;
 /// Largest key-value store of a plugin.
@@ -96,6 +98,12 @@ fn grant_names(grants: Grants) -> Vec<&'static str> {
 }
 
 impl PluginManifest {
+    /// Its capabilities by name, in the order `kv`, `log`, `caller`.
+    #[must_use]
+    pub fn capabilities(&self) -> Vec<&'static str> {
+        grant_names(self.grants)
+    }
+
     fn body(&self) -> Value {
         json!({
             "plugin": self.plugin.as_str(), "card": self.card.to_value(), "name": self.name, "version": self.version,
@@ -215,22 +223,28 @@ pub struct Installed {
     pub previous: Option<u64>,
 }
 
-/// Installs or updates a plugin in a node's data folder: the statement verifies, the module matches and passes the
+/// What [`check`] found: the plugin as it would be installed and the one it replaces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Checked {
+    /// The new statement.
+    pub manifest: PluginManifest,
+    /// The installed version it updates (none: new).
+    pub previous: Option<PluginManifest>,
+    /// The update asks for capabilities the installed version did not have.
+    pub more: bool,
+}
+
+/// Checks a plugin like [`install`] does and writes nothing: the statement verifies, the module matches and passes the
 /// sandbox check (entry `handle`, imports only of its capabilities); an update needs a higher version of the same
-/// plugin key, and more capabilities only with `allow_new_capabilities`.
-pub fn install(
-    data: &Path,
-    statement: &[u8],
-    module: &[u8],
-    allow_new_capabilities: bool,
-    now: i64,
-) -> Result<Installed, String> {
+/// plugin key.
+pub fn check(data: &Path, statement: &[u8], module: &[u8], now: i64) -> Result<Checked, String> {
     let manifest = PluginManifest::verify(statement, now)?;
     if sha256(module) != manifest.module {
         return Err("plugin: the module does not match its statement".into());
     }
     bridge_wasm::check(module, "handle", manifest.grants, manifest.limits()).map_err(|e| e.to_string())?;
     let previous = load(data, &manifest.plugin, now).ok().map(|(old, _, _)| old);
+    let mut more = false;
     if let Some(old) = &previous {
         if manifest.version <= old.version {
             return Err(format!(
@@ -238,12 +252,25 @@ pub fn install(
                 manifest.version, old.version
             ));
         }
-        let more = (manifest.grants.kv && !old.grants.kv)
+        more = (manifest.grants.kv && !old.grants.kv)
             || (manifest.grants.log && !old.grants.log)
             || (manifest.grants.caller && !old.grants.caller);
-        if more && !allow_new_capabilities {
-            return Err("plugin: the update asks for more capabilities - allow them explicitly".into());
-        }
+    }
+    Ok(Checked { manifest, previous, more })
+}
+
+/// Installs or updates a plugin in a node's data folder after [`check`]; more capabilities than installed only with
+/// `allow_new_capabilities`.
+pub fn install(
+    data: &Path,
+    statement: &[u8],
+    module: &[u8],
+    allow_new_capabilities: bool,
+    now: i64,
+) -> Result<Installed, String> {
+    let Checked { manifest, previous, more } = check(data, statement, module, now)?;
+    if more && !allow_new_capabilities {
+        return Err("plugin: the update asks for more capabilities - allow them explicitly".into());
     }
     let dir = plugin_dir(data, &manifest.plugin);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;

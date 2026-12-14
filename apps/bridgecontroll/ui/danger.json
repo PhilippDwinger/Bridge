@@ -21,6 +21,8 @@
     "nodes/*/apps-public",
     "nodes/*/apps-min-level",
     "nodes/*/hosting",
+    "nodes/*/plugin-on",
+    "nodes/*/plugin-install",
     "restore"
   ],
   "safe": [
@@ -43,6 +45,8 @@
     "nodes/*/template-publish",
     "nodes/*/template-load",
     "nodes/*/site-entries",
+    "nodes/*/plugin-off",
+    "nodes/*/plugin-check",
     "bridge3/settings",
     "bridge3/*/start",
     "wizard/*",

@@ -42,6 +42,8 @@ fs4.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 reqwest.workspace = true
+rand_core.workspace = true
+wat.workspace = true
 
 # One test program for all files in tests/ (tests/main.rs): linked once, the tests run side by side.
 [[test]]

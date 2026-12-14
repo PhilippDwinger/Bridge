@@ -15,6 +15,7 @@
 //! | `POST /api/nodes/<id>/public` · `public-web` · `public-off` | public through the gate (docs/11 §5) |
 //! | `POST /api/nodes/<id>/login-on` | the public owner node becomes the login node (docs/11 §18) |
 //! | `POST /api/nodes/<id>/login-node` | sets or switches the login node `{"node"}` (docs/11 §18.4) |
+//! | `POST /api/nodes/<id>/plugin-off` · `plugin-on` · `plugin-check` · `plugin-install` | plugins of the node (docs/09 §12) |
 //! | `POST /api/nodes/<id>/bridge3-add` · `/api/bridge3/settings` · `/api/bridge3/<id>/start\|stop\|delete`, `GET /api/bridge3/<id>/log` | Bridge 3 servers (docs/11 §8) |
 //! | `GET /api/browser` · `POST /api/browser/resolve` · `/api/browser/search` · `/api/browser/login` | the Bridge-Browser |
 //! | `POST /api/wizard/start` · `short` · `confirm` · `check` · `create` · `cancel` | assistant "Neues BridgeNet" |
@@ -224,6 +225,10 @@ async fn node_action(app: &App, id: &str, action: &str, body: &Map<String, Value
         "template-load" => result(crate::templates::load(app, id, body).await),
         "site-entries" => result(crate::templates::entries(app, id, body).await),
         "site-entry-remove" => result(crate::templates::remove_entry(app, id, body).await),
+        "plugin-off" => result(crate::plugins::switch(app, id, body, true).await),
+        "plugin-on" => result(crate::plugins::switch(app, id, body, false).await),
+        "plugin-check" => result(crate::plugins::check(app, id, body).await),
+        "plugin-install" => result(crate::plugins::install(app, id, body).await),
         _ => Answer::error(404, texts::t("common.not_found")),
     }
 }

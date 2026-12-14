@@ -13,6 +13,7 @@ mod designs;
 mod hosts;
 mod login_node;
 mod member_sites;
+mod plugins;
 mod public;
 mod public_auto;
 mod security;
