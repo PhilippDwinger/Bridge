@@ -74,7 +74,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Speicher | Verteilter Speicher (Erasure 6+4, Proben, Reparatur) | halb | core `erasure.rs`, sdk/rust `storage.rs` | e2e `phase5_storage` | P5 | nur SDK, keine UI; Karte nur beim Besitzer (keine Sicherung) |
 | Speicher | Bridge Drive (geteilte Ordner) | geplant | – | – | P9 | alles |
 | Rechnen | WASM-Rechnen mit Stichproben | halb | `bridge-wasm`, node `compute.rs`, sdk/rust `compute.rs` | e2e `phase5_compute` | P5 | nur SDK/Siegel, keine UI |
-| Plugins | Fremde Plugins (Fähigkeiten, Not-Aus) | fertig | node `plugins.rs`, CLI `plugin`, bc `plugins.rs` + Abschnitt „Plugins“ im Dashboard | e2e `phase5_plugins`, bc-t `plugins`, U | P5, UI 14.12. | Aufrufen nur über SDK; Entfernen = Ausschalten (Daten bleiben) |
+| Plugins | Fremde Plugins (Fähigkeiten, Not-Aus) – **Beta** | halb | node `plugins.rs`, CLI `plugin`, bc `plugins.rs` + Abschnitt „Plugins“ (Beta) im Dashboard | e2e `phase5_plugins`, bc-t `plugins`, U | P5, UI 14.12. | Aufruf nur aus dem Rust-SDK; Katalog im Netz, mehrere Knoten je Plugin, Aufrufe aus allen SDKs und Websites (docs/09 §12 „Beta“); Entfernen = Ausschalten |
 | KI | KI-Dienst lokal (`bridge-node ai`, Ollama) | halb | `services/ai`, bin `ai.rs` | bin `tests/ai.rs` | P6 | keine UI; nie mit echtem Ollama ausprobiert |
 | Agenten | Agenten-Ausweise | halb | core `agent.rs`, node `agents.rs`, CLI `agent` | e2e `phase6_agents` | P6 | nur CLI, keine UI |
 | SDK | Rust, Python, JavaScript, Java, Luau + Testvektoren | fertig | `sdk/*`, `sdk/vectors` | e2e `sdk_vectors`, je Sprache, CI `sdks` | P6 | v1 ohne LAN, Ströme, Dateien; Luau-Krypto ohne externe Prüfung |

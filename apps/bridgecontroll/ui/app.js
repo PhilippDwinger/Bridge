@@ -1842,8 +1842,10 @@
             : h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('plugins.switch_off'), onclick: off })));
     });
     return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': t('plugins.title'), 'data-plugins': String(list.length) },
-      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2 bc-list-title', text: t('plugins.title') }),
+      h('div', { class: 'bc-row bc-row--between' },
+        h('div', { class: 'bc-row' }, h('h2', { class: 'bc-h2 bc-list-title', text: t('plugins.title') }), pill('info', t('plugins.beta'))),
         h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', onclick: () => pluginDialog(id) }, icon('plus'), t('plugins.install'))),
+      h('p', { class: 'bc-muted bc-p0', text: t('plugins.beta_text') }),
       list.length ? h('div', { class: 'bc-list' }, rows) : h('p', { class: 'bc-muted bc-p0', text: t('plugins.none') }));
   }
 
@@ -1889,7 +1891,7 @@
       field('plugin-wasm', t('plugins.wasm'), wasm),
       h('div', { class: 'bc-row' }, checkBtn), out,
     ];
-    const dialog = formDialog(t('plugins.dialog_title'), t('plugins.dialog_lead'), body, t('plugins.next'), async () => {
+    const dialog = formDialog(t('plugins.dialog_title'), t('plugins.dialog_lead') + ' ' + t('plugins.beta_text'), body, t('plugins.next'), async () => {
       if (!checked) await check();
       const { request, result } = checked;
       const p = result.plugin;

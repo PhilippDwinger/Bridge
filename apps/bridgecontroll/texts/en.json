@@ -620,6 +620,8 @@
   "peers.tailnet": "Public + tailnet",
   "plugins.bad_id": "That is no plugin ID.",
   "plugins.banned": "Banned in the network",
+  "plugins.beta": "Beta",
+  "plugins.beta_text": "Plugins are in beta: today only programs in Rust can call them – not yet websites, Roblox or the other SDKs.",
   "plugins.cap_caller": "ID of the caller",
   "plugins.cap_kv": "own storage",
   "plugins.cap_log": "log lines",

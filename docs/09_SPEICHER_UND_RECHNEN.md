@@ -156,6 +156,11 @@ Alles andere sind die Blob-Endpunkte von 07 §7.
        enthält den Hash des Moduls): Haben sich die Dateien seit der Prüfung geändert, wird nichts installiert.
        Geprüft wird beim Installieren noch einmal ganz.
   - Entfernen gibt es nicht (wie in der Kommandozeile): Ausschalten reicht, die Daten bleiben.
+  - **Beta** (Paddy 15.12.2026): Abschnitt und Dialog tragen das Schild „Beta“ und sagen, dass heute nur Programme in
+    Rust (SDK) ein Plugin aufrufen können. Später (geplant, nicht gebaut): Katalog im Netz (welcher Knoten bietet
+    welches Plugin), dasselbe Plugin auf mehreren Knoten mit Auswahl des freien, Aufrufe aus allen SDKs und aus dem
+    Server-Code von Websites – damit Plugins zu den Commands aus Bridge 3 werden, nur mit Code im Knoten statt beim
+    Host.
 
 ## 13. Apps Stufe 2: Server-Code und Ereignis-Log
 - Das App-Manifest bekommt das optionale Feld `server`: Pfad einer `.wasm`-Datei der Version. Jeder Host führt sie für
