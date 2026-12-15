@@ -75,7 +75,8 @@ word-break:break-all;background:#f0f2f7;padding:.4rem;border-radius:6px;margin:.
 text-align:center;margin:.6rem 0}.bl-qr{display:block;width:180px;height:180px;margin:.4rem auto}.bl-dev{display:flex;\
 gap:.6rem;align-items:center;padding:.45rem 0;border-bottom:1px solid #e3e6ee}.bl-dev span:first-child{flex:1}\
 .bl-danger{color:#b3261e}.bl-check{display:flex;gap:.45rem;align-items:center;margin:.3rem 0 .4rem;font-size:.9rem}.bl-choice .bl-btn{margin-top:.2rem}\
-a.bl-btn{box-sizing:border-box;text-align:center;text-decoration:none}.bl-site{display:grid;grid-template-columns:auto 1fr;gap:.2rem .6rem;align-items:baseline;background:#f0f2f7;border-radius:6px;padding:.5rem .6rem;margin:.4rem 0 .6rem}.bl-site .bl-muted{margin:0}";
+a.bl-btn{box-sizing:border-box;text-align:center;text-decoration:none}.bl-site{display:grid;grid-template-columns:auto 1fr;gap:.2rem .6rem;align-items:baseline;background:#f0f2f7;border-radius:6px;padding:.5rem .6rem;margin:.4rem 0 .6rem}.bl-site .bl-muted{margin:0}.bl-field textarea{display:block;width:100%;box-sizing:border-box;margin-top:.2rem;padding:.45rem;\
+font:inherit;border:1px solid #c4c9d6;border-radius:6px;resize:vertical}.bl-reasons{margin:.2rem 0 .4rem}";
 
 impl Node {
     /// Whether the app of `owner` may go to this request (docs/11 §4): always for callers on this PC and in the

@@ -9,6 +9,8 @@
 // 3. Consent (docs/11 §20): logged in (remembered), but the account has not allowed A - A gets no token, not after a
 //    reload either, and no question pops up until A asks; "Allow" in the frame's dialog → token; B, navigated into
 //    the frame afterwards, still gets nothing.
+// 4. Reporting at the login node (docs/11 §25): "Report" without a session asks for the login first, then the report
+//    dialog follows; a second report goes straight to the dialog. Only the login node hears it, with no origin.
 //
 // The frame page below copies the shape of the node's (crates/bridge-node/src/public.rs, checked by
 // tests/e2e/tests/phase7_public.rs): the app's iframe with `#bridge=<pass>`, the sandbox, the frame's CSP.
@@ -425,4 +427,90 @@ test('ATTACK: the move confirmation leaves the address at once - and only the lo
   // At the old address without a confirmation: the start, to the login node named by the node.
   const start = await movePage('', { enabled: false, login_node: 'elsewhere', login_url: 'https://b.example/bridge4/testnetz' });
   assert.deepEqual([start.text, start.buttons], ['move.start', ['move.confirm']]);
+});
+
+test('the frame at the login node reports - the login first, then the report dialog', { skip: SKIP, timeout: 90000 }, async () => {
+  assert.ok(BROWSER, 'CI needs Chrome or Edge for this test (or BRIDGE_TEST_BROWSER)');
+  const calls = [];
+  let result = null;
+  let done;
+  const finished = new Promise((resolve) => (done = resolve));
+  // The visitor: "Report" (no session yet) → logs in with a stand-in passkey → sends; then reports again, logged in.
+  const visitor = `
+navigator.credentials.get = async () => {
+  const bytes = (n) => new Uint8Array(n).fill(7).buffer;
+  return { rawId: bytes(16), response: { clientDataJSON: bytes(8), authenticatorData: bytes(37), signature: bytes(64) } };
+};
+const until = async (check) => { for (let i = 0; i < 150; i++) { const found = check(); if (found) return found; await new Promise((r) => setTimeout(r, 100)); } return null; };
+const button = (scope, text) => scope && [...scope.querySelectorAll('button')].find((b) => b.textContent === text && !b.disabled);
+const bar = () => document.getElementById('bridge-login');
+const send = async (reason) => {
+  const box = await until(() => document.querySelector('[data-report]'));
+  if (!box) return null;
+  box.querySelector("input[value='" + reason + "']").click();
+  box.querySelector('textarea').value = 'Hier stimmt was nicht';
+  button(box, 'Send report').click();
+  const doneBox = await until(() => document.querySelector('[data-report-done]'));
+  const text = doneBox ? doneBox.textContent : null;
+  if (doneBox) button(doneBox, 'Close').click();
+  await until(() => !document.querySelector('[data-report-done]'));
+  return text;
+};
+(async () => {
+  (await until(() => button(bar(), 'Report'))).click();
+  const login = await until(() => button(document.querySelector('.bl-box'), 'Log in with passkey'));
+  const before = !!document.querySelector('[data-report]');
+  if (login) login.click();
+  const first = await send('illegal');
+  (await until(() => button(bar(), 'Report'))).click();
+  const second = await send('spam');
+  fetch('/done', { method: 'POST', body: JSON.stringify({ login: !!login, before, first, second, bar: bar().textContent }) });
+})();`;
+  let reported = 0;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      const send = (status, type, text, headers = {}) => {
+        res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', ...headers });
+        res.end(text);
+      };
+      const json = (status, value) => send(status, 'application/json', JSON.stringify(value));
+      const url = req.url.split('?')[0];
+      if (url === '/done') {
+        result = JSON.parse(body);
+        send(204, 'text/plain', '');
+        return done();
+      }
+      if (url === '/web/a/') {
+        const page = framePage('<script src="../../visitor.js"></script>');
+        return send(200, 'text/html; charset=utf-8', page, { 'content-security-policy': FRAME_CSP });
+      }
+      if (url === '/login.js') return send(200, 'text/javascript', SHELL);
+      if (url === '/visitor.js') return send(200, 'text/javascript', visitor);
+      if (url === `/app/${A}/`) return send(200, 'text/html; charset=utf-8', '<!doctype html><p>shop</p>', { 'content-security-policy': APP_CSP });
+      if (!url.startsWith('/v4/login/')) return send(404, 'text/plain', 'not found');
+      const call = url.slice('/v4/login/'.length);
+      calls.push({ call, body: body ? JSON.parse(body) : null });
+      if (call === 'info') return json(200, { enabled: true, login_node: 'here', rp_id: 'localhost' });
+      if (call === 'resume') return json(401, { error: 'NO_SESSION' });
+      if (call === 'challenge') return json(200, { challenge: 'Q'.repeat(43) });
+      if (call === 'assert') return json(200, { session: 'F'.repeat(40), account: 'acct', name: 'Paddy' });
+      if (call === 'report') return json(200, { ok: true, id: 'R'.repeat(43), duplicate: reported++ > 0 });
+      json(403, { error: 'FORBIDDEN' });
+    });
+  });
+  await browse(server, '/web/a/', finished, () => `no result in time: ${JSON.stringify(calls)}`);
+
+  assert.ok(result.login, `"Report" without a session asked for the login: ${JSON.stringify(result)}`);
+  assert.equal(result.before, false, 'no report dialog before the login');
+  assert.match(result.first, /Thank you/, JSON.stringify(result));
+  assert.match(result.second, /reported this website already/, JSON.stringify(result));
+  assert.ok(result.bar.includes('Paddy'), 'logged in');
+  const sent = calls.filter((c) => c.call === 'report').map((c) => c.body);
+  assert.deepEqual(sent, [
+    { session: 'F'.repeat(40), app: A, name: 'shop', reason: 'illegal', text: 'Hier stimmt was nicht' },
+    { session: 'F'.repeat(40), app: A, name: 'shop', reason: 'spam', text: 'Hier stimmt was nicht' },
+  ], 'no origin at the login node itself');
+  assert.equal(calls.filter((c) => c.call === 'assert').length, 1, 'one login');
 });

@@ -14,6 +14,10 @@
 //!   node, signed by an identity with an active seal, for exactly this app and origin ([`Node::vouched_by`]). The key
 //!   keeps the voucher and ends when its seal does.
 //! - `POST /v4/login/site/end {key}`: the key goes; `{"ok":true}` either way.
+//! - `POST /v4/login/report {session, app, name, origin?, reason, text}` (docs/11 §25, ADR 0042): an account reports
+//!   the website `name` - from the window (with the opener's `origin`, which must show the website) or from the frame
+//!   here (without). No consent to the website needed; this node signs and hands on the report
+//!   ([`Node::login_report`]).
 //! - Only the key's SHA-256 is kept (`login_site_keys`): 12 hours, or 30 days with "stay logged in"; at most
 //!   `MAX_SITE_KEYS_PER_ACCOUNT` per account. A key gives app tokens for its one app - no session, no account ID.
 
@@ -95,6 +99,7 @@ impl Node {
         let answer = match path {
             "/v4/login/window" => self.window_grant(&body, now).await?,
             "/v4/login/site" => self.site_token(&body, now).await?,
+            "/v4/login/report" => self.account_report(&body, now).await?,
             _ => self.site_end(&body).await?,
         };
         Ok(answer.to_string().into_bytes())
@@ -147,6 +152,29 @@ impl Node {
         answer["key"] = json!(b64(&key));
         answer["key_exp"] = json!(key_exp);
         Ok(answer)
+    }
+
+    /// An account reports a website (docs/11 §25.3): its session here, the website's name pointing to its app, the
+    /// opener's origin (if any) allowed to show it.
+    async fn account_report(&self, body: &Map<String, Value>, now: i64) -> NodeResult<Value> {
+        const FIELDS: [&str; 6] = ["session", "app", "name", "origin", "reason", "text"];
+        if let Some(unknown) = body.keys().find(|key| !FIELDS.contains(&key.as_str())) {
+            return Err(NodeError::bad_format(format!("{unknown}: not a field of a report")));
+        }
+        let account = self.session_account(body, now).await?;
+        let app = Id::parse(field(body, "app")?)?;
+        self.website_label(field(body, "name")?, &app, now)?;
+        let (reason, text) = (field(body, "reason")?, field(body, "text")?);
+        if let Some(origin) = body.get("origin") {
+            let origin = origin.as_str().unwrap_or_default();
+            if origin.len() > MAX_ORIGIN || site_origin(origin).as_deref() != Some(origin) {
+                return Err(NodeError::bad_format("origin: scheme://host[:port] of the page"));
+            }
+            if !self.origin_shows(&app, origin, now).await {
+                return Err(not_allowed());
+            }
+        }
+        self.login_report(&account.id, &app, reason, text, now).await
     }
 
     async fn site_token(&self, body: &Map<String, Value>, now: i64) -> NodeResult<Value> {

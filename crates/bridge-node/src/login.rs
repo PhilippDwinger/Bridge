@@ -149,9 +149,10 @@ impl Node {
             (Method::Post, "/v4/login/app") => self.login_app(request, now).await,
             (Method::Post, "/v4/login/move/start") => self.move_start(now),
             (Method::Post, "/v4/login/move") => self.move_finish(request, now).await,
-            (Method::Post, path @ ("/v4/login/window" | "/v4/login/site" | "/v4/login/site/end")) => {
-                self.route_window(path, request, now).await
-            }
+            (
+                Method::Post,
+                path @ ("/v4/login/window" | "/v4/login/site" | "/v4/login/site/end" | "/v4/login/report"),
+            ) => self.route_window(path, request, now).await,
             (Method::Post, path) => self.route_devices(path, request, now).await,
             _ => Err(NodeError::not_found()),
         }

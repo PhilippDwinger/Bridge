@@ -13,15 +13,19 @@
 //!   card - no gateway can invent reports in a member's name.
 //! - `POST /v4/admin/reports` / `POST /v4/admin/report` (admins with `bans` or `seals`, or the net key): read, and set
 //!   the status `open`/`done`.
+//! - **Visitors with Bridge Login** (docs/11 §25, ADR 0042): the login node takes the report of an account
+//!   ([`Node::login_report`]), signs it itself and names the reporter in the body field `login` - a pseudonym of the
+//!   account in this network ([`login_reporter`]), level 0. Every node takes `login` only from the current login node.
 
 use bridge_core::crypto::sha256;
 use bridge_core::encoding::b64;
 use bridge_core::json::{canonical, parse_strict};
-use bridge_core::{CLOCK_SKEW_MS, Envelope, Id, KeyCard, Role, SignedRequest};
+use bridge_core::{Address, CLOCK_SKEW_MS, Envelope, Id, KeyCard, Kind, Role, SignedRequest};
 use bridge_net::statements::check_text;
 use bridge_net::{LabelTarget, Right};
 use bridge_store::{ReportLimits, ReportRow, ReportStored};
 use bridge_transport::{Method, Request};
+use rand_core::OsRng;
 use serde_json::{Map, Value, json};
 
 use crate::{Node, NodeError, NodeResult, optional_u64};
@@ -44,20 +48,47 @@ const MAX_SEALED_BYTES: usize = MAX_REPORT_TEXT_CHARS * 4 + 16;
 /// Reasons of a report (wire names).
 const REASONS: [&str; 5] = ["illegal", "phishing", "adult_unlabeled", "spam", "other"];
 
+/// How long the sealed text of a report holds (seconds): as long as a report is handed on.
+const SEALED_TTL_S: u32 = 7 * 24 * 3600;
+
 /// The body of a report, checked strictly (the sealed text only in its form, see [`Node::check_sealed`]).
 struct ReportBody {
     target: String,
     reason: String,
     sealed: Option<Envelope>,
+    /// The reporter when the login node vouches for an account (docs/11 §25) - taken only from the login node.
+    login: Option<Id>,
+}
+
+/// The reporter of an account in this network (docs/11 §25.3): a pseudonym - the same for the account every time,
+/// another for every other account, not the account ID.
+#[must_use]
+pub fn login_reporter(net: &Id, account: &Id) -> Id {
+    let mut bytes = b"bridge4/report/login".to_vec();
+    bytes.push(0);
+    bytes.extend_from_slice(net.as_str().as_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(account.as_str().as_bytes());
+    Id::of_digest(&sha256(&bytes))
 }
 
 fn parse_body(body: &Value) -> NodeResult<ReportBody> {
     let Value::Object(object) = body else { return Err(NodeError::bad_format("report: not an object")) };
-    if object.len() != 3 || !["target", "reason", "sealed"].iter().all(|key| object.contains_key(*key)) {
+    let fields = if object.contains_key("login") { 4 } else { 3 };
+    if object.len() != fields || !["target", "reason", "sealed"].iter().all(|key| object.contains_key(*key)) {
         return Err(NodeError::bad_format(
-            "report: exactly target, reason, sealed (the text sealed to the log operator)",
+            "report: exactly target, reason, sealed (the text sealed to the log operator) - and login from the login node",
         ));
     }
+    let login = match object.get("login") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .and_then(|text| Id::parse(text).ok())
+                .ok_or_else(|| NodeError::bad_format("login: an ID"))?,
+        ),
+    };
     let field = |name: &str| object.get(name).and_then(Value::as_str).unwrap_or_default();
     let target = LabelTarget::parse(field("target")).map_err(|_| NodeError::bad_format("target: a name or an ID"))?;
     let reason = field("reason");
@@ -72,13 +103,13 @@ fn parse_body(body: &Value) -> NodeResult<ReportBody> {
     if sealed.as_ref().is_some_and(|envelope| envelope.ciphertext_len() > MAX_SEALED_BYTES) {
         return Err(NodeError::bad_format("sealed: at most 500 characters of text"));
     }
-    Ok(ReportBody { target: target.as_text().to_owned(), reason: reason.to_owned(), sealed })
+    Ok(ReportBody { target: target.as_text().to_owned(), reason: reason.to_owned(), sealed, login })
 }
 
-/// The sealed text of a stored report (inside the member's signed request), if any.
-fn sealed_of(row: &ReportRow) -> Option<Envelope> {
+/// The body of a stored report (inside the member's signed request).
+fn body_of(row: &ReportRow) -> Option<ReportBody> {
     let request = SignedRequest::parse(&row.request).ok()?;
-    parse_body(request.body()).ok()?.sealed
+    parse_body(request.body()).ok()
 }
 
 /// The ID of a report: Base64url SHA-256 of the canonical bytes of the member's signed request.
@@ -89,7 +120,9 @@ fn report_id(bytes: &[u8]) -> String {
 /// A report for the admins: the text opened if it is sealed to this node (`text: null` if it is sealed to another log
 /// operator; `sealed_to` names it).
 fn row_value(row: &ReportRow, me: &bridge_core::Identity) -> Value {
-    let (text, sealed_to) = match sealed_of(row) {
+    let body = body_of(row);
+    let login = body.as_ref().is_some_and(|body| body.login.is_some());
+    let (text, sealed_to) = match body.and_then(|body| body.sealed) {
         Some(envelope) => (open_text(&envelope, row, me), Some(envelope.to().to_string())),
         None if row.text.is_empty() => (Some(String::new()), None),
         None => (Some(row.text.clone()), None), // a report from before the texts were sealed
@@ -107,6 +140,7 @@ fn row_value(row: &ReportRow, me: &bridge_core::Identity) -> Value {
         "via": row.via,
         "handled_by": row.handled_by,
         "handled_at": row.handled_at,
+        "login": login,
     })
 }
 
@@ -179,6 +213,9 @@ impl Node {
             now,
         )?;
         let body = parse_body(signed.body())?;
+        if body.login.is_some() {
+            return Err(NodeError::forbidden("only the login node names a visitor with Bridge Login as the reporter"));
+        }
         self.check_sealed(body.sealed.as_ref(), &card, now, true)?;
         let bytes = canonical(&signed.to_value())?;
         let (operator, level) =
@@ -211,6 +248,69 @@ impl Node {
         Ok(json!({"ok": true, "id": id, "duplicate": duplicate, "forwarded": operator}).to_string().into_bytes())
     }
 
+    /// The report of an account at this node, the login node (docs/11 §25.3; the caller checked the session, the
+    /// website and the origin): signed by this node with the account's pseudonym in `login`, the text sealed to the
+    /// first log operator; stored and bounded like any report taken here, handed on like any other.
+    pub(crate) async fn login_report(
+        &self,
+        account: &Id,
+        app: &Id,
+        reason: &str,
+        text: &str,
+        now: i64,
+    ) -> NodeResult<Value> {
+        if !REASONS.contains(&reason) {
+            return Err(NodeError::bad_format("reason: illegal, phishing, adult_unlabeled, spam or other"));
+        }
+        check_text(text, 0, MAX_REPORT_TEXT_CHARS, true, "text")?;
+        let me = &self.inner.identity;
+        let net = self.inner.net.clone();
+        let sealed = if text.is_empty() {
+            Value::Null
+        } else {
+            let operator = self
+                .with_core(|core| {
+                    let first = core.state.log_operators().first().cloned()?;
+                    core.state.card_of(&first).cloned()
+                })?
+                .ok_or_else(|| NodeError::new(503, "NOT_READY", "the log operator of the network is not known yet"))?;
+            let address = Address { net: &net, to: &operator, kind: Kind::Msg, iat: now, ttl: SEALED_TTL_S };
+            let envelope = Envelope::seal(me, &address, text.as_bytes(), &mut OsRng)?;
+            parse_strict(&envelope.to_bytes()?, 64 * 1024)?
+        };
+        let reporter = login_reporter(&net, account);
+        let body = json!({"target": app.as_str(), "reason": reason, "sealed": sealed, "login": reporter.as_str()});
+        let signed = SignedRequest::sign(me, me.id(), "report", body, now, &mut OsRng)?;
+        let bytes = canonical(&signed.to_value())?;
+        let operator = self.with_core(|core| core.is_active_operator())?;
+        let row = ReportRow {
+            id: report_id(&bytes),
+            reporter: reporter.to_string(),
+            target: app.to_string(),
+            reason: reason.to_owned(),
+            text: String::new(),
+            request: bytes,
+            card: self.inner.card.to_bytes()?,
+            via: me.id().to_string(),
+            received: now,
+            status: "open".into(),
+            handled_by: None,
+            handled_at: None,
+            forwarded: operator,
+            level: 0,
+        };
+        let id = row.id.clone();
+        let (id, duplicate) = match self.store_report(row, now).await? {
+            ReportStored::Duplicate(known) => (known, true),
+            _ => (id, false),
+        };
+        if !duplicate && !operator {
+            let node = self.clone();
+            tokio::spawn(async move { node.reports_round().await });
+        }
+        Ok(json!({"ok": true, "id": id, "duplicate": duplicate}))
+    }
+
     /// `POST /v4/node/report`: a gateway hands a member's report on to this node, the active log operator.
     pub(crate) async fn node_report_in(&self, body: &[u8], now: i64) -> NodeResult<Vec<u8>> {
         let me = self.inner.identity.id().clone();
@@ -222,8 +322,12 @@ impl Node {
         if outer.op() != "report" {
             return Err(NodeError::bad_format("op: expected report"));
         }
+        let login_node = self.with_core(|core| core.state.login_node(now))?;
+        let from_login_node = login_node.as_ref().is_some_and(|(id, _)| id == outer.iss());
+        // The login node hands on the reports of accounts it took (docs/11 §25.4); it is not always a gateway.
         let gateway = self
             .with_core(|core| core.gateway_card(outer.iss(), now))?
+            .or_else(|| login_node.as_ref().filter(|_| from_login_node).and_then(|(_, card)| card.clone()))
             .ok_or_else(|| NodeError::forbidden("only gateways hand reports on"))?;
         outer.verify(&gateway)?;
         self.inner.guard.remember_nonce(outer.iss(), outer.nonce(), outer.iat().saturating_add(CLOCK_SKEW_MS), now)?;
@@ -247,11 +351,24 @@ impl Node {
             .with_core(|core| core.state.level(card.id(), now))?
             .ok_or_else(|| NodeError::new(403, "NOT_MEMBER", "the reporter is no member"))?;
         let parsed = parse_body(inner.body())?;
+        // A visitor with Bridge Login: only the current login node names one, in a report of its own.
+        let (reporter, level) = match &parsed.login {
+            Some(login) if from_login_node && inner.iss() == outer.iss() => (login.clone(), 0),
+            Some(_) => {
+                return Err(NodeError::forbidden(
+                    "only the login node names a visitor with Bridge Login as the reporter",
+                ));
+            }
+            None if self.with_core(|core| core.gateway_card(outer.iss(), now))?.is_none() => {
+                return Err(NodeError::forbidden("only gateways hand reports of members on"));
+            }
+            None => (card.id().clone(), level),
+        };
         self.check_sealed(parsed.sealed.as_ref(), &card, now, false)?;
         let bytes = canonical(&inner.to_value())?;
         let row = ReportRow {
             id: report_id(&bytes),
-            reporter: card.id().to_string(),
+            reporter: reporter.to_string(),
             target: parsed.target,
             reason: parsed.reason,
             text: String::new(),
@@ -447,6 +564,28 @@ mod tests {
             assert!(parse_body(&bad).is_err(), "{bad}");
         }
         assert_eq!(report_id(b"x").len(), 43);
+        // The login node's field: an ID, nothing else.
+        let login = json!({"target": "shop", "reason": "spam", "sealed": null, "login": net.as_str()});
+        let parsed = parse_body(&login).map_err(|e| bridge_core::CoreError::BadFormat(e.message))?;
+        assert_eq!(parsed.login, Some(net.clone()));
+        for bad in [json!("Paddy"), json!(null), json!(7), json!({"id": net.as_str()})] {
+            let body = json!({"target": "shop", "reason": "spam", "sealed": null, "login": bad});
+            assert!(parse_body(&body).is_err(), "{body}");
+        }
+        assert!(parse_body(&json!({"target": "shop", "reason": "spam", "login": net.as_str()})).is_err(), "no sealed");
         Ok(())
+    }
+
+    /// The pseudonym of an account: the same every time, another per account and per network, not the account.
+    #[test]
+    fn login_reporters_are_pseudonyms_per_network() {
+        let (net, other_net) = (Id::of_sign_key(&[9; 32]), Id::of_sign_key(&[8; 32]));
+        let (paddy, mallory) = (Id::of_digest(&[1; 32]), Id::of_digest(&[2; 32]));
+        let reporter = login_reporter(&net, &paddy);
+        assert_eq!(reporter, login_reporter(&net, &paddy));
+        assert_ne!(reporter, login_reporter(&net, &mallory));
+        assert_ne!(reporter, login_reporter(&other_net, &paddy));
+        assert_ne!(reporter, paddy);
+        assert!(Id::parse(reporter.as_str()).is_ok());
     }
 }

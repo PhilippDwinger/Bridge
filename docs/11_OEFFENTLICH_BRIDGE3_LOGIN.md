@@ -1049,3 +1049,92 @@ Seite von BridgeControll nicht offen ist.
   keine; Meldung → Meldung mit Zahl; Pause und Obergrenze; Schalter aus → nichts, danach keine Flut; Test-Meldung.
   Angriffe: ein Netz-Name mit XML, Anführungszeichen und Steuerzeichen bricht weder aus dem XML noch aus dem Skript
   aus (U); Text anderer kommt nie in eine Meldung; kaputte `notify.json` → wie ohne Datei.
+
+## 25. Melden auf öffentlichen Seiten mit Bridge Login (15.12.2026, ADR 0042)
+Paddy (15.12.): Wer eine Website öffentlich aufruft, sieht nur die Melde-Mail, aber kein richtiges Meldesystem.
+
+### 25.1 Befund (aus dem Code)
+- Melden (docs/08 §6) braucht ein **Mitglied**: Sitzung am Empfänger, vom Mitglied signierte Anfrage, Text an den
+  Log-Führer versiegelt (Umschlag vom Mitglied). Besucher öffentlicher Seiten sind keine Mitglieder. Sie haben
+  höchstens ein Bridge-Login-Konto (Passkey), aber keinen Schlüssel, mit dem der Browser signieren oder versiegeln
+  könnte – die Hülle hat bewusst keine Krypto-Bibliothek (§9.4).
+- Der Rahmen zeigt deshalb nur „Report: <Kontakt>“ (Mail oder Link aus dem Manifest, docs/08 §2).
+
+### 25.2 Entscheidung
+- **Der Anmelde-Knoten L nimmt die Meldung an und bürgt für das Konto.** Sitzungen stellt ohnehin nur L aus (Passkey
+  geprüft, §18) – er ist der Vertrauensanker der Konten. Neu: `POST /v4/login/report` (§25.3).
+- **Gemeldet wird im Login-Fenster** (§23) – auch an einem anderen Eingang H öffnet die Hülle nur das Fenster von L.
+  Text, Konto und Sitzung gehen nie über H; der Knoten der Hülle ist oft der Host der gemeldeten Website. Die Hülle an
+  L meldet in ihrem eigenen Dialog.
+- **Ohne Zustimmung zur Website** (§20): Wer eine Phishing-Seite meldet, gibt ihr damit nicht seinen Login. Die Website
+  erfährt nichts (kein `changed`, kein Zeichen, kein Schlüssel).
+- Die Kontakt-Mail bleibt (für Besucher ohne Konto).
+
+### 25.3 `POST /v4/login/report`
+`{session, app, name, origin?, reason, text}` → `{"ok":true,"id":…,"duplicate":bool}`.
+- Nur am Anmelde-Knoten (sonst `403`, Grund wie bei `info`), Körper ≤ 16 KiB, Lese-Eimer je Adresse wie alle
+  `/v4/login/…`.
+- `session`: eine Sitzung dieses Knotens (§9.4), sonst `401 NO_SESSION`.
+- `app` (ID) und `name` (Namens-Zeichen): `name` zeigt auf `app` (wie beim Fenster, §23.3) – gemeldet wird eine Website
+  dieses Netzes. Ziel der Meldung ist die App-ID.
+- `origin` (das Fenster schickt den Ursprung des Öffners, den der Browser nennt): Form wie §23.3, und dieser Ursprung
+  darf die Website zeigen, sonst `403 ORIGIN_NOT_ALLOWED`. Ohne `origin`: die Hülle an L selbst.
+- `reason`: `illegal|phishing|adult_unlabeled|spam|other`. `text`: 0–500 Zeichen, Zeilenumbruch erlaubt, sonst keine
+  Steuerzeichen.
+- **Melder** = Pseudonym je Netz und Konto: `Id::of_digest(SHA-256("bridge4/report/login" ‖ 0 ‖ Netz ‖ 0 ‖ Konto))`.
+  Admins sehen nicht die Konto-ID. Dieselbe Person hat im Netz immer dasselbe Pseudonym (für Grenzen und Doppelte),
+  verschiedene Konten haben verschiedene. Stufe 0.
+- L baut daraus eine Meldung wie in docs/08 §6: signierte Anfrage **von L** (`iss` = `aud` = L, `op:"report"`) mit dem
+  Body `{target, reason, sealed, login:<pseudonym>}`. Den Text versiegelt L an den ersten Log-Führer (Umschlag von L).
+- Gespeichert und begrenzt wie jede Meldung bei ihrem Empfänger: je Melder 10 in 24 Stunden, Doppelte, volle Tabelle.
+  Stufe 0 verdrängt keine anderen Meldungen. Weitergereicht wird sie wie jede andere (je Takt, bis zu 7 Tage).
+
+### 25.4 Weitergabe und Prüfung beim Log-Führer
+- Das Body-Feld `login` nimmt ein Knoten nur an, wenn `iss` der Meldung **der aktuelle Anmelde-Knoten** ist
+  (`login_node`). Dann ist `login` der Melder (Stufe 0), sonst `403`. Ein Mitglied kann es nicht setzen:
+  `POST /v4/report` lehnt das Feld ab (`403`).
+- `POST /v4/node/report` nimmt der Log-Führer außer von Gateways auch vom Anmelde-Knoten an, wenn es dessen eigene
+  Meldung ist. Der Anmelde-Knoten ist nicht immer ein Gateway.
+- Admin-Antwort (`/v4/admin/reports`) mit neuem Feld `login`: wahr bei einem Besucher mit Bridge Login. Dann ist
+  `reporter` das Pseudonym und `via` der Anmelde-Knoten. BridgeControll zeigt „from a visitor with Bridge Login“.
+
+### 25.5 Hülle und Fenster
+- Leiste: Knopf **„Report“** hinter An- und Abmelden, sobald das Netz einen Anmelde-Knoten mit Adresse hat. Ohne
+  Anmelde-Knoten bleibt nur die Kontakt-Mail.
+- **Hülle an L**: Ein Klick öffnet ohne Sitzung zuerst das Anmelden, danach den Dialog **„Report <Website>“**.
+  Der Dialog zeigt Website und Netz, wer die Meldung liest, die Gründe als Auswahl, ein Textfeld (optional, ≤ 500
+  Zeichen) und „Send report“.
+  - Antwort: „Thank you – the admins of <Netz> got your report.“
+  - Doppelt: „You reported this website already – the admins have it.“
+  - Sonst der Fehler als Text (z. B. zu viele Meldungen heute).
+- **Hülle an H**: Ein Klick öffnet das Login-Fenster im **Melde-Modus**: Der Gruß der Hülle an das Fenster trägt
+  `report: true`. Das Fenster meldet an (Merk-Cookie oder Passkey), zeigt dann denselben Dialog statt den
+  Website-Schlüssel zu holen und schickt als `origin` den Ursprung des Öffners. Dem Öffner gibt es nichts zurück. Nach
+  dem Senden zeigt es den Dank und „Close“.
+- Bridge-Browser: Er meldet weiter über BridgeControll (als Mitglied, docs/08 §12). Den Melde-Modus mit `via` gibt es
+  nicht.
+
+### 25.6 Restrisiken (bewusst)
+- L liest den Text einer Konto-Meldung (er versiegelt ihn). L stellt aber auch die Sitzungen aus und hält die Konten
+  (§9.3, §23.5).
+- Wer viele Konten anlegt, kann öfter melden: höchstens 5 neue Konten je Adresse und Stunde, je Konto 10 Meldungen am
+  Tag. Meldungen lösen nie etwas aus und verdrängen keine Meldungen von Mitgliedern.
+- Eine fremde Seite kann das Fenster im Melde-Modus öffnen. Gemeldet wird aber nur, was der Nutzer selbst abschickt,
+  und nur eine Website, die dieser Ursprung zeigen darf. Das Fenster nennt Website und Adresse.
+- Wechselt der Anmelde-Knoten, bevor eine Meldung weitergereicht ist, lehnt der Log-Führer sie ab. Sie bleibt beim
+  alten Anmelde-Knoten.
+
+### 25.7 Abnahme
+- e2e: Ein Konto meldet über L (Sitzung). Die Admins am Log-Führer sehen die Meldung mit `login: true`, Pseudonym,
+  Grund, geöffnetem Text und `via` = L. Doppelt gemeldet → `duplicate`. Die 11. Meldung am Tag → `429`. Das Pseudonym
+  ist je Konto gleich, zwischen Konten verschieden und nicht die Konto-ID.
+- Angriffe: keine oder gefälschte Sitzung (`401`); Knoten ist nicht Anmelde-Knoten (`403`); Name einer anderen Website
+  (`400`); fremder Ursprung (`403`); Text zu lang oder mit Steuerzeichen, unbekannter Grund (`400`); ein Mitglied
+  setzt `login` (`403`); ein Gateway reicht eine Meldung mit `login` in eigenem Namen weiter (`403`).
+- Hülle und Fenster im echten Browser (`sdk/javascript/test/window.test.js`, `browser.test.js`):
+  - An H: „Report“ öffnet das Fenster im Melde-Modus. Gemeldet wird mit dem Ursprung von H nur an L, ohne
+    Website-Schlüssel. Auch nach frischem Anmelden folgt der Dialog, und nach abgelaufener Sitzung kommt das Anmelden
+    zurück.
+  - Angriff: Melde-Modus zusammen mit `via`, das Fenster nimmt die Seite nicht an.
+  - An L: erst Anmelden, dann der Dialog; die zweite Meldung zeigt „schon gemeldet“.
+- Text-Katalog vollständig; Paddy-Test.

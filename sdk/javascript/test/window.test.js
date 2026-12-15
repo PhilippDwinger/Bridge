@@ -13,6 +13,11 @@
 // 4. The Bridge-Browser (docs/11 §23.7): a page at http://127.0.0.1:<port> sends a node's vouch (`via`); the window
 //    names that origin, hands the vouch to L and the key back to the page.
 // 5. ATTACK: a vouch out of form - the window ignores the page (it asks L for nothing).
+// 6. Reporting (docs/11 §25): H's "Report" opens L's window in report mode; the window logs in (remembered), shows the
+//    report dialog and sends the report with H's real origin to L only - no key, nothing to H or the website.
+// 7. Reporting with a fresh login in the window (a stand-in passkey): the report dialog follows the login; a session that
+//    ended meanwhile (NO_SESSION) brings the login back, then the report goes out.
+// 8. ATTACK: report mode with a vouch - the window does not take the page.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -176,7 +181,8 @@ async function nodeH(login, testScript, onReport, seen) {
  * the key only for `allowed` (H's origin). Every call lands in `calls` with its body. `script`: the window page's script
  * (Bridge's own, or a false one for the attack).
  */
-async function nodeL(calls, { allowed, script = 'window.js', extra = {} }) {
+async function nodeL(calls, { allowed, script = 'window.js', extra = {}, fresh = false, reportEnded = 0 }) {
+  let ended = reportEnded;
   const cors = { 'access-control-allow-origin': '*' };
   return serve((method, url, body, send) => {
     const json = (status, value) => send(status, 'application/json', JSON.stringify(value), cors);
@@ -195,7 +201,12 @@ async function nodeL(calls, { allowed, script = 'window.js', extra = {} }) {
     const given = body ? JSON.parse(body) : null;
     calls.push({ call, body: given });
     if (call === 'info') return json(200, { enabled: true, login_node: 'here', rp_id: 'localhost' });
-    if (call === 'resume') return json(200, { session: 'S'.repeat(40), account: 'acct', name: 'Paddy', credential_id: 'cred' });
+    if (call === 'resume') {
+      if (fresh) return json(401, { error: 'NO_SESSION' });
+      return json(200, { session: 'S'.repeat(40), account: 'acct', name: 'Paddy', credential_id: 'cred' });
+    }
+    if (call === 'challenge') return json(200, { challenge: 'Q'.repeat(43) });
+    if (call === 'assert') return json(200, { session: 'F'.repeat(40), account: 'acct', name: 'Paddy' });
     if (call === 'window') {
       if (given.origin !== allowed() || given.app !== A || given.name !== 'shop') {
         return json(403, { error: 'ORIGIN_NOT_ALLOWED', message: 'this page may not use the login of this network' });
@@ -207,11 +218,24 @@ async function nodeL(calls, { allowed, script = 'window.js', extra = {} }) {
       return json(200, { token: 'TOKEN_SITE', user: USER_ID, name: 'Paddy', exp: Date.now() + 3600e3 });
     }
     if (call === 'site/end') return json(200, { ok: true });
+    if (call === 'report') {
+      if (ended > 0) {
+        ended--;
+        return json(401, { error: 'NO_SESSION', message: 'no session' });
+      }
+      return json(200, { ok: true, id: 'R'.repeat(43), duplicate: false });
+    }
     json(404, { error: 'NOT_FOUND' });
   });
 }
 
 const of = (reports, page, what) => reports.filter((r) => r.page === page && r.what === what).map((r) => r.data);
+
+/** Resolves once `check()` holds - or after 70 s, when `browse` has given up already (a red test never hangs). */
+async function until(check) {
+  const end = Date.now() + 70000;
+  while (!check() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+}
 
 test('the frame at another node logs in through the login window and stays on its page', { skip: SKIP, timeout: 90000 }, async () => {
   assert.ok(BROWSER, 'CI needs Chrome or Edge for this test (or BRIDGE_TEST_BROWSER)');
@@ -385,7 +409,7 @@ const button = (text) => [...bar().querySelectorAll('button')].find((b) => b.tex
 });
 
 /** The Bridge-Browser's page on 127.0.0.1: opens L's window, answers "ready" with `via`, reports what it heard. */
-const browserPage = (l, via) => `${reporter('', 'browser')}
+const browserPage = (l, via, report = false) => `${reporter('', 'browser')}
 const heard = [];
 const NONCE = 'BbBbBbBbBbBbBbBbBbBbBb';
 const win = window.open('${l.origin}${PREFIX}/login/window', '_blank', 'popup');
@@ -395,7 +419,7 @@ addEventListener('message', (event) => {
   heard.push(event.data);
   if (event.data && event.data.ready && !sent) {
     sent = true;
-    win.postMessage({ bridge: 'login-window', app: '${A}', name: 'shop', nonce: NONCE, via: ${JSON.stringify(via)} }, '${l.origin}');
+    win.postMessage({ bridge: 'login-window', app: '${A}', name: 'shop', nonce: NONCE, via: ${JSON.stringify(via)}${report ? ', report: true' : ''} }, '${l.origin}');
   }
   if (event.data && event.data.key) report('heard', heard);
 });
@@ -462,5 +486,140 @@ test('ATTACK: a vouch out of form - the window does not take the page', { skip: 
   });
   await browse(`${b.local}/`, [b, l], finished, () => `no report of the page: ${JSON.stringify(calls)}`);
   assert.equal(calls.filter((c) => c.call === 'window').length, 0, `L was asked for nothing: ${JSON.stringify(calls)}`);
+  assert.ok(!got.data.some((m) => m && (m.key || m.token)), JSON.stringify(got.data));
+});
+
+/** In L's window (report mode): picks a reason, writes a text and sends - as the visitor would. */
+const reportClicker = `
+(async () => {
+  const until = async (check) => { for (let i = 0; i < 150; i++) { const found = check(); if (found) return found; await new Promise((r) => setTimeout(r, 100)); } return null; };
+  const box = await until(() => document.querySelector('[data-report]'));
+  if (!box) return;
+  box.querySelector("input[value='phishing']").click();
+  box.querySelector('textarea').value = 'Sieht aus wie\\r\\neine Bank';
+  [...box.querySelectorAll('button')].find((b) => b.textContent === 'Send report').click();
+})();`;
+
+test('the frame at another node reports through the login window - only the login node hears it', { skip: SKIP, timeout: 90000 }, async () => {
+  assert.ok(BROWSER, 'CI needs Chrome or Edge for this test (or BRIDGE_TEST_BROWSER)');
+  const reports = [];
+  const calls = [];
+  const seen = [];
+  let h;
+  const l = await nodeL(calls, {
+    allowed: () => h.origin,
+    script: 'window-report.js',
+    extra: { '/login/window-report.js': `${SHELL}\n${reportClicker}` },
+  });
+  const visitor = `
+const bar = () => document.getElementById('bridge-login');
+const button = (text) => [...bar().querySelectorAll('button')].find((b) => b.textContent === text);
+(async () => {
+  for (let i = 0; i < 100 && !button('Report'); i++) await new Promise((r) => setTimeout(r, 100));
+  button('Report').click();
+})();`;
+  h = await nodeH(l, visitor, (report) => reports.push(report), seen);
+  const finished = (async () => {
+    await until(() => calls.some((c) => c.call === 'report'));
+    await new Promise((r) => setTimeout(r, 1000)); // anything that would follow (a key, a token) has time to come
+  })();
+  await browse(`${h.origin}/web/a/`, [h, l], finished, () => `no report in time: ${JSON.stringify({ reports, calls })}`);
+
+  const sent = calls.filter((c) => c.call === 'report');
+  assert.equal(sent.length, 1, JSON.stringify(calls));
+  // The window named the frame's real origin; the text with a plain line break; the session of L.
+  assert.deepEqual(sent[0].body, {
+    session: 'S'.repeat(40),
+    app: A,
+    name: 'shop',
+    reason: 'phishing',
+    text: 'Sieht aus wie\neine Bank',
+    origin: h.origin,
+  });
+  assert.equal(calls.filter((c) => c.call === 'window').length, 0, 'no website key for a report');
+  assert.deepEqual(seen, [], "H's own node heard nothing of the report");
+  assert.ok(!of(reports, 'app', 'user').some(Boolean), `the website got no token: ${JSON.stringify(reports)}`);
+});
+
+/** A stand-in passkey for the window (headless Chrome has none): `get` answers with fixed bytes. */
+const fakePasskey = `
+navigator.credentials.get = async () => {
+  const bytes = (n) => new Uint8Array(n).fill(7).buffer;
+  return { rawId: bytes(16), response: { clientDataJSON: bytes(8), authenticatorData: bytes(37), signature: bytes(64) } };
+};`;
+
+/** In L's window: logs in whenever the login dialog shows ("Log in with passkey"), sends every report dialog. */
+const loginAndReport = `
+(async () => {
+  const sent = new Set();
+  for (let i = 0; i < 300; i++) {
+    const login = [...document.querySelectorAll('.bl-box button')].find((b) => b.textContent === 'Log in with passkey');
+    if (login && !login.disabled) login.click();
+    const box = document.querySelector('[data-report]');
+    if (box && !sent.has(box)) {
+      sent.add(box);
+      box.querySelector("input[value='spam']").click();
+      [...box.querySelectorAll('button')].find((b) => b.textContent === 'Send report').click();
+    }
+    if (document.querySelector('[data-report-done]')) {
+      fetch('${PREFIX}/v4/login/probe', { method: 'POST', body: JSON.stringify({ done: true }) });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+})();`;
+
+test('reporting through the window with a fresh login - the report dialog follows, also after the session ended', { skip: SKIP, timeout: 90000 }, async () => {
+  assert.ok(BROWSER, 'CI needs Chrome or Edge for this test (or BRIDGE_TEST_BROWSER)');
+  const reports = [];
+  const calls = [];
+  const seen = [];
+  let h;
+  const l = await nodeL(calls, {
+    allowed: () => h.origin,
+    script: 'window-fresh.js',
+    extra: { '/login/window-fresh.js': `${fakePasskey}\n${SHELL}\n${loginAndReport}` },
+    fresh: true,
+    reportEnded: 1,
+  });
+  const visitor = `
+const bar = () => document.getElementById('bridge-login');
+const button = (text) => [...bar().querySelectorAll('button')].find((b) => b.textContent === text);
+(async () => {
+  for (let i = 0; i < 100 && !button('Report'); i++) await new Promise((r) => setTimeout(r, 100));
+  button('Report').click();
+})();`;
+  h = await nodeH(l, visitor, (report) => reports.push(report), seen);
+  const finished = until(() => calls.some((c) => c.call === 'probe'));
+  await browse(`${h.origin}/web/a/`, [h, l], finished, () => `no report in time: ${JSON.stringify({ reports, calls })}`);
+
+  const order = calls.map((c) => c.call).filter((call) => call === 'assert' || call === 'report' || call === 'probe');
+  assert.deepEqual(order, ['assert', 'report', 'assert', 'report', 'probe'], JSON.stringify(calls));
+  const sent = calls.filter((c) => c.call === 'report');
+  assert.ok(sent.every((c) => c.body.session === 'F'.repeat(40) && c.body.origin === h.origin && c.body.reason === 'spam'), JSON.stringify(sent));
+  assert.equal(calls.filter((c) => c.call === 'window').length, 0, 'no website key for a report');
+  assert.deepEqual(seen, [], "H's own node heard nothing of the report");
+});
+
+test('ATTACK: report mode with a vouch - the window does not take the page', { skip: SKIP, timeout: 90000 }, async () => {
+  const calls = [];
+  let got = null;
+  let done;
+  const finished = new Promise((resolve) => (done = resolve));
+  let b;
+  // The window would even click "Send report" - it must never show the dialog for this page.
+  const l = await nodeL(calls, {
+    allowed: () => b.local,
+    script: 'window-report.js',
+    extra: { '/login/window-report.js': `${SHELL}\n${reportClicker}` },
+  });
+  const VIA = { v: 4, t: 'rq', op: 'browser-login', n: 'vouch-nonce', body: { app: A, origin: 'checked by L' } };
+  b = await bridgeBrowser(() => browserPage(l, VIA, true), (report) => {
+    got = got || report;
+    done();
+  });
+  await browse(`${b.local}/`, [b, l], finished, () => `no report of the page: ${JSON.stringify(calls)}`);
+  const asked = calls.filter((c) => c.call === 'window' || c.call === 'report');
+  assert.deepEqual(asked, [], `L was asked for nothing: ${JSON.stringify(calls)}`);
   assert.ok(!got.data.some((m) => m && (m.key || m.token)), JSON.stringify(got.data));
 });

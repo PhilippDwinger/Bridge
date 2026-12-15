@@ -848,6 +848,7 @@
   "reports.done": "Done",
   "reports.failed": "Reports not available: {error}",
   "reports.from": "From {who} · handed in at {via}",
+  "reports.from_login": "a visitor with Bridge Login {id}",
   "reports.from_member": "member {id}",
   "reports.from_you": "you (operator key)",
   "reports.id_is": "The reported ID is {kind}.",

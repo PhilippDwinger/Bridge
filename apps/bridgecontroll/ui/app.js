@@ -2967,7 +2967,7 @@
       report.text ? h('p', { class: 'bc-text bc-pre bc-p0', text: report.text })
         : h('p', { class: 'bc-muted bc-p0', text: report.text === null ? t('reports.sealed', { id: short(report.sealed_to || '') }) : t('reports.no_text') }),
       about.kind === 'id' && about.id_kind_text ? h('p', { class: 'bc-muted bc-p0', text: t('reports.id_is', { kind: about.id_kind_text }) }) : null,
-      h('p', { class: 'bc-muted bc-p0', text: t('reports.from', { who: report.reporter === operatorId ? t('reports.from_you') : t('reports.from_member', { id: short(report.reporter) }), via: short(report.via) }) }),
+      h('p', { class: 'bc-muted bc-p0', text: t('reports.from', { who: report.login ? t('reports.from_login', { id: short(report.reporter) }) : report.reporter === operatorId ? t('reports.from_you') : t('reports.from_member', { id: short(report.reporter) }), via: short(report.via) }) }),
       h('div', { class: 'bc-row' }, actions));
   }
 

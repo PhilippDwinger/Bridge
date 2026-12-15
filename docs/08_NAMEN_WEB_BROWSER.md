@@ -186,6 +186,9 @@ Knoten und gehen an den Log-Führer (meist der Owner-Knoten), damit Admins alle 
   `null` und `sealed_to` nennt ihn. `level` = Stufe des Melders beim Eingang. `POST /v4/admin/report` –
   `rq` `op:"report-status"`, `body:{"id","status":"done|open"}` → `{"ok":true}`. Nonce einmalig. Andere Knoten als der
   Log-Führer zeigen nur, was bei ihnen abgegeben wurde.
+- **Besucher mit Bridge Login** (öffentliche Seiten, docs/11 §25, ADR 0042): Der Anmelde-Knoten nimmt die Meldung
+  eines Kontos an (`POST /v4/login/report`), signiert sie selbst mit dem Body-Feld `login` (Pseudonym des Kontos je
+  Netz, Stufe 0) und versiegelt den Text. Das Feld nimmt jeder Knoten nur vom aktuellen Anmelde-Knoten an.
 - **Keine Automatik**: Eine Meldung ändert nichts im Netz. Ein Admin entscheidet und handelt mit den bekannten
   Werkzeugen: `label`, `revoke` (Name, Siegel), `ban` (App-ID, Inhaber, Knoten).
 

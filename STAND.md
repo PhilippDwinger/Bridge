@@ -1,4 +1,4 @@
-# STAND – was es in Bridge 4 wirklich gibt (aus dem Code, Stand 14.12.2026)
+# STAND – was es in Bridge 4 wirklich gibt (aus dem Code, Stand 15.12.2026)
 
 Diese Datei beschreibt den **Code**, nicht die Pläne. Pläne liegen nur in `Bridge_Claude` (PLAN_TEIL…), STAND.md nur
 hier. Jeder Teil endet mit einem Update dieser Datei (CLAUDE.md).
@@ -66,6 +66,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Login | Umzug des Anmelde-Knotens | fertig | node `login_move.rs`, `move.js` | e2e `phase7_login`, bc-t `login_node` | T45 | – |
 | Login | Login-Fenster: Anmelden auf der Website selbst (Hülle an anderem Knoten → Fenster des Anmelde-Knotens, Website-Schlüssel je App und Ursprung, „angemeldet bleiben“ 30 Tage) | fertig | node `login_window.rs`, `login.rs` (`app_token`), `public.rs` (`/login/window`, CSP/COOP der Hülle), `login.js`, store `login.rs` (Schema 18 `login_site_keys`), net `state.rs` (`website_entrances`) | e2e `phase10_window`, `phase7_login`, store U, net U, gate-Tests, sdk `window.test.js` (Browser) | T47 Z2e | Paddy-Test mit Passkey über Tailscale (PLAN_TEIL47); Bridge-Browser nutzt es noch nicht |
 | Login | Anmelden im Bridge-Browser (Seite von BC = Hülle, Login-Fenster des Anmelde-Knotens; ein gesiegelter Knoten dieses PCs bürgt für `127.0.0.1`, docs/11 §23.7) | fertig | node `login_window.rs` (`via`, `vouched_by`), store (Schema 19 `via`), `login.js` (Fenster nimmt `127.0.0.1` mit Bürgschaft), bc `browser.rs` (`login_vouch`, `login_origins`), `http.rs` (CSP `connect-src`, COOP der Seite), `ui/app.js` (Pass + Port, Anmelden/Abmelden) | e2e `phase10_window` (Bürgschaft + Angriffe), js `window.test.js`, bc-t `login_node`, `browser`, bc `http` | T47 Z2f | Die Hülle in BC hat keinen Browser-Test (nur Paddys Test); Seiten-Speicher (`bridge:"store"`) gibt es in BC nicht |
+| Login | Melden auf öffentlichen Seiten mit Bridge Login („Report“ in der Leiste; der Anmelde-Knoten nimmt die Meldung mit Sitzung an, verschlüsselt den Text an den Log-Leiter und gibt sie in eigenem Namen weiter, Melder = Pseudonym je Konto und Netz, docs/11 §25, ADR 0042) | fertig | node `reports.rs` (`login_report`, `login`-Feld nur vom Anmelde-Knoten), `login_window.rs` (`/v4/login/report`), `login.js` (Knopf, Melde-Dialog, Fenster im Melde-Modus), bc `moderation.rs`, `ui/app.js` (Anzeige „Besucher mit Bridge Login“) | e2e `phase10_public_report` (Ablauf, Grenzen, Angriffe), node U, bc U, js `window.test.js`, `browser.test.js` (Browser) | T47 | Paddy-Test (PLAN_TEIL47); Melden im Bridge-Browser geht weiter über den Mitglieds-Weg von BC; ohne Anmelde-Knoten bleibt nur die Kontakt-Adresse |
 
 ## Speicher, Rechnen, KI, SDKs
 | Bereich | Feature | Status | Code | Tests | Teil | Was fehlt |

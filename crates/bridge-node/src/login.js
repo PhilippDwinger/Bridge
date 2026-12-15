@@ -7,6 +7,9 @@
 //   origin) - the visitor stays on the website;
 // - the login window at the login node (`data-window`): logs in here for the frame that opened it and hands the key
 //   only to that frame's origin, which the browser names.
+// Reporting (docs/11 §25, ADR 0042): "Report" in the bar - the frame at the login node reports in its own dialog, the
+// frame at another node opens the window in report mode; the report goes to the login node only, never to the frame's
+// node, and the website hears nothing of it.
 (function () {
   "use strict";
   // The texts (ADR 0034): the node puts its `login.*` texts in front of this script as `BRIDGE_TEXTS`.
@@ -60,6 +63,8 @@
   var site = null; // the website key: {key, exp}
   var loginWindow = null; // the window this page opened
   var windowNonce = "";
+  var windowReport = false; // the window this page opens is for a report (docs/11 §25)
+  var reporting = false; // "Report" was clicked without a session: the report dialog follows the login
   var KEY = /^[A-Za-z0-9_-]{43}$/;
   var USER = /^[a-z2-7]{1,64}$/;
   var TOKEN = /^[A-Za-z0-9_-]{1,4096}$/;
@@ -71,6 +76,7 @@
   var started = false; // info and "stay logged in" are done
   var granting = false;
   var granted = false;
+  var reportShown = false; // the window shows the report dialog (report mode)
   var APP_ID = /^[a-z2-7]{16,64}$/;
   var SITE_NAME = /^[a-z0-9.-]{1,64}$/;
   var NONCE = /^[A-Za-z0-9_-]{22}$/;
@@ -413,11 +419,118 @@
       var button = el("button", "bl-link", t("login.log_in"));
       button.type = "button";
       button.addEventListener("click", function () {
-        if (viaWindow) openWindow();
-        else openDialog();
+        if (viaWindow) {
+          windowReport = false;
+          openWindow();
+        } else openDialog();
       });
       root.appendChild(button);
     }
+    // Reporting needs the network's login node (docs/11 §25.5); without one only the contact remains.
+    if (viaWindow ? loginBase() : info && info.enabled) {
+      var report = el("button", "bl-link", t("login.report"));
+      report.type = "button";
+      report.setAttribute("data-report-open", "");
+      report.addEventListener("click", startReport);
+      root.appendChild(report);
+    }
+  }
+
+  // "Report": at another node the login node's window (report mode); here the dialog, after logging in if needed.
+  function startReport() {
+    if (viaWindow) {
+      windowReport = true;
+      openWindow();
+      return;
+    }
+    if (!session) {
+      reporting = true;
+      openDialog();
+      return;
+    }
+    reportDialog();
+  }
+
+  // "Report <website>" (docs/11 §25.5): a reason, an optional text, sent to the login node with the session. Only the
+  // admins of the network read it; the website learns nothing.
+  function reportDialog() {
+    var inner = box(t("login.report_title", { site: siteName || t("login.this_website") }));
+    inner.setAttribute("data-report", "");
+    var where = el("div", "bl-site");
+    where.appendChild(el("span", "bl-muted", t("login.website")));
+    where.appendChild(el("strong", "", siteName || app));
+    where.appendChild(el("span", "bl-muted", t("login.network")));
+    where.appendChild(el("strong", "", netName || "–"));
+    inner.appendChild(where);
+    inner.appendChild(el("p", "bl-muted", t("login.report_who", { net: netName || "–" })));
+    var reasons = [
+      ["illegal", t("login.reason_illegal")],
+      ["phishing", t("login.reason_phishing")],
+      ["adult_unlabeled", t("login.reason_adult_unlabeled")],
+      ["spam", t("login.reason_spam")],
+      ["other", t("login.reason_other")],
+    ];
+    var choice = el("div", "bl-reasons");
+    choice.setAttribute("role", "radiogroup");
+    choice.setAttribute("aria-label", t("login.report_reason"));
+    reasons.forEach(function (reason) {
+      var label = el("label", "bl-check");
+      var input = el("input");
+      input.type = "radio";
+      input.name = "bl-reason";
+      input.value = reason[0];
+      label.appendChild(input);
+      label.appendChild(el("span", "", reason[1]));
+      choice.appendChild(label);
+    });
+    inner.appendChild(el("p", "", t("login.report_reason")));
+    inner.appendChild(choice);
+    var text = el("textarea");
+    text.maxLength = 500;
+    text.rows = 4;
+    text.placeholder = t("login.report_text_hint");
+    inner.appendChild(field(t("login.report_text"), text));
+    var error = el("p", "bl-err");
+    inner.appendChild(
+      action(
+        t("login.report_send"),
+        async function () {
+          var picked = inner.querySelector("input[name='bl-reason']:checked");
+          if (!picked) throw new Error(t("login.report_pick"));
+          var sent = { session: session, app: app, name: siteName, reason: picked.value, text: text.value.replace(/\r\n/g, "\n") };
+          if (windowMode && opener) sent.origin = opener.origin;
+          try {
+            var answer = await call("report", sent);
+            reportDone(answer.duplicate === true);
+          } catch (problem) {
+            if (problem && problem.code === "NO_SESSION") {
+              logout();
+              closeDialog();
+              if (windowMode) {
+                reportShown = false;
+                windowNext();
+              } else {
+                reporting = true;
+                openDialog();
+              }
+              return;
+            }
+            if (problem && problem.code === "ORIGIN_NOT_ALLOWED") throw new Error(t("login.window_refused", { net: netName || "–" }));
+            throw problem;
+          }
+        },
+        error,
+      ),
+    );
+    inner.appendChild(error);
+    closer(inner, t("login.cancel"));
+  }
+
+  function reportDone(duplicate) {
+    var inner = box(t("login.report_sent_title"));
+    inner.setAttribute("data-report-done", "");
+    inner.appendChild(el("p", "", duplicate ? t("login.report_duplicate") : t("login.report_thanks", { net: netName || "–" })));
+    closer(inner);
   }
 
   function closeDialog() {
@@ -426,6 +539,11 @@
     dialog = null;
     if (asked && !session) ping();
     asked = false;
+    // "Report" without a session: once the login is done (and a new recovery code noted), the report dialog.
+    if (reporting && !holding) {
+      reporting = false;
+      if (session) setTimeout(reportDialog, 0);
+    }
   }
 
   // The user closes a dialog: in the login window that closes the window too (nothing was handed back).
@@ -704,7 +822,10 @@
       return;
     }
     port.postMessage({ bridge: "login", user: null });
-    if (ask) openWindow();
+    if (ask) {
+      windowReport = false;
+      openWindow();
+    }
   }
 
   // Opens the login node's window (a click, or the website asking right after one). Blocked: a dialog whose button
@@ -739,8 +860,10 @@
   }
 
   function windowDialog() {
-    var inner = box(t("login.title"));
-    inner.appendChild(el("p", "", t("login.window_intro", { net: netName || "–" })));
+    var inner = box(windowReport ? t("login.report") : t("login.title"));
+    inner.appendChild(
+      el("p", "", windowReport ? t("login.report_window_intro", { net: netName || "–" }) : t("login.window_intro", { net: netName || "–" })),
+    );
     var go = el("button", "bl-btn", t("login.log_in"));
     go.type = "button";
     go.addEventListener("click", openWindow);
@@ -761,7 +884,9 @@
     var data = event.data;
     if (!data || typeof data !== "object" || data.bridge !== "login-window") return;
     if (data.ready === true) {
-      loginWindow.postMessage({ bridge: "login-window", app: app, name: siteName, nonce: windowNonce }, loginOrigin());
+      var hello = { bridge: "login-window", app: app, name: siteName, nonce: windowNonce };
+      if (windowReport) hello.report = true;
+      loginWindow.postMessage(hello, loginOrigin());
       return;
     }
     if (!windowNonce || data.nonce !== windowNonce) return;
@@ -803,7 +928,11 @@
     root.textContent = "";
     if (opener) {
       var whom = { site: siteName, host: hostOf(opener.origin) };
-      var line = opener.via ? t("login.window_for_browser", whom) : t("login.window_for", whom);
+      var line = opener.report
+        ? t("login.window_report_for", whom)
+        : opener.via
+          ? t("login.window_for_browser", whom)
+          : t("login.window_for", whom);
       root.appendChild(el("p", "", line));
     }
     if (text) root.appendChild(el("p", problem ? "bl-err" : "bl-muted", text));
@@ -817,7 +946,16 @@
       if (!dialog) openDialog();
       return;
     }
-    if (opener) grant();
+    if (opener && opener.report) {
+      // Report mode (docs/11 §25.5): the report dialog instead of a key - nothing goes back to the opener.
+      if (!reportShown) {
+        reportShown = true;
+        windowShow("");
+        // Just logged in: the login dialog closes first, then the report dialog follows (closeDialog).
+        if (dialog) reporting = true;
+        else reportDialog();
+      }
+    } else if (opener) grant();
     else windowShow(t("login.window_back"));
   }
 
@@ -884,6 +1022,9 @@
     if (typeof data.name !== "string" || !SITE_NAME.test(data.name)) return;
     if (typeof data.nonce !== "string" || !NONCE.test(data.nonce)) return;
     if (typeof event.origin !== "string" || !ORIGIN.test(event.origin)) return;
+    if (data.report !== undefined && data.report !== true) return;
+    // Report mode is for public pages; the Bridge-Browser reports through BridgeControll (docs/11 §25.5).
+    if (data.report === true && data.via !== undefined) return;
     // The Bridge-Browser vouches for its page with a request the login node checks; nobody else sends one.
     var via = null;
     if (data.via !== undefined) {
@@ -895,7 +1036,7 @@
       }
       via = data.via;
     }
-    opener = { source: event.source, origin: event.origin, nonce: data.nonce, via: via };
+    opener = { source: event.source, origin: event.origin, nonce: data.nonce, via: via, report: data.report === true };
     app = data.app;
     siteName = data.name;
     windowShow("");

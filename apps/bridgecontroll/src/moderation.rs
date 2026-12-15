@@ -489,9 +489,16 @@ fn report_row(row: &Value, state: &NetState, app_keys: &[Id], now: i64) -> Optio
     let via = Id::parse(field("via")?).ok()?;
     let handled_by = field("handled_by").and_then(|id| Id::parse(id).ok());
     let handled_at = object.get("handled_at").and_then(Value::as_i64);
+    // A visitor with Bridge Login (docs/11 §25): `reporter` is the pseudonym the login node vouches for. Older nodes
+    // send no field: a member.
+    let login = match object.get("login") {
+        None => false,
+        Some(value) => value.as_bool()?,
+    };
     Some(json!({
         "id": id,
         "reporter": reporter.as_str(),
+        "login": login,
         "target": target.as_text(),
         "reason": reason,
         "reason_text": reason_text(reason),
@@ -701,7 +708,14 @@ mod tests {
         sealed["sealed_to"] = json!(app.as_str());
         let sealed = report_row(&sealed, &state, &[], 0).ok_or("sealed row refused")?;
         assert_eq!((sealed["text"].clone(), sealed["sealed_to"].clone()), (Value::Null, json!(app.as_str())));
+        // A visitor with Bridge Login (docs/11 §25); without the field a member.
+        assert_eq!(good["login"], false);
+        let mut visitor = row();
+        visitor["login"] = json!(true);
+        assert_eq!(report_row(&visitor, &state, &[], 0).ok_or("login row refused")?["login"], true);
         for (field, bad) in [
+            ("login", json!("yes")),
+            ("login", json!(null)),
             ("id", json!("kurz")),
             ("id", json!(format!("{}\"", "A".repeat(42)))),
             ("reporter", json!("x")),

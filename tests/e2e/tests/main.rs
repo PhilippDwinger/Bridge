@@ -8,6 +8,7 @@ mod login_common;
 mod join_anchor;
 mod phase10_consent;
 mod phase10_member_sites;
+mod phase10_public_report;
 mod phase10_reader_api;
 mod phase10_sites;
 mod phase10_window;
