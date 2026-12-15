@@ -193,6 +193,39 @@ fn protect_in_place(path: &Path, content: &[u8]) -> Result<(), String> {
     result
 }
 
+/// Replaces the content of an existing secret file of a data folder (the Bridge PIN locks and unlocks the admin key,
+/// docs/11 §27): only if it still holds `expected` (else nothing changes), written protected where this system has a
+/// key store (ADR 0040), to a temporary file first that is read back and compared, then renamed over the old one -
+/// a crash leaves the old file or the new one, never half of either.
+pub fn replace_secret(path: &Path, expected: &[u8], content: &[u8]) -> Result<(), String> {
+    check_content(path, content)?;
+    let failed = |error: String| format!("cannot write {}: {error}", path.display());
+    let current = read_required(path).map_err(|e| failed(e.to_string()))?;
+    if current.bytes() != expected {
+        return Err(failed("changed meanwhile".into()));
+    }
+    let bytes: Zeroizing<Vec<u8>> =
+        if os_store().is_some() { Zeroizing::new(protected_file(content)?) } else { Zeroizing::new(content.to_vec()) };
+    let temporary = path.with_extension("replacing");
+    let _ = fs::remove_file(&temporary);
+    let result = (|| {
+        {
+            let mut file = create_private(&temporary).map_err(|e| e.to_string())?;
+            file.write_all(&bytes).map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())?;
+        }
+        let back = read_required(&temporary).map_err(|e| e.to_string())?;
+        if back.bytes() != content || (back.plain && os_store().is_some()) {
+            return Err("read back differs".to_owned());
+        }
+        fs::rename(&temporary, path).map_err(|e| e.to_string())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map_err(failed)
+}
+
 /// Loads the node identity, or creates it if there is none yet.
 pub fn load_or_create(data_dir: &Path) -> Result<Identity, String> {
     load_or_create_at(&data_dir.join(KEY_FILE))

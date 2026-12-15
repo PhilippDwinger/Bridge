@@ -28,7 +28,7 @@ use bridge_core::app::{
 use bridge_net::names::check_name;
 use bridge_net::statements::check_text;
 use bridge_net::{Service, Services, is_web_host};
-use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient, YEAR_MS};
+use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient, At, YEAR_MS};
 use bridge_node::keyfile::{KEY_FILE, TLS_FILE};
 use bridge_node_cli::apps::{APPS_DIR, OWNER_KEY_FILE};
 use bridge_node_cli::backup::BACKUP_APP_KEY;
@@ -119,8 +119,19 @@ pub async fn renew_all(app: &App) -> usize {
         else {
             continue;
         };
+        // The owner node's websites need its admin key: locked with the Bridge PIN, they wait (docs/11 §27.4).
+        let key = match crate::pin::key_for(app, &entry) {
+            Ok(key) => key,
+            Err(error) => {
+                for (site, _) in &sites {
+                    app.renew_errors.set(site.as_str(), Some(crate::pin::readable(&error)));
+                }
+                continue;
+            }
+        };
+        let url = entry.local_url();
         for (site, name) in sites {
-            match bridge_node_cli::apps::renew(&dir, &site, Some(&entry.local_url())).await {
+            match bridge_node_cli::apps::renew(&dir, &site, At { url: Some(&url), key: key.as_ref() }).await {
                 Ok(Some(done)) => {
                     renewed += 1;
                     app.renew_errors.set(site.as_str(), None);
@@ -547,14 +558,16 @@ pub(crate) async fn publish_folder(
     };
     let url = entry.local_url();
     let described = (!description.is_empty()).then_some(description.as_str());
+    let key = crate::pin::key_for(app, &entry)?;
+    let at = At { url: Some(&url), key: key.as_ref() };
     let done =
-        patient(|| {
-            bridge_node_cli::apps::publish(&dir, &app_id, folder, Vec::new(), Some(start), described, Some(&url))
-        })
-        .await
-        .map_err(|error| {
-            if new { texts::fill("site.created_retry", &[("error", &error.to_string())]) } else { error }
-        })?;
+        patient(|| bridge_node_cli::apps::publish(&dir, &app_id, folder, Vec::new(), Some(start), described, at))
+            .await
+            .map_err(
+                |error| {
+                    if new { texts::fill("site.created_retry", &[("error", &error.to_string())]) } else { error }
+                },
+            )?;
 
     // The address: a name for the app, like "Name anmelden". The site is published either way.
     let (mut registered, mut address_error) = (Value::Null, Value::Null);
@@ -598,7 +611,9 @@ pub async fn delete(app: &App, id: &str, body: &Map<String, Value>) -> Result<Va
         return Err(texts::t("site.delete_foreign").into());
     }
     let url = entry.local_url();
-    let names = patient(|| bridge_node_cli::apps::delete(&dir, &app_id, Some(&url))).await?;
+    let key = crate::pin::key_for(app, &entry)?;
+    let at = At { url: Some(&url), key: key.as_ref() };
+    let names = patient(|| bridge_node_cli::apps::delete(&dir, &app_id, at)).await?;
     crate::templates::forget(&dir, &app_id);
     Ok(json!({"ok": true, "app": app_id.as_str(), "names": names}))
 }
@@ -668,8 +683,9 @@ pub async fn change_hosts(app: &App, id: &str, body: &Map<String, Value>) -> Res
         return Ok(json!({"ok": true, "changed": false, "hosts": ids(&current.hosts)}));
     }
     let url = entry.local_url();
-    let done =
-        patient(|| bridge_node_cli::apps::change_hosts(&dir, &app_id, add.clone(), remove.clone(), Some(&url))).await?;
+    let key = crate::pin::key_for(app, &entry)?;
+    let at = At { url: Some(&url), key: key.as_ref() };
+    let done = patient(|| bridge_node_cli::apps::change_hosts(&dir, &app_id, add.clone(), remove.clone(), at)).await?;
     Ok(json!({
         "ok": true, "changed": true, "version": done.version, "hosts": ids(&done.hosts),
         "unreached": ids(&done.unreached),

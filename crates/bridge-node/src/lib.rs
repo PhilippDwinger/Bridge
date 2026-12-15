@@ -17,6 +17,7 @@
 //! Layering (docs/03_ARCHITEKTUR.md): uses all crates below it.
 
 pub mod admin;
+pub mod admin_pin;
 mod agents;
 mod apps;
 mod appserver;

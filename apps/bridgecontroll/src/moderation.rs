@@ -24,7 +24,7 @@ use bridge_core::encoding::b64;
 use bridge_net::names::check_name;
 use bridge_net::statements::check_text;
 use bridge_net::{Category, LabelTarget, NameInfo, NameKind, NetState, RevokeTarget, Seal, Services};
-use bridge_node::admin::{AdminClient, YEAR_MS};
+use bridge_node::admin::{AdminClient, At, YEAR_MS};
 use bridge_node_cli::names::{self, Target};
 use serde_json::{Map, Value, json};
 
@@ -271,7 +271,9 @@ async fn state_of(app: &App, id: &str) -> Result<NetState, String> {
 pub(crate) async fn operator_ready(app: &App, entry: &NodeEntry, admin: &AdminClient) -> Result<Id, String> {
     let dir = app.node_dir(entry);
     let url = entry.local_url();
-    let member = patient(|| bridge_node_cli::apps::admit_owner(&dir, Some(&url))).await?;
+    let key = crate::pin::key_for(app, entry)?;
+    let at = At { url: Some(&url), key: key.as_ref() };
+    let member = patient(|| bridge_node_cli::apps::admit_owner(&dir, at)).await?;
     let (_, state) = patient(|| admin.load_state()).await?;
     if state.level(&member, now_ms()).unwrap_or(0) < OPERATOR_LEVEL {
         let seal = Seal { subject: member.clone(), level: OPERATOR_LEVEL, services: Services::NONE, card: None };
@@ -345,6 +347,7 @@ pub async fn register_name(app: &App, id: &str, body: &Map<String, Value>) -> Re
     }
     let dir = app.node_dir(&entry);
     let url = entry.local_url();
+    let key = crate::pin::key_for(app, &entry)?;
     let deadline = tokio::time::Instant::now() + LEVEL_WAIT;
     loop {
         let target = match (&app_id, node) {
@@ -354,7 +357,7 @@ pub async fn register_name(app: &App, id: &str, body: &Map<String, Value>) -> Re
         };
         let request =
             names::Request { name: &name, target, description: &description, tags: tags.clone(), category, days };
-        match names::register(&dir, request, Some(&url)).await {
+        match names::register(&dir, request, At { url: Some(&url), key: key.as_ref() }).await {
             Ok(done) => {
                 return Ok(json!({"ok": true, "address": done.address, "index": done.index, "statement": done.hash}));
             }
@@ -377,7 +380,9 @@ pub async fn revoke_name(app: &App, id: &str, body: &Map<String, Value>) -> Resu
     check_name(&name).map_err(|_| texts::t("names.no_name").to_owned())?;
     let reason = reason_of(body)?;
     let (dir, url) = (app.node_dir(&entry), entry.local_url());
-    let (who, index) = patient(|| names::revoke(&dir, &name, &reason, Some(&url))).await?;
+    let key = crate::pin::key_for(app, &entry)?;
+    let at = At { url: Some(&url), key: key.as_ref() };
+    let (who, index) = patient(|| names::revoke(&dir, &name, &reason, at)).await?;
     Ok(json!({"ok": true, "who": who, "index": index}))
 }
 

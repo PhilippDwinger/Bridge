@@ -14,6 +14,7 @@ mod hosts;
 mod login_node;
 mod member_sites;
 mod notify;
+mod pin;
 mod plugins;
 mod public;
 mod public_auto;

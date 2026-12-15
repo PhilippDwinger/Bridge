@@ -884,7 +884,9 @@ pub async fn report(app: &App, id: &str, body: &Map<String, Value>) -> Result<Va
     if !state.is_member(&member, now_ms()) {
         if entry.role == NodeRole::Owner {
             let url = entry.local_url();
-            crate::ops::patient(|| bridge_node_cli::apps::admit_owner(&dir, Some(&url))).await?;
+            let key = crate::pin::key_for(app, &entry)?;
+            let at = bridge_node::admin::At { url: Some(&url), key: key.as_ref() };
+            crate::ops::patient(|| bridge_node_cli::apps::admit_owner(&dir, at)).await?;
         } else if mode == JoinMode::Open {
             let (gateway, url) = gateways.first().cloned().ok_or(texts::t("report.no_gateway"))?;
             // No join anchor (docs/06 §7): the gateway comes from the log this PC's node checked and is pinned by

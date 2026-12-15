@@ -18,7 +18,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use bridge_core::encoding::{b64, b64_fixed};
+use bridge_core::encoding::b64;
 use bridge_core::json::parse_strict;
 use bridge_core::keys::check_url;
 use bridge_core::{Id, Identity, JoinLink, KeyCard, LogAnchor, Mnemonic, Role, SignedRequest, Statement};
@@ -33,6 +33,7 @@ use rand_core::{OsRng, RngCore};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
+use crate::admin_pin::{self, AdminKeyFile, AdminSecret};
 use crate::network::{META_URLS, WatchMemory, store_membership, stored_membership, watch_status_of};
 use crate::texts::{fill, t};
 use crate::{Clock as _, DB_FILE, keyfile};
@@ -288,6 +289,28 @@ fn busy_wait(status: u16, body: &[u8]) -> Option<Duration> {
     Some(Duration::from_secs(asked.unwrap_or(1).clamp(1, BUSY_WAIT_MAX_S)))
 }
 
+/// Where [`AdminClient::load`] finds the owner node and - for an admin key locked with a Bridge PIN (docs/11 §27) - the
+/// key's opened content. `Option<&str>` (just an address) converts into it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct At<'a> {
+    /// Address of the owner node (`None`: the one stored in the key file).
+    pub url: Option<&'a str>,
+    /// The opened admin key (only needed when the file is locked).
+    pub key: Option<&'a AdminSecret>,
+}
+
+impl<'a> From<Option<&'a str>> for At<'a> {
+    fn from(url: Option<&'a str>) -> Self {
+        Self { url, key: None }
+    }
+}
+
+impl<'a> From<Option<&'a String>> for At<'a> {
+    fn from(url: Option<&'a String>) -> Self {
+        Self { url: url.map(String::as_str), key: None }
+    }
+}
+
 /// The admin key of a data folder, talking to the owner node.
 pub struct AdminClient {
     identity: Identity,
@@ -298,30 +321,24 @@ pub struct AdminClient {
 }
 
 impl AdminClient {
-    /// Loads `admin-key.json` from `data_dir`. `node_url` overrides the stored address of the owner node.
-    pub fn load(data_dir: &Path, node_url: Option<&str>) -> Result<Self, String> {
+    /// Loads `admin-key.json` from `data_dir`. `at.url` overrides the stored address of the owner node. A key locked
+    /// with a Bridge PIN (docs/11 §27) needs its opened content in `at.key`; without it the answer says it is locked.
+    pub fn load<'a>(data_dir: &Path, at: impl Into<At<'a>>) -> Result<Self, String> {
+        let at = at.into();
         let path = data_dir.join(ADMIN_KEY_FILE);
-        let secret = keyfile::read_required(&path).map_err(|e| {
-            fill("admin.key_unreadable", &[("file", &path.display().to_string()), ("error", &e.to_string())])
-        })?;
-        let bytes = secret.bytes();
-        let damaged = |what: &str| fill("admin.damaged", &[("file", &path.display().to_string()), ("what", what)]);
-        let Value::Object(object) = parse_strict(bytes, 2048).map_err(|_| damaged(t("admin.damaged_json")))? else {
-            return Err(damaged(t("admin.damaged_object")));
+        let secret = match admin_pin::read(data_dir)? {
+            AdminKeyFile::Plain(secret, _) => secret,
+            AdminKeyFile::Locked(locked) => match at.key {
+                Some(key) if admin_pin::parse_plain(key.bytes(), &path)?.1.admin == locked.info().admin => key.clone(),
+                Some(_) => return Err(fill("admin.locked_other", &[("file", &path.display().to_string())])),
+                None => return Err(fill("admin.locked", &[("file", &path.display().to_string())])),
+            },
         };
-        if object.get("v") != Some(&json!(4)) || object.get("t") != Some(&json!("admin-key")) {
-            return Err(damaged(t("admin.damaged_kind")));
-        }
-        let text = |name: &str| object.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
-        let sign = Zeroizing::new(b64_fixed::<32>(&text("sign"), "sign").map_err(|_| damaged("sign"))?);
-        let receive = Zeroizing::new(b64_fixed::<32>(&text("box"), "box").map_err(|_| damaged("box"))?);
-        let net = Id::parse(&text("net")).map_err(|_| damaged("net"))?;
-        let node = Id::parse(&text("node")).map_err(|_| damaged("node"))?;
-        let url = node_url.map_or_else(|| text("url"), str::to_owned);
+        let (identity, info) = admin_pin::parse_plain(secret.bytes(), &path)?;
+        let url = at.url.map_or(info.url, str::to_owned);
         let http = HttpClient::new(&url, Duration::from_secs(30))
             .map_err(|e| fill("admin.address", &[("url", &url), ("error", &e.to_string())]))?;
-        secret.valid();
-        Ok(Self { identity: Identity::from_secret_bytes(&sign, &receive), net, node, url, http })
+        Ok(Self { identity, net: info.net, node: info.node, url, http })
     }
 
     /// The log of `net` at `url` - checked (entry 0 = genesis of `net`) and replayed - without any key: reading the
@@ -1315,7 +1332,7 @@ mod tests {
         let state = NetState::replay(&created.net, &entries).map_err(|e| e.to_string())?;
         assert_eq!(state.card_of(&created.node).and_then(KeyCard::tls), Some(&tls));
         drop(store);
-        let admin = AdminClient::load(dir.path(), None)?;
+        let admin = AdminClient::load(dir.path(), At::default())?;
         assert_eq!(admin.admin_id(), &created.admin);
         assert_eq!(admin.net(), &created.net);
         assert!(create_network(dir.path(), "Noch eins", "http://127.0.0.1:7400", JoinMode::Open, now).is_err(), "once");

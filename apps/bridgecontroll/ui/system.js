@@ -207,15 +207,17 @@
   }
 
   // The confirmation of a dangerous action. `opts`: title, text, ok (catalog references), details ([label reference,
-  // value as data]), warn (reference or [lead, text]), fields ([{ name, label, hint, multiline, placeholder (references), expect }]
-  // - `expect`: the value that must be typed), danger (default true), wide, path (the API path of the action) and
-  // run(pass, values) - it gets the one-time pass for `path`. Resolves with { value } after run succeeded, null if
-  // cancelled. An error of run stays in the dialog.
+  // value as data]), warn (reference or [lead, text]), fields ([{ name, label, hint, multiline, placeholder (references), expect,
+  // secret }] - `expect`: the value that must be typed, `secret`: hidden like a password, emptied after an error), danger
+  // (default true), wide, path (the API path of the action) and run(pass, values) - it gets the one-time pass for `path`
+  // (without `path` no pass: a dialog over another one, like the Bridge PIN, leaves that one's pass alone). Resolves with
+  // { value } after run succeeded, null if cancelled. An error of run stays in the dialog.
   function confirm(opts) {
     return openDialog((dialog, close) => {
       const fields = (opts.fields || []).map((field) => {
         const input = h(field.multiline ? 'textarea' : 'input', {
-          autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off',
+          type: field.secret && !field.multiline ? 'password' : null,
+          autocomplete: field.secret ? 'new-password' : 'off', spellcheck: 'false', autocapitalize: 'off',
           placeholder: field.placeholder ? text(field.placeholder) : null, rows: field.multiline ? '3' : null,
         });
         return { field, input };
@@ -241,7 +243,7 @@
         ok.setAttribute('aria-busy', 'true');
         error.textContent = '';
         const pass = Object.freeze({});
-        livePass = { token: pass, path: opts.path, used: false };
+        if (opts.path) livePass = { token: pass, path: opts.path, used: false };
         const values = {};
         fields.forEach(({ field, input }) => { values[field.name] = input.value; });
         try {
@@ -250,8 +252,11 @@
           close({ value });
         } catch (failure) {
           error.textContent = failure && failure.message ? failure.message : t('common.failed');
+          fields.forEach(({ field, input }) => { if (field.secret) input.value = ''; });
+          const again = fields.find(({ field }) => field.secret);
+          if (again) again.input.focus();
         } finally {
-          livePass = null;
+          if (opts.path) livePass = null;
           busy = false;
           ok.removeAttribute('aria-busy');
           sync();

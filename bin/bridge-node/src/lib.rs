@@ -56,7 +56,8 @@ use std::process::ExitCode;
 use bridge_core::encoding::b64;
 use bridge_core::{Id, Identity, JoinLink, Mnemonic};
 use bridge_net::{RevokeTarget, Services, WATCH_SERVICES};
-use bridge_node::admin::{self, AdminClient};
+use bridge_node::admin::{self, AdminClient, At};
+use bridge_node::admin_pin::{self, AdminSecret};
 use bridge_node::{Clock as _, HostApps, LanConfig, NetConfig, NodeConfig, PeerAddresses, ReaderAccess, SystemClock};
 use tokio::net::TcpListener;
 
@@ -448,7 +449,8 @@ fn create(flags: &Flags) -> Result<(), String> {
 
 async fn admin_command(command: &str, flags: &Flags) -> Result<(), String> {
     let data = PathBuf::from(flags.need("--data")?);
-    let client = AdminClient::load(&data, flags.one("--node"))?;
+    let key = opened_admin_key(&data).await?;
+    let client = AdminClient::load(&data, At { url: flags.one("--node"), key: key.as_ref() })?;
     match command {
         "invite" => {
             flags.only(&["--data", "--node", "--uses", "--days"])?;
@@ -824,7 +826,9 @@ async fn backup_command(command: &str, flags: &Flags) -> Result<(), String> {
             flags.only(&["--data", "--node", "--force"])?;
             let data = PathBuf::from(flags.need("--data")?);
             let force = flags.one("--force") == Some("yes");
-            let made = backup::make(&data, &serde_json::json!({}), flags.one("--node"), force).await?;
+            let key = opened_admin_key(&data).await?;
+            let at = At { url: flags.one("--node"), key: key.as_ref() };
+            let made = backup::make(&data, &serde_json::json!({}), at, force).await?;
             if made.published {
                 println!("Owner backup saved (app {}, {} hosts).", made.app, made.hosts);
             } else {
@@ -957,7 +961,8 @@ async fn name_command(command: &str, flags: &Flags) -> Result<(), String> {
                 category,
                 days: flags.number("--days", 365)?,
             };
-            let done = names::register(&data, request, flags.one("--node")).await?;
+            let key = opened_admin_key(&data).await?;
+            let done = names::register(&data, request, At { url: flags.one("--node"), key: key.as_ref() }).await?;
             println!("Name {} registered (log entry {}).", done.address, done.index);
             println!(
                 "Statement: {} - to give it up: bridge-node name revoke --data {} --name {}",
@@ -969,7 +974,9 @@ async fn name_command(command: &str, flags: &Flags) -> Result<(), String> {
         "list" => {
             flags.only(&["--data", "--node", "--owner"])?;
             let owner = flags.one("--owner").map(Id::parse).transpose().map_err(|_| "--owner: an ID")?;
-            let (listed, total) = names::list(&data, owner.as_ref(), flags.one("--node")).await?;
+            let key = opened_admin_key(&data).await?;
+            let at = At { url: flags.one("--node"), key: key.as_ref() };
+            let (listed, total) = names::list(&data, owner.as_ref(), at).await?;
             println!("{} names ({total} in the network):", listed.len());
             for name in &listed {
                 println!(
@@ -987,8 +994,9 @@ async fn name_command(command: &str, flags: &Flags) -> Result<(), String> {
         "revoke" => {
             flags.only(&["--data", "--node", "--name", "--reason"])?;
             let name = flags.need("--name")?;
-            let (who, index) =
-                names::revoke(&data, name, flags.one("--reason").unwrap_or(""), flags.one("--node")).await?;
+            let key = opened_admin_key(&data).await?;
+            let at = At { url: flags.one("--node"), key: key.as_ref() };
+            let (who, index) = names::revoke(&data, name, flags.one("--reason").unwrap_or(""), at).await?;
             println!("Name {name} revoked {who} (log entry {index}).");
         }
         other => return Err(format!("unknown command name {other}\n{USAGE}")),
@@ -1026,8 +1034,9 @@ async fn app_command(command: &str, flags: &Flags) -> Result<(), String> {
             None => apps::list(&data, apps::MAX_LISTED)?.into_iter().map(|(id, _)| id).collect(),
         };
         let mut failed = 0;
+        let key = opened_admin_key(&data).await?;
         for app in chosen {
-            match apps::renew(&data, &app, flags.one("--node")).await {
+            match apps::renew(&data, &app, At { url: flags.one("--node"), key: key.as_ref() }).await {
                 Ok(Some(done)) => println!("App {app}: renewed as version {} (valid for a year).", done.version),
                 Ok(None) => println!("App {app}: not due (ends in more than 60 days)."),
                 Err(error) => {
@@ -1039,9 +1048,11 @@ async fn app_command(command: &str, flags: &Flags) -> Result<(), String> {
         return if failed == 0 { Ok(()) } else { Err(format!("{failed} app(s) not renewed")) };
     }
     let app = Id::parse(flags.need("--app")?).map_err(|_| "--app: an app ID (32 characters)".to_owned())?;
+    let key = opened_admin_key(&data).await?;
+    let at = At { url: flags.one("--node"), key: key.as_ref() };
     if command == "delete" {
         flags.only(&["--data", "--app", "--node"])?;
-        let names = apps::delete(&data, &app, flags.one("--node")).await?;
+        let names = apps::delete(&data, &app, at).await?;
         println!("App {app} deleted: every host stops and frees the files, the app key is gone.");
         if !names.is_empty() {
             println!("Freed: {}", names.join(", "));
@@ -1059,7 +1070,7 @@ async fn app_command(command: &str, flags: &Flags) -> Result<(), String> {
                 ids(flags, "--host")?,
                 flags.one("--entry"),
                 flags.one("--description"),
-                flags.one("--node"),
+                at,
             )
             .await?
         }
@@ -1069,7 +1080,7 @@ async fn app_command(command: &str, flags: &Flags) -> Result<(), String> {
             if add.is_empty() && remove.is_empty() {
                 return Err(format!("app hosts: --add or --remove is missing\n{USAGE}"));
             }
-            apps::change_hosts(&data, &app, add, remove, flags.one("--node")).await?
+            apps::change_hosts(&data, &app, add, remove, at).await?
         }
         other => return Err(format!("unknown command app {other}\n{USAGE}")),
     };
@@ -1202,6 +1213,22 @@ fn rescue_change(flags: &Flags) -> Result<admin::RulesChange, String> {
         return Err(format!("net rescue: what should change? (--witnesses, --threshold, --logs or --file)\n{USAGE}"));
     }
     Ok(change)
+}
+
+/// The opened admin key of `data` if it is locked with a Bridge PIN (docs/11 §27.5): asks for the PIN once (read like
+/// the 24 words - past std's buffer, hidden on a Unix terminal, visible on Windows). `None`: no PIN (or no admin key).
+async fn opened_admin_key(data: &Path) -> Result<Option<AdminSecret>, String> {
+    if !admin_pin::is_locked(data) {
+        return Ok(None);
+    }
+    let prompt = if cfg!(windows) {
+        "Bridge PIN of the admin key (visible while typing on Windows - nobody may watch):"
+    } else {
+        "Bridge PIN of the admin key (not shown):"
+    };
+    let line = secret::read_secret_line(prompt).await?;
+    let pin = std::str::from_utf8(&line).map_err(|_| bridge_node::texts::t("pin.wrong").to_owned())?;
+    admin_pin::unlock(data, pin).map(Some).map_err(|e| e.to_string())
 }
 
 /// Reads the 24 words (one line, at most 1 KiB; past std's stdin buffer, with the echo off on a Unix terminal - see

@@ -13,7 +13,7 @@ use bridge_core::encoding::b64;
 use bridge_core::{Id, Identity, Role};
 use bridge_net::names::{MAX_NAME_HOSTS, MAX_NAME_LIFETIME_MS, MAX_TAGS};
 use bridge_net::{Body, Category, Name, NameKind, NetState, Revoke, RevokeTarget};
-use bridge_node::admin::{AdminClient, YEAR_MS};
+use bridge_node::admin::{AdminClient, At, YEAR_MS};
 use bridge_node::keyfile;
 use bridge_node::texts::{fill, t};
 
@@ -104,12 +104,13 @@ fn address(state: &NetState, name: &str) -> String {
 }
 
 /// `name register`.
-pub async fn register(data: &Path, request: Request<'_>, node_url: Option<&str>) -> Result<Registered, String> {
+pub async fn register<'a>(data: &Path, request: Request<'_>, at: impl Into<At<'a>>) -> Result<Registered, String> {
+    let at = at.into();
     bridge_net::names::check_name(request.name).map_err(|_| t("names.name_format").to_owned())?;
     if request.tags.len() > MAX_TAGS {
         return Err(t("names.tags").into());
     }
-    let owner_side = Owner::open(data, node_url).await?;
+    let owner_side = Owner::open(data, at).await?;
     let now = now();
     let (owner, app, kind, target, card, hosts): (Identity, Option<Identity>, NameKind, Id, _, Vec<Id>) =
         match &request.target {
@@ -179,8 +180,8 @@ pub struct Listed {
 }
 
 /// `name list`: the names in effect (all or of one owner; at most 1,000).
-pub async fn list(data: &Path, owner: Option<&Id>, node_url: Option<&str>) -> Result<(Vec<Listed>, usize), String> {
-    let admin = AdminClient::load(data, node_url)?;
+pub async fn list<'a>(data: &Path, owner: Option<&Id>, at: impl Into<At<'a>>) -> Result<(Vec<Listed>, usize), String> {
+    let admin = AdminClient::load(data, at)?;
     let (_, state) = admin.load_state().await?;
     let now = now();
     let mut out = Vec::new();
@@ -215,8 +216,8 @@ pub async fn list(data: &Path, owner: Option<&Id>, node_url: Option<&str>) -> Re
 }
 
 /// `name revoke`: as its owner (owner key or node of this folder), else as admin (needs `seals`).
-pub async fn revoke(data: &Path, name: &str, reason: &str, node_url: Option<&str>) -> Result<(String, u64), String> {
-    let admin = AdminClient::load(data, node_url)?;
+pub async fn revoke<'a>(data: &Path, name: &str, reason: &str, at: impl Into<At<'a>>) -> Result<(String, u64), String> {
+    let admin = AdminClient::load(data, at)?;
     let (_, state) = admin.load_state().await?;
     let info = state.name_info(name).ok_or_else(|| fill("names.unknown", &[("name", name)]))?;
     let revoke = Revoke { target: RevokeTarget::Statement(info.hash), reason: reason.to_owned() };

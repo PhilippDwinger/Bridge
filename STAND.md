@@ -1,4 +1,4 @@
-# STAND – was es in Bridge 4 wirklich gibt (aus dem Code, Stand 15.12.2026)
+# STAND – was es in Bridge 4 wirklich gibt (aus dem Code, Stand 16.12.2026)
 
 Diese Datei beschreibt den **Code**, nicht die Pläne. Pläne liegen nur in `Bridge_Claude` (PLAN_TEIL…), STAND.md nur
 hier. Jeder Teil endet mit einem Update dieser Datei (CLAUDE.md).
@@ -16,7 +16,8 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Kern | Umschlag, Krypto B4-1, N1, kanonisches JSON | fertig | core `crypto`, `envelope`, `json` | U, core `envelope_attacks`, e2e `phase2_*` | P2 | – |
 | Kern | Nachrichten senden/abholen/ack, Replay-Schutz | fertig | node `lib.rs` (`/v4/send\|poll\|ack`), store | e2e `phase2_e2e`, `phase2_attacks` | P2 | Oberfläche kommt erst mit Chat (Phase 14) |
 | Kern | Grenzen, Kontingente, PoW unter Last | fertig | `bridge-guard` | U, e2e `phase2_attacks` | P2 | – |
-| Kern | Schlüsseldateien geschützt (Windows: DPAPI) | fertig | `bridge-oskey`, core `crypto::os_protect`, node `keyfile.rs` (alle Schlüssel des Daten-Ordners; alte Klartext-Dateien werden umgestellt) | U `keyfile`, `bridge-oskey`, core, bc `sites` | ADR 0040 | Linux/macOS weiter Klartext 0600; Bridge-PIN für den Admin-Schlüssel (Sperre nach Inaktivität) |
+| Kern | Schlüsseldateien geschützt (Windows: DPAPI) | fertig | `bridge-oskey`, core `crypto::os_protect`, node `keyfile.rs` (alle Schlüssel des Daten-Ordners; alte Klartext-Dateien werden umgestellt) | U `keyfile`, `bridge-oskey`, core, bc `sites` | ADR 0040 | Linux/macOS weiter Klartext 0600 |
+| Kern | Bridge-PIN für den Admin-Schlüssel (Argon2id, Sperre nach Inaktivität, „Forgot PIN“ mit 24 Wörtern) | fertig | core `pin.rs`, `crypto::argon2id`, node `admin_pin.rs`, `admin::At`, bin `opened_admin_key`, bc `pin.rs`, `ui/app.js` (Karte „Bridge PIN“, PIN-Dialog bei 423), `ui/system.js` (verdeckte Felder) | U core `pin`, node `admin_pin`, bc `pin`; bc-t `pin`; bin `tests/pin.rs` | docs/11 §27, ADR 0044 | PIN setzen/ändern nur in BridgeControll; Linux ohne DPAPI-Schicht |
 | Netz | Netz erstellen (24 Wörter, Manifest, Assistent) | getestet | net `state.rs`, bc `wizard.rs` | net-t `net_build`, bc-t `control`, `smoke.py` | P3 | – |
 | Netz | Beitreten per Link/QR, Einladungen | getestet | core `link.rs`, node `network/`, bc `ops.rs` | e2e `phase3_net`, bc-t `control` | P3 | Echttest mit zweitem PC (Paddy hat keinen) |
 | Netz | Beitritts-Anker im Link | fertig | core `link.rs`, `merkle.rs`, alle SDKs | e2e `join_anchor` | T37 | Paddy-Test (PLAN_TEIL37) |

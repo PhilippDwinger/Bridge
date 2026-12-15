@@ -1,9 +1,10 @@
-//! Tests of the node program: the AI service command and signed releases.
+//! Tests of the node program: the AI service command, the Bridge PIN and signed releases.
 //!
 //! One test program per crate: every file in this folder is a module here, so the tests are linked once and
 //! run side by side (`every_test_file_is_a_module` fails when a file is missing).
 
 mod ai;
+mod pin;
 mod release;
 
 /// A file in `tests/` that is not listed above would never be compiled or run - this test names it.

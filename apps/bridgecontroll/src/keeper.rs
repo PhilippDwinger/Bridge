@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use bridge_core::{Id, JoinLink};
-use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient};
+use bridge_node::admin::ADMIN_KEY_FILE;
 use bridge_node::keyfile::{
     KEEPER_KEY_FILE, KEY_FILE, load_existing, load_or_create_at, read_required, write_new_secret,
 };
@@ -25,7 +25,7 @@ const MAX_LINK_BYTES: u64 = 8 * 1024;
 /// else from its database (a member's node that joined: BridgeControll drops the link then, it may hold a code).
 fn net_of(dir: &Path) -> Option<Id> {
     if dir.join(ADMIN_KEY_FILE).exists() {
-        return AdminClient::load(dir, None).ok().map(|admin| admin.net().clone());
+        return bridge_node::admin_pin::info(dir).ok().map(|info| info.net);
     }
     let mut text = String::new();
     let linked = std::fs::File::open(dir.join(JOIN_LINK_FILE))

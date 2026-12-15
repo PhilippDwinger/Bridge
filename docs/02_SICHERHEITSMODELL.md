@@ -78,7 +78,8 @@ Software wie Luau), keine Timing-Lücken in Software.
     Klartext-Dateien werden beim ersten Lesen geschützt neu geschrieben. Linux/macOS: `0600` wie bisher. Schlüssel
     für die SDKs (`--agent-key`, KI-Dienst) bleiben im SDK-Format. Ein kopierter Ordner öffnet sich nur beim selben
     Windows-Benutzer; auf einen neuen PC kommt man über das Owner-Backup.
-  - **Offen**: Bridge-PIN (Argon2id) für den Admin-Schlüssel mit Sperre nach Inaktivität.
+  - **Gebaut (ADR 0044, 16.12.2026)**: Bridge-PIN (Argon2id) für den Admin-Schlüssel mit Sperre nach Inaktivität in
+    BridgeControll, „Forgot PIN“ über die 24 Wörter (docs/11 §27).
 
 ### Owner- und Admin-Schlüssel
 - **Hauptschlüssel** des Netzes: wird beim Erstellen erzeugt, als **24 Wiederherstellungs-Wörter** angezeigt (auf

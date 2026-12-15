@@ -65,6 +65,8 @@ hkdf = "0.12"
 # ES256 (P-256) only to verify passkeys (Bridge Login, ADR 0027) - inside bridge-core::crypto.
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 sha2 = "0.10"
+# Bridge PIN (docs/11 §27, ADR 0044): Argon2id turns the PIN into a key - RustCrypto, only in bridge-core::crypto.
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
 # BIP-39 recovery words (docs/06 §1): rust-bitcoin's crate, English word list only, secrets wiped on drop.
 bip39 = { version = "2", default-features = false, features = ["std", "zeroize"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
@@ -117,4 +119,9 @@ opt-level = 3
 [profile.dev.package.ed25519-dalek]
 opt-level = 3
 [profile.dev.package.sha2]
+opt-level = 3
+# The Bridge PIN (ADR 0044): Argon2id over 64 MiB takes seconds unoptimized.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
 opt-level = 3

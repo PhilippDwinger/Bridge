@@ -9,7 +9,7 @@ use bridge_core::encoding::{b64, b64_fixed, b64_var};
 use bridge_core::json::{canonical, parse_strict};
 use bridge_core::{Id, Identity};
 use bridge_net::{Backup, NetState, Service, Services, is_web_host};
-use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient, YEAR_MS};
+use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient, At, YEAR_MS};
 use bridge_node::keyfile;
 use bridge_node::texts::{fill, t};
 use bridge_sdk::BlobSource;
@@ -193,8 +193,9 @@ async fn owner_web_host(admin: &AdminClient, state: NetState) -> Result<NetState
 /// time is [`REFRESH_MS`] ago, or `force`, a new version of the backup app; a `backup` entry if none names it or the
 /// one in effect is older than [`STATEMENT_RENEW_MS`]. `settings`: what the caller wants back (BridgeControll: the
 /// node's settings).
-pub async fn make(data: &Path, settings: &Value, node_url: Option<&str>, force: bool) -> Result<Made, String> {
-    let admin = AdminClient::load(data, node_url)?;
+pub async fn make<'a>(data: &Path, settings: &Value, at: impl Into<At<'a>>, force: bool) -> Result<Made, String> {
+    let reach = at.into();
+    let admin = AdminClient::load(data, reach)?;
     let (_, state) = admin.load_state().await?;
     let state = owner_web_host(&admin, state).await?;
     let at = now();
@@ -228,7 +229,7 @@ pub async fn make(data: &Path, settings: &Value, node_url: Option<&str>, force: 
             hosts.clone(),
             Some(BACKUP_FILE),
             None,
-            node_url,
+            reach,
         )
         .await?;
         made.published = true;

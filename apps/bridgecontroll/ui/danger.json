@@ -23,6 +23,8 @@
     "nodes/*/hosting",
     "nodes/*/plugin-on",
     "nodes/*/plugin-install",
+    "nodes/*/pin-remove",
+    "nodes/*/pin-forgot",
     "restore"
   ],
   "safe": [
@@ -47,6 +49,10 @@
     "nodes/*/site-entries",
     "nodes/*/plugin-off",
     "nodes/*/plugin-check",
+    "nodes/*/pin-unlock",
+    "nodes/*/pin-lock",
+    "nodes/*/pin-set",
+    "pin/minutes",
     "bridge3/settings",
     "bridge3/*/start",
     "wizard/*",

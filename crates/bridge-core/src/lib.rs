@@ -27,6 +27,7 @@ pub mod link;
 pub mod login;
 pub mod merkle;
 pub mod mnemonic;
+pub mod pin;
 pub mod pow;
 pub mod release;
 pub mod request;

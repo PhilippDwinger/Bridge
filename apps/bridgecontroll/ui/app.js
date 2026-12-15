@@ -220,9 +220,16 @@
       options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(body || {});
     }
-    const response = await fetch(path, options);
+    let response = await fetch(path, options);
     let data = {};
     try { data = await response.json(); } catch (_) { data = {}; }
+    // The owner node's admin key is locked with the Bridge PIN (docs/11 §27.4): the PIN in the system layer, then the
+    // same request once more (its confirmation was checked above; the PIN dialog gets no pass of its own).
+    if (response.status === 423 && typeof data.pin === 'string' && method !== 'GET') {
+      if (!(await pinPrompt(data.pin))) throw new Error(data.error || t('pin.locked'));
+      response = await fetch(path, options);
+      try { data = await response.json(); } catch (_) { data = {}; }
+    }
     if (response.status === 401) {
       showLoggedOut();
       throw new Error(data.error || t('page.not_logged_in'));
@@ -233,6 +240,17 @@
       throw error;
     }
     return data;
+  }
+
+  // The Bridge PIN of owner node `node`, typed only into the system layer (docs/14 §6.1). True once unlocked.
+  async function pinPrompt(node) {
+    const done = await SYS.confirm({
+      title: sys('pin.unlock_title'), text: sys('pin.unlock_text'),
+      fields: [{ name: 'pin', label: sys('pin.field'), secret: true }],
+      ok: sys('pin.unlock'), danger: false,
+      run: (_, values) => api('POST', '/api/nodes/' + node + '/pin-unlock', { pin: values.pin }),
+    });
+    return Boolean(done);
   }
 
   function showLoggedOut() {
@@ -1636,6 +1654,7 @@
           publicSection(data, id),
           abilitiesSection(data, id),
           backupSection(data, id),
+          pinSection(data, id),
           invite,
           h('div', { class: 'bc-stack--tight' }, h('h2', { class: 'bc-h2', text: t('dash.members') }), field('member-search', t('common.search'), searchInput), members),
           rules, logBox, watch)));
@@ -2323,6 +2342,69 @@
       h('p', { class: 'bc-muted bc-p0', text }),
       b.error ? h('p', { class: 'bc-muted bc-p0', text: t('backup.error', { error: b.error }) }) : null,
       h('div', { class: 'bc-row' }, now));
+  }
+
+  // The Bridge PIN of the admin key (docs/11 §27): set, change, remove, forgotten (24 words), lock now, lock after.
+  // Every PIN and the words go only into the system layer.
+  function pinSection(data, id) {
+    const p = data.pin;
+    if (!p) return null;
+    const base = '/api/nodes/' + id + '/';
+    const done = (title) => { toast('ok', title); refresh(); };
+    const button = (label, kind, onclick) => h('button', { class: 'b-btn b-btn--' + kind + ' b-btn--sm', type: 'button', text: label, onclick });
+    const setPin = () => SYS.confirm({
+      title: p.set ? sys('pin.change_title') : sys('pin.set_title'), text: p.set ? sys('pin.change_text') : sys('pin.set_text'),
+      warn: p.set ? null : [sys('pin.set_warn'), sys('pin.set_warn_text')],
+      fields: [
+        p.set ? { name: 'old', label: sys('pin.old'), secret: true } : null,
+        { name: 'pin', label: sys('pin.new'), hint: sys('pin.rules'), secret: true },
+        { name: 'again', label: sys('pin.again'), secret: true }].filter(Boolean),
+      ok: p.set ? sys('pin.change') : sys('pin.set'), danger: false,
+      run: async (_, values) => {
+        if (values.pin !== values.again) throw new Error(t('pin.mismatch'));
+        await api('POST', base + 'pin-set', { pin: values.pin, old: values.old || '' });
+        done(p.set ? t('pin.changed') : t('pin.set_done'));
+      },
+    });
+    const removePin = () => SYS.confirm({
+      title: sys('pin.remove_title'), text: sys('pin.remove_text'),
+      fields: [{ name: 'pin', label: sys('pin.field'), secret: true }],
+      ok: sys('pin.remove'), path: base + 'pin-remove',
+      run: async (pass, values) => { await api('POST', base + 'pin-remove', { pin: values.pin }, pass); done(t('pin.removed')); },
+    });
+    const forgotPin = () => SYS.confirm({
+      title: sys('pin.forgot_title'), text: sys('pin.forgot_text'),
+      fields: [
+        { name: 'words', label: sys('wizard.words_aria'), hint: sys('restore.words_hint'), placeholder: sys('restore.words_example'), multiline: true },
+        { name: 'pin', label: sys('pin.new'), hint: sys('pin.rules'), secret: true },
+        { name: 'again', label: sys('pin.again'), secret: true }],
+      ok: sys('pin.forgot_button'), danger: false, wide: true, path: base + 'pin-forgot',
+      run: async (pass, values) => {
+        if (values.pin !== values.again) throw new Error(t('pin.mismatch'));
+        await api('POST', base + 'pin-forgot', { words: values.words, pin: values.pin }, pass);
+        done(t('pin.changed'));
+      },
+    });
+    const lockNow = (event) => act(event.currentTarget, () => api('POST', base + 'pin-lock', {}), t('pin.locked_now')).then(refresh);
+    const unlockNow = () => pinPrompt(id).then((ok) => { if (ok) refresh(); });
+    const minutes = h('select', { class: 'b-input', id: 'pin-minutes' },
+      (p.choices || []).map((m) => h('option', { value: String(m), selected: m === p.minutes, text: m < 60 ? t('pin.minutes_n', { n: m }) : t('pin.hours_n', { n: m / 60 }) })));
+    minutes.addEventListener('change', () => api('POST', '/api/pin/minutes', { minutes: Number(minutes.value) })
+      .then(() => toast('ok', t('common.saved'))).catch((error) => toast('err', t('common.failed'), error.message)));
+    const state = !p.set ? pill('warn', t('pin.none')) : p.unlocked ? pill('ok', t('pin.unlocked')) : pill('neutral', t('pin.locked_pill'));
+    const lines = [];
+    if (!p.set) lines.push(h('p', { class: 'bc-muted bc-p0', text: t('pin.none_text') }));
+    else if (p.unlocked) lines.push(h('p', { class: 'bc-muted bc-p0', text: t('pin.unlocked_text', { minutes: Math.max(1, Math.ceil((p.until || 0) / 60000)) }) }));
+    else lines.push(h('p', { class: 'bc-muted bc-p0', text: t('pin.locked_text') }));
+    if (p.wait) lines.push(h('p', { class: 'bc-muted bc-p0', text: t('pin.wait_text', { seconds: Math.ceil(p.wait / 1000) }) }));
+    const actions = !p.set ? [button(t('pin.set'), 'secondary', setPin)]
+      : [p.unlocked ? button(t('pin.lock_now'), 'secondary', lockNow) : button(t('pin.unlock'), 'primary', unlockNow),
+        button(t('pin.change'), 'ghost', setPin), button(t('pin.forgot'), 'ghost', forgotPin), button(t('pin.remove'), 'ghost', removePin)];
+    return h('div', { class: 'bc-stack--tight', id: 'pin' },
+      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2', text: t('pin.title') }), state),
+      lines,
+      h('div', { class: 'bc-row' }, actions),
+      p.set ? h('div', { class: 'b-field' }, h('label', { for: 'pin-minutes', text: t('pin.lock_after') }), h('div', { class: 'b-selectwrap' }, minutes, icon('chevron'))) : null);
   }
 
   // The 24 words are typed only into the system layer (docs/14 §6.1) - no design sees or styles that field.

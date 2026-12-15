@@ -66,7 +66,7 @@ pub fn status(app: &App, entry: &NodeEntry) -> Value {
     json!({
         "at": last.as_ref().and_then(|v| v.get("at")).cloned(),
         "hosts": last.as_ref().and_then(|v| v.get("hosts")).cloned(),
-        "error": app.backup_errors.get(&entry.id),
+        "error": app.backup_errors.get(&entry.id).map(|error| crate::pin::readable(&error)),
     })
 }
 
@@ -76,8 +76,15 @@ pub async fn backup_now(app: &App, id: &str, force: bool) -> Result<Value, Strin
     if entry.role != NodeRole::Owner {
         return Err(texts::t("backup.owner_only").into());
     }
-    let result =
-        bridge_node_cli::backup::make(&app.node_dir(&entry), &settings(&entry), Some(&entry.local_url()), force).await;
+    // A key locked with the Bridge PIN: the backup waits until it is unlocked (docs/11 §27.4).
+    let result = match crate::pin::key_for(app, &entry) {
+        Ok(key) => {
+            let url = entry.local_url();
+            let at = bridge_node::admin::At { url: Some(&url), key: key.as_ref() };
+            bridge_node_cli::backup::make(&app.node_dir(&entry), &settings(&entry), at, force).await
+        }
+        Err(error) => Err(error),
+    };
     match result {
         Ok(made) => {
             app.backup_errors.set(id, None);

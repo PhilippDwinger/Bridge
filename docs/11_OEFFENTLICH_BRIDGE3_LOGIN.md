@@ -1176,3 +1176,91 @@ Paddy (08.12., docs/14 §7 Nr. 7): ein Symbol unten rechts mit „Open BridgeCon
   `quit` (BridgeControll endet).
 - Von Hand (Test mit `#[ignore]`): Das echte Symbol erscheint, und es verschwindet, wenn die Eingabe zugeht.
 
+
+## 27. Bridge-PIN für den Admin-Schlüssel (16.12.2026, ADR 0044)
+Paddy (16.12.): „Bridge-PIN für den Admin-Schlüssel: ja.“ docs/02 §5 und ADR 0040 hatten sie als eigenen Schritt
+offen gelassen: DPAPI schützt eine **Kopie** des Ordners, aber nicht vor einem Schadprogramm, das als Paddy läuft.
+
+### 27.1 Was die PIN schützt
+- Nur `admin-key.json` des Owner-Knotens (Alltags-Schlüssel des Netzes: Siegel, Sperren, Einladungen, Regeln, Namen,
+  Meldungen). Knoten-, App- und Betreiber-Schlüssel bleiben wie bisher (Knoten müssen ohne Mensch laufen).
+- Mit PIN ist der Inhalt der Datei mit einem Schlüssel aus der PIN verschlüsselt (Argon2id → ChaCha20-Poly1305); unter
+  Windows liegt das Ganze zusätzlich in DPAPI (ADR 0040). Ohne PIN kann niemand – auch kein Programm als Paddy – mit
+  dem Admin-Schlüssel signieren, solange BridgeControll gesperrt ist.
+- Die PIN ist **freiwillig** (empfohlen; das Owner-Dashboard zeigt einen Hinweis, solange keine gesetzt ist).
+
+### 27.2 Format
+Die Datei (unter Windows im DPAPI-Umschlag) enthält dann statt des Admin-Schlüssels:
+```json
+{"v":4,"t":"admin-key-locked","net":"<netz-id>","node":"<owner-knoten-id>","url":"<adresse>","admin":"<admin-id>",
+ "pin":{"kdf":"argon2id","m":65536,"tc":3,"p":1,"salt":"<16 Byte>","nonce":"<12 Byte>","data":"<Chiffretext>"},
+ "rescue":"<für den Hauptschlüssel versiegelt>"}
+```
+- `data` = der bisherige Inhalt (`{"v":4,"t":"admin-key",…}`) Byte für Byte, verschlüsselt mit ChaCha20-Poly1305;
+  Schlüssel = Argon2id (Version 0x13) über die PIN mit `salt`, `m` KiB Speicher, `tc` Durchläufen, `p` Spuren, 32 Byte.
+  Zusätzliche Daten: `"bridge4/admin-pin\n"` ‖ kanonisches JSON von `{admin, net, node, url}` – die lesbaren Felder
+  lassen sich nicht unbemerkt ändern.
+- Neu geschrieben werden immer `m = 65536` (64 MiB), `tc = 3`, `p = 1` und neue Zufallswerte für `salt` und `nonce`.
+  Gelesen werden nur `m` 19.456–262.144, `tc` 1–10, `p` 1–4 (eine veränderte Datei kann keine 4 GiB verlangen, Z5).
+- `rescue` = derselbe Inhalt, versiegelt für den Empfangs-Schlüssel des Hauptschlüssels aus dem Genesis-Manifest
+  (`bridge-core::backup::seal`, wie das Owner-Backup). Nur die 24 Wörter öffnen ihn – wer sie hat, kann ohnehin neue
+  Admins einsetzen; es entsteht kein neuer Weg.
+- Lesbare Felder (`net`, `node`, `url`, `admin`) braucht BridgeControll ohne PIN (welches Netz, welcher Knoten).
+- Grenzen: Datei ≤ 16 KiB (wie jede Schlüsseldatei, ADR 0040).
+
+### 27.3 Regeln für die PIN
+- 6–64 Zeichen (Ziffern, Buchstaben, Zeichen), keine Steuerzeichen. Abgelehnt: alles dasselbe Zeichen (`000000`) und
+  reine Ziffernfolgen auf- oder absteigend (`123456`, `987654`). Empfohlen: 8 Zeichen oder mehr mit Buchstaben.
+- Ändern braucht die alte PIN, Entfernen die aktuelle PIN, „PIN vergessen“ die 24 Wörter.
+
+### 27.4 BridgeControll: Sperren und Entsperren
+- **Gesperrt** (nach dem Start, nach „Lock now“ und nach der Wartezeit): Der Admin-Schlüssel liegt nicht im
+  Speicher. Eine Aktion, die ihn braucht, antwortet `423` mit `{"error","pin":"<knoten>"}`; die Oberfläche fragt in der
+  System-Schicht (docs/14 §6.1) nach der PIN und wiederholt danach dieselbe Aktion einmal (ihre Bestätigung gilt weiter;
+  der PIN-Dialog bekommt keinen eigenen Pass).
+- **Entsperrt**: Der geöffnete Inhalt liegt nur im Speicher von BridgeControll (wird beim Sperren überschrieben). Jede
+  Aktion der Oberfläche (`POST`) verlängert die Zeit; Abfragen im Hintergrund nicht.
+- **Wartezeit** (Einstellung „Lock after“, für alle Netze): 5, 15 (Standard), 60 oder 240 Minuten; gespeichert in
+  `pin.json` im App-Ordner.
+- **Falsche PIN**: Ab der 5. falschen Eingabe in Folge wartet BridgeControll vor der nächsten Prüfung 30 s, danach
+  jeweils doppelt so lange, höchstens 15 min (Fehler mit der Wartezeit; das Dashboard zeigt `wait`). Es läuft höchstens eine PIN-Prüfung zur Zeit
+  (Argon2id kostet Rechenzeit und 64 MiB).
+- **Was wartet, solange gesperrt ist**: Owner-Backup (die Runde zeigt „Waiting for your Bridge PIN“), Benachrichtigung
+  über neue Meldungen, neues Siegel nach geänderter Adresse, Erneuern von Website-Versionen des Owner-Knotens (sie
+  beginnt 60 Tage vor dem Ende – jedes Entsperren in dieser Zeit reicht). Ehrlich: Das ist der Preis – ein Schlüssel,
+  den ein Programm jederzeit benutzen kann, schützt nicht vor einem Programm.
+
+### 27.5 Schnittstellen
+| Aufruf | Was |
+|---|---|
+| `POST /api/nodes/<id>/pin-unlock` `{"pin"}` | entsperrt → `{"ok","pin"}` (Zustand wie im Dashboard) |
+| `POST /api/nodes/<id>/pin-lock` | sperrt sofort |
+| `POST /api/nodes/<id>/pin-set` `{"pin","old"?}` | setzt die PIN (Owner-Knoten muss laufen: Hauptschlüssel-Karte für `rescue`) oder ändert sie (`old`) |
+| `POST /api/nodes/<id>/pin-remove` `{"pin"}` | entfernt die PIN (gefährlich: Bestätigung der System-Schicht) |
+| `POST /api/nodes/<id>/pin-forgot` `{"words","pin"}` | neue PIN mit den 24 Wörtern (gefährlich) |
+| `POST /api/pin/minutes` `{"minutes"}` | Wartezeit |
+- Im Owner-Dashboard: `pin: {set, unlocked, until, minutes, choices, wait}` (`until`, `wait` in ms ab jetzt). Oberfläche: Karte „Bridge PIN“ (Set PIN, Change,
+  Remove, Forgot PIN, Lock after), Anzeige „Locked“ / „Unlocked – locks in … min“ mit „Lock now“. Jede Eingabe von PIN
+  und 24 Wörtern geschieht in der System-Schicht.
+- **Kommandozeile**: Ist der Schlüssel gesperrt, fragt `bridge-node` nach „Bridge PIN“ (wie bei `net rescue`: unter
+  Unix verdeckt, unter Windows sichtbar, docs/06 §10). Setzen und Ändern nur in BridgeControll.
+- **Owner-Backup**: enthält den Inhalt der Datei wie er ist (mit PIN also gesperrt). Nach „Restore“ gilt dieselbe PIN;
+  wer sie nicht mehr weiß, nimmt „Forgot PIN“ mit den 24 Wörtern.
+
+### 27.6 Restrisiken (bewusst)
+- Solange entsperrt ist, kann ein Schadprogramm als Paddy den Speicher von BridgeControll lesen; ein Keylogger sieht
+  die PIN. Die Sperre verkürzt das Fenster, verhindert es nicht.
+- Wer den Ordner **und** Paddys Windows-Anmeldung hat, kann PINs offline durchprobieren. Argon2id mit 64 MiB macht
+  jeden Versuch teuer; eine 6-stellige Ziffern-PIN hält trotzdem nur Tage, nicht Jahre – daher der Rat zu längeren
+  PINs. Unter Linux fehlt die DPAPI-Schicht.
+- Die Sperre gilt für BridgeControll. Wer auf der Kommandozeile die PIN eingibt, hat den Schlüssel für diesen einen
+  Befehl offen.
+
+### 27.7 Abnahme
+- core U: PIN-Regeln; Siegeln/Öffnen; falsche PIN, geänderte Felder, Salt, Nonce, Daten, zu große Parameter → Fehler.
+- node U: Admin-Schlüssel sperren, mit PIN und mit `rescue` öffnen, ändern, entfernen; lesbare Felder ohne PIN;
+  gesperrte Datei ohne PIN → klare Meldung; fremdes `rescue`.
+- bc-t: ohne PIN wie bisher; PIN setzen → Admin-Aktion `423` → entsperren → Aktion geht; falsche PIN, Wartezeit nach
+  5 Fehlern; sperren; ändern, entfernen, vergessen (24 Wörter); Owner-Backup wartet gesperrt und läuft entsperrt.
+  „Zeit abgelaufen → wieder gesperrt“ und die Wartezeiten prüft der Unit-Test von `pin` (ohne echte Minuten).
+- CLI U: gesperrter Schlüssel fragt nach der PIN.

@@ -29,6 +29,7 @@ pub mod logfile;
 pub mod moderation;
 pub mod notify;
 pub mod ops;
+pub mod pin;
 pub mod plugins;
 pub mod powershell;
 pub mod public;
@@ -195,6 +196,8 @@ pub struct App {
     pub designs: designs::Designs,
     /// Notifications: switch, what was seen (docs/11 §24).
     pub notes: notify::Notes,
+    /// The Bridge PIN of the owner nodes: what is unlocked (docs/11 §27).
+    pub pins: pin::Pins,
 }
 
 impl App {
@@ -360,6 +363,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         renew_errors: sites::RenewErrors::default(),
         designs: designs::Designs::load(&options.app_dir, options.standard),
         notes: notify::Notes::load(&options.app_dir),
+        pins: pin::Pins::load(&options.app_dir),
         options,
     });
     // The first start makes the start menu entries if one is missing (nothing on the desktop is touched then).
@@ -400,6 +404,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         tokio::spawn(design_rounds(Arc::clone(&app))),
         tokio::spawn(notify::rounds(Arc::clone(&app))),
         tokio::spawn(tray::run(Arc::clone(&app))),
+        tokio::spawn(pin::rounds(Arc::clone(&app))),
     ];
     tracing::info!(port = addr.port(), "BridgeControll ready");
     Ok(Running { app, addr, tasks, _lock: lock })

@@ -23,6 +23,10 @@
 //! | `POST /api/qr` · `/api/settings` · `/api/quit` | QR code, start with the system, end the app |
 //! | `POST /api/notify` `{"on"}` · `/api/notify/test` | Windows notifications (docs/11 §24) |
 //! | `GET /api/designs` · `/api/designs/state`, `POST /api/designs/use` · `keep` · `revert` · `standard` · `motion` | design packages and motion (docs/14 §9) |
+//! | `POST /api/nodes/<id>/pin-unlock` · `pin-lock` · `pin-set` · `pin-remove` · `pin-forgot`, `/api/pin/minutes` | the Bridge PIN of the admin key (docs/11 §27) |
+//!
+//! An admin action while the owner node's key is locked with the Bridge PIN answers `423` `{"error","pin":<node>}`;
+//! every `POST` counts as an action of the user and keeps unlocked keys open for longer (docs/11 §27.4).
 //!
 //! Which `POST` routes are dangerous (the screens send them only after the system layer's confirmation, docs/14
 //! §6.3) says `ui/danger.json`; a test here sorts every route into it.
@@ -72,8 +76,10 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
         Ok(body) => body,
         Err(answer) => return answer,
     };
+    app.pins.touch();
     match parts.as_slice() {
         ["nodes", id, action] => node_action(app, id, action, &body).await,
+        ["pin", "minutes"] => result(crate::pin::set_minutes(app, &body)),
         ["bridge3", "settings"] => result(crate::bridge3::settings(app, &body).await),
         ["bridge3", id, action] if config::check_bridge3_id(id).is_ok() => match *action {
             "start" => result(crate::bridge3::start(app, id).await),
@@ -123,7 +129,11 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
 fn result(result: Result<Value, String>) -> Answer {
     match result {
         Ok(value) => Answer::json(200, &value),
-        Err(error) => Answer::error(400, &error),
+        // The admin key is locked with the Bridge PIN: the screens ask for it and try again (docs/11 §27.4).
+        Err(error) => match crate::pin::split_locked(&error) {
+            Some((text, node)) => Answer::json(423, &json!({"error": text, "pin": node})),
+            None => Answer::error(400, &error),
+        },
     }
 }
 
@@ -234,6 +244,11 @@ async fn node_action(app: &App, id: &str, action: &str, body: &Map<String, Value
         "plugin-on" => result(crate::plugins::switch(app, id, body, false).await),
         "plugin-check" => result(crate::plugins::check(app, id, body).await),
         "plugin-install" => result(crate::plugins::install(app, id, body).await),
+        "pin-unlock" => result(crate::pin::unlock(app, id, body).await),
+        "pin-lock" => result(crate::pin::lock(app, id).await),
+        "pin-set" => result(crate::pin::set(app, id, body).await),
+        "pin-remove" => result(crate::pin::remove(app, id, body).await),
+        "pin-forgot" => result(crate::pin::forgot(app, id, body).await),
         _ => Answer::error(404, texts::t("common.not_found")),
     }
 }

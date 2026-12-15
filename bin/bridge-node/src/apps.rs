@@ -21,7 +21,7 @@ use bridge_core::encoding::{b64, b64_fixed};
 use bridge_core::json::parse_strict;
 use bridge_core::{Id, Identity, Statement};
 use bridge_net::{Member, NetState, Retire, is_web_host};
-use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient, Submitted, YEAR_MS};
+use bridge_node::admin::{ADMIN_KEY_FILE, AdminClient, At, Submitted, YEAR_MS};
 use bridge_node::keyfile;
 use bridge_node::texts::{fill, t};
 use bridge_sdk::{AppDraft, AppVersion, BlobSource, Client, SdkError};
@@ -132,8 +132,8 @@ pub fn owner(data: &Path) -> Result<Identity, String> {
 
 /// Makes sure the owner key of the folder is a member (the admin key of the same folder admits it if needed, like
 /// `app publish` does). Returns its ID.
-pub async fn admit_owner(data: &Path, node_url: Option<&str>) -> Result<Id, String> {
-    Owner::open(data, node_url).await?;
+pub async fn admit_owner<'a>(data: &Path, at: impl Into<At<'a>>) -> Result<Id, String> {
+    Owner::open(data, at.into()).await?;
     Ok(owner(data)?.id().clone())
 }
 
@@ -176,11 +176,11 @@ pub(crate) struct Owner {
 }
 
 impl Owner {
-    pub(crate) async fn open(data: &Path, node_url: Option<&str>) -> Result<Self, String> {
+    pub(crate) async fn open(data: &Path, at: At<'_>) -> Result<Self, String> {
         if !data.join(ADMIN_KEY_FILE).exists() && data.join(keyfile::KEY_FILE).exists() {
-            return Self::open_member(data, node_url).await;
+            return Self::open_member(data, at.url).await;
         }
-        let admin = AdminClient::load(data, node_url)?;
+        let admin = AdminClient::load(data, at)?;
         let (_, mut state) = admin.load_state().await?;
         let owner_id = owner(data)?.id().clone();
         if !state.is_member(&owner_id, now()) {
@@ -354,10 +354,10 @@ const DELETE_WAIT: Duration = Duration::from_secs(30);
 
 /// `app delete` (docs/07 §10): a `retire` entry signed with the app key and the owner key of the folder, handed to the
 /// owner node; once the log has it, the app key is removed. Returns the names that ended with the app.
-pub async fn delete(data: &Path, app: &Id, node_url: Option<&str>) -> Result<Vec<String>, String> {
+pub async fn delete<'a>(data: &Path, app: &Id, at: impl Into<At<'a>>) -> Result<Vec<String>, String> {
     let (key, _) = load(data, app)?;
     let owner_key = owner(data)?;
-    let owner = Owner::open(data, node_url).await?;
+    let owner = Owner::open(data, at.into()).await?;
     let at = now();
     let names: Vec<String> =
         owner.state.names_for(app, at).into_iter().map(|resolved| resolved.info.name.name.clone()).collect();
@@ -404,17 +404,17 @@ pub struct Done {
 
 /// `app publish`: a new version from `folder` (version +1; hosts as given, else those of the current version, else
 /// the owner node).
-pub async fn publish(
+pub async fn publish<'a>(
     data: &Path,
     app: &Id,
     folder: &Path,
     hosts: Vec<Id>,
     entry: Option<&str>,
     description: Option<&str>,
-    node_url: Option<&str>,
+    at: impl Into<At<'a>>,
 ) -> Result<Done, String> {
     let (key, name) = load(data, app)?;
-    publish_key(data, &key, name, folder, hosts, entry, description, node_url).await
+    publish_key(data, &key, name, folder, hosts, entry, description, at.into()).await
 }
 
 /// Like [`publish`] with the app key given (the owner backup keeps its own key, docs/12 §10).
@@ -427,10 +427,10 @@ pub(crate) async fn publish_key(
     hosts: Vec<Id>,
     entry: Option<&str>,
     description: Option<&str>,
-    node_url: Option<&str>,
+    at: At<'_>,
 ) -> Result<Done, String> {
     let app = key.id();
-    let owner = Owner::open(data, node_url).await?;
+    let owner = Owner::open(data, at).await?;
     let current = owner.current(app).await;
     let hosts = if !hosts.is_empty() {
         hosts
@@ -465,15 +465,15 @@ pub(crate) async fn publish_key(
 }
 
 /// `app hosts`: a new version with the same files and changed hosts.
-pub async fn change_hosts(
+pub async fn change_hosts<'a>(
     data: &Path,
     app: &Id,
     add: Vec<Id>,
     remove: Vec<Id>,
-    node_url: Option<&str>,
+    at: impl Into<At<'a>>,
 ) -> Result<Done, String> {
     let (key, _) = load(data, app)?;
-    let owner = Owner::open(data, node_url).await?;
+    let owner = Owner::open(data, at.into()).await?;
     let current = owner.current(app).await.ok_or(t("apps.no_version"))?;
     let mut hosts: Vec<Id> = current.manifest.hosts.iter().filter(|host| !remove.contains(host)).cloned().collect();
     for host in add {
@@ -502,14 +502,14 @@ pub const RENEW_WITHOUT_LOST_HOSTS_MS: i64 = 14 * 24 * 3600 * 1000;
 
 /// `app renew` (docs/07 §9): if the current version of `app` ends within [`RENEW_BEFORE_MS`], a new version with the
 /// same files, hosts and texts, valid for a year again - visitors notice nothing. `Ok(None)`: not due yet.
-pub async fn renew(data: &Path, app: &Id, node_url: Option<&str>) -> Result<Option<Done>, String> {
-    renew_at(data, app, node_url, now()).await
+pub async fn renew<'a>(data: &Path, app: &Id, at: impl Into<At<'a>>) -> Result<Option<Done>, String> {
+    renew_at(data, app, at.into(), now()).await
 }
 
 /// [`renew`] as if it were `at` (only for the decision whether it is due; the new version is signed with the clock).
-async fn renew_at(data: &Path, app: &Id, node_url: Option<&str>, at: i64) -> Result<Option<Done>, String> {
+async fn renew_at(data: &Path, app: &Id, reach: At<'_>, at: i64) -> Result<Option<Done>, String> {
     let (key, _) = load(data, app)?;
-    let owner = Owner::open(data, node_url).await?;
+    let owner = Owner::open(data, reach).await?;
     let current = owner.current(app).await.ok_or(t("apps.no_version"))?;
     let left = current.statement.times().1.saturating_sub(at);
     if left > RENEW_BEFORE_MS {
@@ -651,7 +651,7 @@ mod tests {
         let (folder, _) = app_folder(100)?;
         let app = create(&data, "Meine Seite")?;
         // Without the node's address: no way to publish.
-        assert!(publish(&data, &app, folder.path(), Vec::new(), None, None, None).await.is_err());
+        assert!(publish(&data, &app, folder.path(), Vec::new(), None, None, At::default()).await.is_err());
         net.kept(&node, &keeper).await?;
         net.synced(&node).await?;
         // The node hosts nothing yet (no web seal): refused with the member's explanation.
@@ -722,15 +722,15 @@ mod tests {
         let first = publish(&data, &app, folder.path(), vec![net.owner.id(), host.id()], None, None, url).await?;
         assert_eq!(first.version, 1);
         let ends = |data: PathBuf, app: Id| async move {
-            let owner = Owner::open(&data, url).await?;
+            let owner = Owner::open(&data, url.into()).await?;
             let current = owner.current(&app).await.ok_or("no version")?;
             Ok::<_, String>((current.manifest.version, current.statement.times().1))
         };
         assert!(renew(&data, &app, url).await?.is_none(), "a fresh version is not due");
         let (_, end) = ends(data.clone(), app.clone()).await?;
-        assert!(renew_at(&data, &app, url, end - RENEW_BEFORE_MS - DAY).await?.is_none(), "not yet");
+        assert!(renew_at(&data, &app, url.into(), end - RENEW_BEFORE_MS - DAY).await?.is_none(), "not yet");
 
-        let renewed = renew_at(&data, &app, url, end - 30 * DAY).await?.ok_or("due 30 days before the end")?;
+        let renewed = renew_at(&data, &app, url.into(), end - 30 * DAY).await?.ok_or("due 30 days before the end")?;
         assert_eq!((renewed.version, renewed.hosts.clone()), (2, vec![net.owner.id(), host.id()]));
         let entry = b"<!doctype html><h1>Hallo Bridge-App</h1>";
         served(&format!("{}/app/{app}/", net.owner.url), entry).await?;
@@ -740,11 +740,11 @@ mod tests {
 
         // The host loses its web seal: a month before the end the renewal waits for it ...
         net.seal_as(&host, "gateway").await?;
-        let waits = renew_at(&data, &app, url, new_end - 30 * DAY).await;
+        let waits = renew_at(&data, &app, url.into(), new_end - 30 * DAY).await;
         assert!(waits.as_ref().err().is_some_and(|error| error.contains(host.id().as_str())), "{:?}", waits.err());
         assert_eq!(ends(data.clone(), app.clone()).await?.0, 2, "nothing published");
         // ... ten days before it goes on without it; the host is told to stop.
-        let without = renew_at(&data, &app, url, new_end - 10 * DAY).await?.ok_or("due without the host")?;
+        let without = renew_at(&data, &app, url.into(), new_end - 10 * DAY).await?.ok_or("due without the host")?;
         assert_eq!(
             (without.version, without.hosts.clone(), without.retired.clone()),
             (3, vec![net.owner.id()], vec![host.id()])

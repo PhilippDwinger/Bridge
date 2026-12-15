@@ -4,6 +4,7 @@
 //! - Signatures: Ed25519 with domain separation (`"bridge4/<domain>\n" + canonical bytes`), strict verification.
 //! - Key agreement: X25519, only contributory results are accepted (no all-zero shared secret).
 //! - Key derivation: HKDF-SHA256. Encryption: ChaCha20-Poly1305. Hash: SHA-256.
+//! - Keys from a PIN (Bridge PIN, ADR 0044): Argon2id (RFC 9106, version 0x13), only with bounded parameters.
 //! - Secret files on disk (ADR 0040): the operating system's key store (Windows DPAPI, user scope) through
 //!   `bridge-oskey`, bound to [`OS_ENTROPY`].
 //! - Passkeys (Bridge Login, ADR 0027): only *verifying* WebAuthn signatures - ES256 (ECDSA P-256 + SHA-256, key as
@@ -226,6 +227,18 @@ pub(crate) fn agree_static(secret: &StaticSecret, peer: &[u8; 32]) -> CoreResult
 pub(crate) fn derive_key(ikm: &[u8], salt: &[u8], info: &[u8]) -> CoreResult<SecretKey> {
     let mut key = Zeroizing::new([0u8; 32]);
     Hkdf::<Sha256>::new(Some(salt), ikm).expand(info, key.as_mut_slice()).map_err(|_| CoreError::CannotOpen)?;
+    Ok(key)
+}
+
+/// Argon2id (version 0x13) of `secret` with `salt` to a 32-byte key: `m_kib` KiB of memory, `passes` passes, `lanes`
+/// lanes. The caller ([`crate::pin`]) bounds the parameters; the library refuses what it cannot do.
+pub(crate) fn argon2id(secret: &[u8], salt: &[u8], m_kib: u32, passes: u32, lanes: u32) -> CoreResult<SecretKey> {
+    use argon2::{Algorithm, Argon2, Params, Version};
+    let params = Params::new(m_kib, passes, lanes, Some(32)).map_err(|_| CoreError::format("argon2: parameters"))?;
+    let mut key = Zeroizing::new([0u8; 32]);
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(secret, salt, key.as_mut_slice())
+        .map_err(|_| CoreError::format("argon2: input"))?;
     Ok(key)
 }
 

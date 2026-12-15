@@ -331,7 +331,10 @@ pub(crate) fn admin_client(app: &App, entry: &NodeEntry) -> Result<AdminClient, 
     if entry.role != NodeRole::Owner {
         return Err(texts::t("ops.owner_only").into());
     }
-    AdminClient::load(&app.node_dir(entry), Some(&entry.local_url()))
+    // A key locked with the Bridge PIN (docs/11 §27): the opened one from memory, else "locked" (423).
+    let key = crate::pin::key_for(app, entry)?;
+    let url = entry.local_url();
+    AdminClient::load(&app.node_dir(entry), bridge_node::admin::At { url: Some(&url), key: key.as_ref() })
 }
 
 /// Runs a request to a node of this PC again (at most four tries, a second apart) while the node answers
@@ -1510,6 +1513,7 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
     }
     answer["bridge3"] = crate::bridge3::view(app, id).await;
     answer["backup"] = crate::backup::status(app, &entry);
+    answer["pin"] = app.pins.view(&entry.id, &app.node_dir(&entry));
     let now = now_ms();
     let dir = app.node_dir(&entry);
     let locals = local_nodes(app).await;
