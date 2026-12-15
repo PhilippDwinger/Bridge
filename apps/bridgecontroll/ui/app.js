@@ -1649,7 +1649,8 @@
           pluginsSection(data, id),
           bridge3Section(data, id),
           reportsSection(data, id),
-          namesSection(data, id)),
+          namesSection(data, id),
+          filesSection(data, id)),
         h('aside', { class: 'bc-cols__side', 'aria-label': t('dash.side_aria') },
           publicSection(data, id),
           abilitiesSection(data, id),
@@ -1713,6 +1714,7 @@
           h('div', { class: 'b-field' }, h('span', { class: 'b-flabel', text: t('member.node_id') }),
             node.node_id ? h('span', { class: 'bc-mono', id: 'node-id', text: node.node_id }) : h('span', { class: 'bc-muted', text: '–' })),
           memberSites(data),
+          filesSection(data, node.id),
           hostingSection(data, node.id),
           pluginsSection(data, node.id)),
         h('aside', { class: 'bc-cols__side' },
@@ -2342,6 +2344,81 @@
       h('p', { class: 'bc-muted bc-p0', text }),
       b.error ? h('p', { class: 'bc-muted bc-p0', text: t('backup.error', { error: b.error }) }) : null,
       h('div', { class: 'bc-row' }, now));
+  }
+
+  // Files in the network (docs/09 §4b): a file of this PC goes encrypted onto the storage nodes; Save brings it back
+  // into Downloads, Check probes every piece, Repair moves lost ones, Remove forgets it (system layer).
+  function fileLevelName(l) {
+    const names = { '6+4': t('files.level_strong'), '4+2': t('files.level_good'), '2+1': t('files.level_small'),
+      '1+1': t('files.level_two'), '1+0': t('files.level_one') };
+    return names[l.k + '+' + l.m] || l.k + '+' + l.m;
+  }
+
+  function filesSection(data, id) {
+    const f = data.files;
+    if (!f) return null;
+    const base = '/api/nodes/' + id + '/';
+    const when = (ms) => new Date(ms).toLocaleDateString('en-GB', { dateStyle: 'medium' });
+    const button = (label, kind, onclick) => h('button', { class: 'b-btn b-btn--' + kind + ' b-btn--sm', type: 'button', text: label, onclick });
+    const rows = f.files.map((file) => {
+      const meta = file.damaged ? [pill('err', t('files.damaged_pill'))]
+        : [chip(fileLevelName(file)), h('span', { class: 'bc-muted', text: bytesText(file.size) + ' · ' + t('files.stored_on', { when: when(file.created) }) })];
+      if (file.error) meta.push(h('span', { class: 'b-hint b-hint--err', text: file.error }));
+      const save = (event) => act(event.currentTarget, () => api('POST', base + 'file-save', { file: file.id }))
+        .then((result) => { if (result) toast('ok', t('files.saved'), result.path); });
+      const check = (event) => act(event.currentTarget, () => api('POST', base + 'file-check', { file: file.id })).then((result) => {
+        if (!result) return;
+        if (result.ok === result.all) toast('ok', t('files.check_ok', { all: result.all }));
+        else toast('warn', t('files.check_some', { ok: result.ok, all: result.all }), result.readable ? t('files.check_repair') : t('files.check_lost'));
+        refresh();
+      });
+      const repair = (event) => act(event.currentTarget, () => api('POST', base + 'file-repair', { file: file.id })).then((result) => {
+        if (result) { toast('ok', result.moved ? t('files.repaired', { n: result.moved }) : t('files.nothing_to_repair')); refresh(); }
+      });
+      const remove = () => SYS.confirm({ title: sys('files.remove_title', { name: file.name }), text: sys('files.remove_text'),
+        ok: sys('files.remove'), path: base + 'file-remove',
+        run: (pass) => api('POST', base + 'file-remove', { file: file.id }, pass).then(() => { toast('ok', t('files.removed')); refresh(); }) });
+      const actions = file.damaged ? [button(t('files.remove'), 'ghost', remove)]
+        : [button(t('files.save'), 'secondary', save), button(t('files.check'), 'ghost', check), button(t('files.repair'), 'ghost', repair),
+          button(t('files.remove'), 'ghost', remove)];
+      return h('div', { class: 'srv', 'data-file': file.id },
+        h('div', { class: 'srv__body' }, h('span', { class: 'srv__name', text: file.name }), h('div', { class: 'srv__meta' }, meta)),
+        h('div', { class: 'srv__actions' }, actions));
+    });
+    return h('section', { class: 'bc-stack--tight bc-section-gap', 'aria-label': t('files.title'), id: 'files' },
+      h('div', { class: 'bc-row bc-row--between' }, h('h2', { class: 'bc-h2 bc-list-title', text: t('files.title') }),
+        h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', disabled: !f.computers, onclick: () => storeFileDialog(id, f) }, icon('plus'), t('files.store'))),
+      h('p', { class: 'bc-muted bc-p0', text: f.computers ? t('files.lead', { n: f.computers }) : t('files.no_storage') }),
+      rows.length ? h('div', { class: 'bc-list' }, rows) : h('p', { class: 'bc-muted bc-p0', text: t('files.none') }));
+  }
+
+  function storeFileDialog(id, f) {
+    const path = h('input', { class: 'b-input b-input--mono', autocomplete: 'off', spellcheck: 'false', placeholder: t('files.path_example') });
+    const best = f.levels.find((l) => l.ok);
+    const level = h('select', { class: 'b-input', id: 'file-level' }, f.levels.map((l) => h('option', {
+      value: l.k + '+' + l.m, disabled: !l.ok, selected: l === best,
+      text: fileLevelName(l) + ' – ' + (l.ok
+        ? (l.m ? t('files.level_text', { needs: l.needs, fail: l.m }) : t('files.level_one_text'))
+        : t('files.level_needs', { needs: l.needs, have: f.computers })),
+    })));
+    const warn = h('p', { class: 'b-hint b-hint--err bc-p0', text: t('files.one_copy_warn') });
+    const sync = () => { warn.hidden = level.value !== '1+0'; };
+    level.addEventListener('change', sync);
+    sync();
+    const body = [
+      field('file-path', t('files.path'), path, t('files.path_hint', { max: bytesText(f.max_bytes) })),
+      h('div', { class: 'b-field' }, h('label', { for: 'file-level', text: t('files.level') }), h('div', { class: 'b-selectwrap' }, level, icon('chevron'))),
+      warn,
+      h('p', { class: 'bc-muted bc-p0', text: t('files.store_note') }),
+    ];
+    formDialog(t('files.store_title'), t('files.store_lead'), body, t('files.store_button'), async () => {
+      setFieldError('file-path', null);
+      const [k, m] = level.value.split('+').map(Number);
+      const result = await api('POST', '/api/nodes/' + id + '/file-store', { path: path.value, k, m });
+      toast('ok', t('files.stored'), result.file.name);
+      refresh();
+      return true;
+    }, { wide: true });
   }
 
   // The Bridge PIN of the admin key (docs/11 §27): set, change, remove, forgotten (24 words), lock now, lock after.

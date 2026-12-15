@@ -24,6 +24,7 @@
     "nodes/*/plugin-on",
     "nodes/*/plugin-install",
     "nodes/*/pin-remove",
+    "nodes/*/file-remove",
     "nodes/*/pin-forgot",
     "restore"
   ],
@@ -50,6 +51,10 @@
     "nodes/*/plugin-off",
     "nodes/*/plugin-check",
     "nodes/*/pin-unlock",
+    "nodes/*/file-store",
+    "nodes/*/file-save",
+    "nodes/*/file-check",
+    "nodes/*/file-repair",
     "nodes/*/pin-lock",
     "nodes/*/pin-set",
     "pin/minutes",

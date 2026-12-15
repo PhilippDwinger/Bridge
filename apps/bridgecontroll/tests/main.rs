@@ -10,6 +10,7 @@ mod bridge3;
 mod browser;
 mod control;
 mod designs;
+mod files;
 mod hosts;
 mod login_node;
 mod member_sites;

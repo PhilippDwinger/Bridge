@@ -330,8 +330,24 @@ impl Client {
     }
 
     /// Fetches and verifies the node's info, then logs in (solving a proof-of-work puzzle if the node asks for one).
-    /// In a network the login carries a `home` statement: this node is the client's home gateway.
+    /// In a network the login carries a `home` statement: this node is the client's home gateway. A refusal with
+    /// `RATE_LIMITED` and a short wait is tried again after that wait (a few times), like the uploads do.
     pub async fn connect(&mut self) -> SdkResult<()> {
+        let mut tries = 1;
+        loop {
+            match self.connect_once().await {
+                Err(SdkError::Node { code, retry_after: Some(wait), .. })
+                    if code == "RATE_LIMITED" && wait <= apps::MAX_RATE_WAIT_S && tries < apps::RATE_LIMIT_TRIES =>
+                {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs(u64::from(wait.max(1)))).await;
+                }
+                other => return other,
+            }
+        }
+    }
+
+    async fn connect_once(&mut self) -> SdkResult<()> {
         let card = self.fetch_info().await?;
         let net = self.net.clone().ok_or_else(|| SdkError::Untrusted("no network".into()))?;
         let challenge = Self::check(self.http.post("/v4/auth/challenge", None, b"{}".to_vec()).await?)?;

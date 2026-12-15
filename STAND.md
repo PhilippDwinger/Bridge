@@ -73,7 +73,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Bereich | Feature | Status | Code | Tests | Teil | Was fehlt |
 |---|---|---|---|---|---|---|
 | Speicher | Speicher fürs Netz (`--storage-gib`, Siegel) | fertig | node `storage.rs`, bc `storage.rs` | bc-t `storage` | P8.6 | – |
-| Speicher | Verteilter Speicher (Erasure 6+4, Proben, Reparatur) | halb | core `erasure.rs`, sdk/rust `storage.rs` | e2e `phase5_storage` | P5 | nur SDK, keine UI; Karte nur beim Besitzer (keine Sicherung) |
+| Speicher | Verteilter Speicher (Erasure 6+4, Proben, Reparatur) | fertig | core `erasure.rs`, sdk/rust `storage.rs`, bc `files.rs` + `ui/app.js` (Abschnitt „Files“: speichern mit Stufe 6+4 … 1+0, Save in Downloads, Check, Repair, Remove, Verlängern im Hintergrund) | e2e `phase5_storage`; U bc `files`; bc-t `files` | P5, docs/09 §4b | Karte nur auf diesem PC (keine Sicherung); ein Streifen ≤ 384 MiB; Bridge Drive (Ordner, Teilen) fehlt |
 | Speicher | Bridge Drive (geteilte Ordner) | geplant | – | – | P9 | alles |
 | Rechnen | WASM-Rechnen mit Stichproben | halb | `bridge-wasm`, node `compute.rs`, sdk/rust `compute.rs` | e2e `phase5_compute` | P5 | nur SDK/Siegel, keine UI |
 | Plugins | Fremde Plugins (Fähigkeiten, Not-Aus) – **Beta** | halb | node `plugins.rs`, CLI `plugin`, bc `plugins.rs` + Abschnitt „Plugins“ (Beta) im Dashboard | e2e `phase5_plugins`, bc-t `plugins`, U | P5, UI 14.12. | Aufruf nur aus dem Rust-SDK; Katalog im Netz, mehrere Knoten je Plugin, Aufrufe aus allen SDKs und Websites (docs/09 §12 „Beta“); Entfernen = Ausschalten |

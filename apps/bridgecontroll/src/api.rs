@@ -24,6 +24,7 @@
 //! | `POST /api/notify` `{"on"}` · `/api/notify/test` | Windows notifications (docs/11 §24) |
 //! | `GET /api/designs` · `/api/designs/state`, `POST /api/designs/use` · `keep` · `revert` · `standard` · `motion` | design packages and motion (docs/14 §9) |
 //! | `POST /api/nodes/<id>/pin-unlock` · `pin-lock` · `pin-set` · `pin-remove` · `pin-forgot`, `/api/pin/minutes` | the Bridge PIN of the admin key (docs/11 §27) |
+//! | `GET /api/nodes/<id>/files`, `POST …/file-store` · `file-save` · `file-check` · `file-repair` · `file-remove` | files in the network (docs/09 §4b) |
 //!
 //! An admin action while the owner node's key is locked with the Bridge PIN answers `423` `{"error","pin":<node>}`;
 //! every `POST` counts as an action of the user and keeps unlocked keys open for longer (docs/11 §27.4).
@@ -60,6 +61,7 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
             ["nodes", id, "dashboard"] => result(ops::dashboard(app, id, call.query).await),
             ["nodes", id, "log"] => log(app, id, call.query),
             ["nodes", id, "storage"] if config::check_id(id).is_ok() => result(crate::storage::view(app, id).await),
+            ["nodes", id, "files"] if config::check_id(id).is_ok() => result(crate::files::list(app, id).await),
             ["bridge3", id, "log"] if config::check_bridge3_id(id).is_ok() => {
                 log_of(app, &crate::bridge3::proc_id(id), call.query)
             }
@@ -244,6 +246,11 @@ async fn node_action(app: &App, id: &str, action: &str, body: &Map<String, Value
         "plugin-on" => result(crate::plugins::switch(app, id, body, false).await),
         "plugin-check" => result(crate::plugins::check(app, id, body).await),
         "plugin-install" => result(crate::plugins::install(app, id, body).await),
+        "file-store" => result(crate::files::store(app, id, body).await),
+        "file-save" => result(crate::files::save(app, id, body).await),
+        "file-check" => result(crate::files::check(app, id, body).await),
+        "file-repair" => result(crate::files::repair(app, id, body).await),
+        "file-remove" => result(crate::files::remove(app, id, body).await),
         "pin-unlock" => result(crate::pin::unlock(app, id, body).await),
         "pin-lock" => result(crate::pin::lock(app, id).await),
         "pin-set" => result(crate::pin::set(app, id, body).await),

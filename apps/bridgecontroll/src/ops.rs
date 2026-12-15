@@ -1507,6 +1507,7 @@ pub async fn dashboard(app: &App, id: &str, query: &str) -> Result<Value, String
     let mut answer = json!({"node": overview_row(app, &entry).await, "public": crate::public::summary(app).await});
     answer["hosting"] = hosting_view(app, &entry).await;
     answer["plugins"] = crate::plugins::view(app, &entry).await;
+    answer["files"] = crate::files::view(app, &entry).await;
     if entry.role != NodeRole::Owner {
         answer["sites"] = member_sites(app, &entry).await;
         return Ok(answer);

@@ -23,6 +23,7 @@ pub mod bridge3;
 pub mod browser;
 pub mod config;
 pub mod designs;
+pub mod files;
 pub mod http;
 pub mod keeper;
 pub mod logfile;
@@ -134,6 +135,8 @@ pub struct Options {
     pub tray: Option<tray::SharedTray>,
     /// After this long a tray icon process that ended by itself is started again.
     pub tray_restart: Duration,
+    /// Where "Save" puts files from the network (docs/09 §4b; tests use a folder of their own).
+    pub downloads: PathBuf,
 }
 
 impl Options {
@@ -158,6 +161,7 @@ impl Options {
             notify_interval: Duration::from_secs(30),
             tray: None,
             tray_restart: Duration::from_secs(30),
+            downloads: files::system_downloads(),
         }
     }
 }
@@ -198,6 +202,8 @@ pub struct App {
     pub notes: notify::Notes,
     /// The Bridge PIN of the owner nodes: what is unlocked (docs/11 §27).
     pub pins: pin::Pins,
+    /// Files in the network: the maps of this PC's nodes (docs/09 §4b).
+    pub files: files::Files,
 }
 
 impl App {
@@ -364,6 +370,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         designs: designs::Designs::load(&options.app_dir, options.standard),
         notes: notify::Notes::load(&options.app_dir),
         pins: pin::Pins::load(&options.app_dir),
+        files: files::Files::default(),
         options,
     });
     // The first start makes the start menu entries if one is missing (nothing on the desktop is touched then).
@@ -405,6 +412,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         tokio::spawn(notify::rounds(Arc::clone(&app))),
         tokio::spawn(tray::run(Arc::clone(&app))),
         tokio::spawn(pin::rounds(Arc::clone(&app))),
+        tokio::spawn(files::rounds(Arc::clone(&app))),
     ];
     tracing::info!(port = addr.port(), "BridgeControll ready");
     Ok(Running { app, addr, tasks, _lock: lock })

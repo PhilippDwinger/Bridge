@@ -67,6 +67,67 @@ damit kein Speicher nur so wenig annimmt, dass keine Daten voll gespeichert werd
   der Knoten noch kein Speicher-Knoten: beim Owner-Knoten dieses PCs „Als Speicher-Knoten siegeln“ (neues Siegel mit
   seinen Diensten + `storage`, Stufe bleibt), sonst der Hinweis, den Knoten-Ausweis an den Owner zu schicken.
 
+## 4b. Dateien in BridgeControll (Besitzer-Seite, 16.12.2026)
+Paddy (16.12.): „Oberfläche für den verteilten Speicher – Speicher zuerst, weil Bridge Drive darauf aufbaut.“ Das ist
+die Grundlage; Ordner, Teilen und Synchronisieren (Bridge Drive) kommen später darauf.
+- **Wo**: im Dashboard jedes Knotens dieses PCs (Owner- und Mitglieds-Knoten) der Abschnitt **„Files“**. Die Dateien
+  gehören dem Schlüssel `owner-key.json` des Knoten-Ordners (der Schlüssel, der auch Websites veröffentlicht; ein
+  Mitglied des Netzes). Beim Owner-Knoten nimmt BridgeControll ihn beim ersten Speichern als Mitglied auf (Admin-
+  Schlüssel, ggf. Bridge-PIN, docs/11 §27); beim Mitglieds-Knoten ist er dessen Hüter.
+- **Speicher-Knoten**: aus dem Log des eigenen Knotens alle mit aktivem Siegel `storage` (Stufe ≥ 1, §4), gebannte
+  und widerrufene nicht, mit Adresse in der Karte (LAN-only-Knoten haben keine und fallen weg).
+- **Sicherheit der Datei** (Auswahl beim Speichern; nur was das Netz gerade schafft, ist wählbar – die anderen stehen
+  daneben mit „needs N computers, your network has M“):
+
+  | Stufe | `k + m` | Computer | dürfen ausfallen | Platz |
+  |---|---|---|---|---|
+  | Strong | 6 + 4 | 10 | 4 | 1,67-fach |
+  | Good | 4 + 2 | 6 | 2 | 1,5-fach |
+  | Small network | 2 + 1 | 3 | 1 | 1,5-fach |
+  | Two copies | 1 + 1 | 2 | 1 | 2-fach |
+  | One copy | 1 + 0 | 1 | keiner | 1-fach (Warnung: fällt der eine Computer aus, ist die Datei weg) |
+
+  Vorgewählt ist die stärkste mögliche Stufe. „Computer“ heißt wie in §4: verschiedene Knoten mit verschiedenen Hosts
+  der ersten Adresse. Ein Netz auf einem einzigen PC schafft daher nur „One copy“ – ehrlich angezeigt.
+- **Speichern**: der Pfad einer Datei auf diesem PC (Textfeld wie bei Websites; die Oberfläche schickt keine Inhalte,
+  Anfragen sind auf 64 KiB begrenzt). Höchstens `k × 64 MiB` (ein Stück ≤ 64 MiB, §2) und höchstens **384 MiB**; die
+  Datei wird ganz im Speicher verarbeitet. Name = Dateiname (höchstens 200 Zeichen, ohne Steuerzeichen, kein Pfad).
+  Kontingent beachten: ein Speicher-Knoten nimmt je Mitglied nach dessen Stufe an (07 §1: Stufe 0 = 50 MiB).
+- **Die Karte** (§3) liegt im App-Ordner unter `files/<knoten>/<datei>.json` (`<datei>` = 16 Zufallsbytes,
+  Base64url), geschützt wie ein Schlüssel (DPAPI, ADR 0040): `{"v":1,"t":"bc-file","name","map":{…§3…}}`. Höchstens
+  **1000** Dateien je Knoten; beim Lesen streng geprüft (kaputte Dateien erscheinen als „damaged“, werden nie
+  überschrieben).
+- **Holen** („Save“): legt die Datei in den Ordner **Downloads** des Benutzers, nie über eine vorhandene Datei
+  („Name (2).ext“ …); die Antwort nennt den Pfad. Jedes Stück wird gegen seine Blob-ID geprüft, der Chiffretext ist
+  authentisiert (§2) – ein falscher Speicher-Knoten kann nichts unterschieben.
+- **Prüfen** („Check“, §5): jedes Stück; Anzeige „10 of 10 ok“ oder was fehlt bzw. falsch ist.
+  **Reparieren** („Repair“, §7): fehlende und falsche Stücke auf neue Speicher-Knoten; die neue Karte ersetzt die alte
+  erst, wenn alles hochgeladen ist (die alte bleibt sonst).
+- **Verlängern** (Hintergrund): Stücke sind 30 Tage angeheftet (07 §1). Alle 6 Stunden heftet BridgeControll jede
+  Datei neu an, deren letzte Verlängerung 7 Tage her ist (nur bei laufendem Knoten); bestätigen nicht alle Halter,
+  folgt eine Reparatur, wenn genug Speicher-Knoten da sind. Probleme stehen an der Datei.
+- **Entfernen** („Remove“, gefährlich – Bestätigung der System-Schicht): BridgeControll vergisst die Karte; die Stücke
+  laufen bei den Speicher-Knoten nach höchstens 30 Tagen ab. Danach ist die Datei nicht mehr zu holen.
+- **Schnittstellen** (BridgeControll):
+
+  | Aufruf | Was |
+  |---|---|
+  | `GET /api/nodes/<id>/files` | `{files:[{id,name,size,k,m,created,renewed,error}], levels:[{k,m,needs,ok}], computers}` |
+  | `POST /api/nodes/<id>/file-store` `{"path","k","m"}` | speichert → die neue Zeile |
+  | `POST /api/nodes/<id>/file-save` `{"file"}` | holt in Downloads → `{"path"}` |
+  | `POST /api/nodes/<id>/file-check` `{"file"}` | `{"ok","missing","false"}` (Anzahl Stücke) |
+  | `POST /api/nodes/<id>/file-repair` `{"file"}` | `{"moved"}` |
+  | `POST /api/nodes/<id>/file-remove` `{"file"}` | vergisst die Karte (gefährlich) |
+- **Grenzen** (bewusst, später): die Karte liegt nur auf diesem PC (Sicherung ins Netz, z. B. mit dem Owner-Backup,
+  später – §9); ein Streifen je Datei; keine Ordner, kein Teilen; Speichern und Holen laufen in der Anfrage der
+  Oberfläche (höchstens 10 min – sehr große Dateien über langsame Verbindungen später im Hintergrund mit Fortschritt).
+- **SDK**: `Client::connect` wartet bei `RATE_LIMITED` mit kurzer Wartezeit (≤ 10 s) und versucht es bis zu 5-mal –
+  sonst scheitern Verlängern und Prüfen vieler Dateien am selben Knoten an der Anmelde-Drossel.
+- **Abnahme**: Unit-Tests der Karten-Datei (streng, Angriffe: fremde Felder, zu groß, falsche Version, Pfad im Namen);
+  bc-t: Netz auf einem PC, Owner-Knoten als Speicher-Knoten → nur „One copy“ wählbar, 6+4 abgelehnt; speichern, Liste,
+  holen (gleicher Inhalt, kein Überschreiben), prüfen, verlängern, entfernen; Pfad-Angriffe (Ordner, fehlende Datei,
+  zu groß) abgelehnt.
+
 ## 5. Proben des Besitzers (Audit)
 Je Stück: die Hash-Liste vom Knoten (geprüft gegen die Blob-ID), dann **ein zufälliger Teil** (`/v4/blob/get`), geprüft
 gegen seinen Hash. Ergebnis je Stück: `ok`, `missing` (nicht erreichbar oder nicht da) oder `false` (falsche Daten).
@@ -104,7 +165,7 @@ Alles andere sind die Blob-Endpunkte von 07 §7.
   Betreiber mit vielen Adressen kann mehrere Stücke bekommen – Abhilfe später: Besitzer-Angabe im Siegel.
 - Ein Knoten könnte ein Stück bei Bedarf aus `k` anderen Stücken zurückrechnen, statt es zu halten – das kostet ihn
   `k`-fachen Verkehr bei jeder Probe; Zeitgrenzen für Proben kommen später.
-- Die Karte liegt nur beim Besitzer (BridgeControll: im App-Ordner). Geht sie verloren, ist die Datei verloren –
+- Die Karte liegt nur beim Besitzer (BridgeControll: im App-Ordner, §4b). Geht sie verloren, ist die Datei verloren –
   Sicherung der Karte (verschlüsselt im Netz) später.
 
 ## 10. Die Sandbox (`bridge-wasm`)
