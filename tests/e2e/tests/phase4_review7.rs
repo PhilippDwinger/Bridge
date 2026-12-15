@@ -97,11 +97,13 @@ async fn a_version_with_files_that_exist_nowhere_is_paid_bounded_and_dropped() -
     let cohost = node_behind(&apps.net, &proxy_url, listener).await?;
     apps.net.seal_as(&cohost, "gateway,web").await?;
     wait_gateway(&cohost).await?;
-    // The limited node: one app at most, short rounds (the pauses after failures grow from 2 to 16 rounds).
+    // The limited node: one app at most, short rounds (the pauses after failures grow from 2 to 16 rounds). 12 failed
+    // rounds take about 140 rounds: at 100 ms the waiting version is dropped after ~14 s - long enough for the checks
+    // while it waits even on a busy runner (at 20 ms it went after ~3 s, before the second publish was refused).
     let limited = custom_node(&apps, |config| {
         config.limits.max_hosted_apps = 1;
         if let Some(network) = config.network.as_mut() {
-            network.timing.apps = Duration::from_millis(20);
+            network.timing.apps = Duration::from_millis(100);
         }
     })
     .await?;
