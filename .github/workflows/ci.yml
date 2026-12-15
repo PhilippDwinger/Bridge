@@ -124,6 +124,8 @@ jobs:
       - name: JavaScript SDK
         working-directory: sdk/javascript
         run: node --test
+      - name: Website templates of BridgeControll (JavaScript)
+        run: node --test apps/bridgecontroll/tests/js/templates.test.mjs
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

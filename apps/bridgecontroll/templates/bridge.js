@@ -77,10 +77,10 @@ export function page(narrow) {
   return main;
 }
 
-/** A readable time for a host time (ms). */
-export function when(t) {
-  const date = new Date(t);
-  const minutes = Math.round((Date.now() - t) / 60000);
+/** A readable time for a host time (ms). Never name anything `t` here: it would hide the text function. */
+export function when(ms) {
+  const date = new Date(ms);
+  const minutes = Math.round((Date.now() - ms) / 60000);
   if (minutes < 1) return t('page.just_now');
   if (minutes < 60) return t('page.minutes_ago', { n: minutes });
   if (minutes < 24 * 60) return t('page.hours_ago', { n: Math.round(minutes / 60) });
