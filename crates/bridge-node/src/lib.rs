@@ -82,6 +82,7 @@ pub const DB_FILE: &str = "node.db";
 /// Folder of the blob files inside the data folder.
 pub const BLOB_DIR: &str = "blobs";
 pub use apps::APP_CSP;
+pub use blobs::BlobCheck;
 pub use login_window::{VIA_MS, VIA_OP, local_origin};
 pub use reports::login_reporter;
 
@@ -145,6 +146,8 @@ pub struct NodeConfig {
     /// those of the member key in its folder and those its operator accepted; `Anyone`: every app that names it (a
     /// consent in advance, `bridge-node --host-apps anyone`).
     pub host_apps: HostApps,
+    /// Cleanup of the blob files (docs/07 §9.1): missing files fetched again, files without a row removed.
+    pub blob_check: BlobCheck,
     /// Session lifetime (ms).
     pub session_lifetime_ms: i64,
     /// Sessions per identity.
@@ -181,6 +184,7 @@ impl NodeConfig {
             reader: ReaderConfig::default(),
             reader_listen: None,
             host_apps: HostApps::Asked,
+            blob_check: BlobCheck::default(),
             session_lifetime_ms: 60 * 60 * 1000,
             sessions_per_identity: 8,
             clock: Arc::new(SystemClock),
@@ -202,6 +206,9 @@ struct Inner {
     lan: Option<lan::Directory>,
     /// The bytes of blobs (`blobs/` in the data folder).
     blobs: BlobFiles,
+    /// How the blob files are cleaned up ([`NodeConfig::blob_check`]) and where the cleanup stands.
+    blob_check: BlobCheck,
+    cleanup: Mutex<blobs::Cleanup>,
     /// The apps this node hosts.
     apps: apps::Apps,
     /// Apps it loads for the own browser (docs/08 §8).
@@ -376,6 +383,8 @@ pub async fn start(config: NodeConfig, listener: TcpListener) -> Result<RunningN
             network,
             lan: config.lan.as_ref().map(lan::Directory::new),
             blobs: BlobFiles::new(config.data_dir.join(BLOB_DIR)),
+            blob_check: config.blob_check,
+            cleanup: Mutex::new(blobs::Cleanup::default()),
             apps,
             reader: reader::Reader::new(config.reader),
             searches: Arc::new(tokio::sync::Semaphore::new(names::MAX_SEARCHES_AT_ONCE)),
@@ -426,7 +435,7 @@ pub async fn start(config: NodeConfig, listener: TcpListener) -> Result<RunningN
         (Some(lan), Some(lan_server)) if lan.announce => node.announce(lan_server.local_addr().port()),
         _ => None,
     };
-    let mut tasks = vec![tokio::spawn(janitor(node.clone()))];
+    let mut tasks = vec![tokio::spawn(janitor(node.clone())), tokio::spawn(blob_cleanup(node.clone()))];
     tasks.extend(network::spawn(&node));
     if node.network().is_some() {
         tasks.push(tokio::spawn(apps::run(node.clone())));
@@ -485,6 +494,16 @@ fn resolve_network(
     }
     urls.truncate(bridge_core::keys::MAX_URLS);
     Ok((network, urls))
+}
+
+/// The cleanup of the blob files (docs/07 §9.1): one step every [`BlobCheck::every`].
+async fn blob_cleanup(node: Node) {
+    let mut ticker = tokio::time::interval(node.inner.blob_check.every);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        node.blob_cleanup_step(node.now()).await;
+    }
 }
 
 async fn janitor(node: Node) {

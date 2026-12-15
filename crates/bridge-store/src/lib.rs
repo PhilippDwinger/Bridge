@@ -46,8 +46,8 @@ mod watch;
 pub use agents::{MAX_AGENT_REVOCATIONS, MAX_AGENT_REVOCATIONS_PER_OWNER};
 pub use apps::{AppLimits, AppRow, AppState, AppStored, Reservation};
 pub use blobs::{
-    APP_PIN_PREFIX, BlobFiles, BlobLimits, BlobState, CHARGED_MIN_BYTES, HASHES_PER_ROW, NewBlob, PartStored, Pin,
-    Pinned, Registered, StagePage, Staged,
+    APP_PIN_PREFIX, BlobFile, BlobFiles, BlobLimits, BlobState, CHARGED_MIN_BYTES, HASHES_PER_ROW, MAX_KNOWN_QUERY,
+    NewBlob, PartStored, Pin, Pinned, Registered, StagePage, Staged,
 };
 pub use blocklists::MAX_BLOCKLISTS_PER_NET;
 pub use consent::{Asked, Consent, ConsentLimits, ConsentRow};

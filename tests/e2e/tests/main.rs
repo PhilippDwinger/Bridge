@@ -5,6 +5,7 @@
 
 mod login_common;
 
+mod blob_cleanup;
 mod join_anchor;
 mod phase10_consent;
 mod phase10_member_sites;

@@ -9,13 +9,96 @@
 //! (`Limits::standalone_blobs`, with a cap for all its blobs): there every logged-in identity is anonymous; then each
 //! gets the quota of level 0.
 
+use std::collections::{BTreeMap, HashMap};
+use std::time::{Duration, SystemTime};
+
 use bridge_core::blob::{self, BlobId, HASH_PAGE, HashList, MAX_BLOB_BYTES, PART_BYTES};
 use bridge_core::encoding::{b64, b64_var};
 use bridge_store::{BlobLimits, NewBlob, PartStored, Pin, Pinned, StagePage, Staged};
 use bridge_transport::{Method, Request};
 use serde_json::{Map, Value, json};
 
-use crate::{Node, NodeError, NodeResult, body_object};
+use crate::{Node, NodeError, NodeResult, body_object, lock};
+
+/// The cleanup of the blob files (docs/07 §9.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlobCheck {
+    /// One step this often (default 1 minute).
+    pub every: Duration,
+    /// A file missing at two checks at least this far apart counts as gone for good (default 10 minutes, in ms).
+    pub missing_grace_ms: i64,
+    /// A file without a row goes once it has not changed for this long (default 1 hour).
+    pub orphan_age: Duration,
+}
+
+impl Default for BlobCheck {
+    fn default() -> Self {
+        Self {
+            every: Duration::from_secs(60),
+            missing_grace_ms: 10 * 60 * 1000,
+            orphan_age: Duration::from_secs(60 * 60),
+        }
+    }
+}
+
+/// Rows with present parts looked at per step.
+const CHECK_ROWS: usize = 256;
+/// Entries of one sub-folder looked at per step.
+const CHECK_FILES: usize = 4096;
+/// Blobs whose file was missing once, remembered at most.
+const MAX_SUSPECTS: usize = 4096;
+/// A remembered missing file is forgotten after this long without a second look (a blob that went meanwhile).
+const SUSPECT_LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Where the cleanup stands (in memory; after a restart it starts again).
+#[derive(Debug, Default)]
+pub(crate) struct Cleanup {
+    /// The walk over the rows continues after this blob ID (empty: from the start).
+    after: String,
+    /// The sub-folder of the next step.
+    folder: u8,
+    /// Blobs whose file was missing, since when.
+    suspects: HashMap<String, i64>,
+}
+
+/// What the check of the rows found for one blob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    There,
+    Missing,
+    /// Could not tell (locked, no rights) - proves nothing.
+    Unknown,
+}
+
+impl Cleanup {
+    /// Takes the findings of one walk step (`full`: the step found as many rows as it may look at - the walk goes on
+    /// after the last one). Returns the blobs whose files are gone for good.
+    fn take(&mut self, seen: Vec<(String, Seen)>, full: bool, grace_ms: i64, now: i64) -> Vec<String> {
+        self.after = if full { seen.last().map(|(key, _)| key.clone()).unwrap_or_default() } else { String::new() };
+        self.suspects.retain(|_, since| now.saturating_sub(*since) < SUSPECT_LIFETIME_MS);
+        let mut lost = Vec::new();
+        for (key, state) in seen {
+            match state {
+                Seen::There => {
+                    self.suspects.remove(&key);
+                }
+                Seen::Missing => match self.suspects.get(&key) {
+                    Some(since) if now.saturating_sub(*since) >= grace_ms => {
+                        self.suspects.remove(&key);
+                        lost.push(key);
+                    }
+                    Some(_) => {}
+                    None if self.suspects.len() < MAX_SUSPECTS => {
+                        self.suspects.insert(key, now);
+                    }
+                    None => {}
+                },
+                Seen::Unknown => {}
+            }
+        }
+        lost
+    }
+}
 
 /// Holder of an upload pin: `up:<identity>`.
 pub(crate) const UPLOAD_HOLDER: &str = "up:";
@@ -371,6 +454,124 @@ impl Node {
         Ok(json!({"i": index, "data": b64(&data)}).to_string().into_bytes())
     }
 
+    /// One step of the cleanup (docs/07 §9.1): missing files of rows with parts, then one sub-folder for files
+    /// without a row.
+    pub(crate) async fn blob_cleanup_step(&self, now: i64) {
+        self.check_missing_files(now).await;
+        self.remove_stray_files().await;
+    }
+
+    /// Rows with present parts whose file is gone (twice, at least the grace apart): their parts count as missing,
+    /// the apps that pin them fetch them again.
+    async fn check_missing_files(&self, now: i64) {
+        let after = lock(&self.inner.cleanup).after.clone();
+        let files = self.inner.blobs.clone();
+        let checked = self
+            .blocking(move |store| {
+                let keys = store.blobs_with_parts_after(&after, CHECK_ROWS)?;
+                Ok(keys
+                    .into_iter()
+                    .map(|key| {
+                        let seen = match BlobId::parse(&key).map(|id| files.exists(&id.hex())) {
+                            Ok(Ok(true)) => Seen::There,
+                            Ok(Ok(false)) => Seen::Missing,
+                            Ok(Err(error)) => {
+                                tracing::debug!(blob = %key, %error, "blob file: could not check (left as it is)");
+                                Seen::Unknown
+                            }
+                            Err(_) => Seen::Unknown,
+                        };
+                        (key, seen)
+                    })
+                    .collect::<Vec<_>>())
+            })
+            .await;
+        let checked = match checked {
+            Ok(checked) => checked,
+            Err(error) => {
+                tracing::warn!(?error, "blob cleanup: rows");
+                return;
+            }
+        };
+        let full = checked.len() >= CHECK_ROWS;
+        let lost = lock(&self.inner.cleanup).take(checked, full, self.inner.blob_check.missing_grace_ms, now);
+        if lost.is_empty() {
+            return;
+        }
+        let marked = self
+            .blocking(move |store| {
+                let mut marked = 0usize;
+                for key in &lost {
+                    if store.blob_file_lost(key)? {
+                        tracing::warn!(blob = %key, "blob file gone for good: its parts are fetched again");
+                        marked += 1;
+                    }
+                }
+                Ok(marked)
+            })
+            .await;
+        match marked {
+            Ok(0) => {}
+            Ok(_) => self.inner.apps.wake(),
+            Err(error) => tracing::warn!(?error, "blob cleanup: marking lost files"),
+        }
+    }
+
+    /// One sub-folder: files with a blob's name, no row, unchanged for [`BlobCheck::orphan_age`] - removed (both
+    /// names). Everything else stays.
+    async fn remove_stray_files(&self) {
+        let folder = {
+            let mut cleanup = lock(&self.inner.cleanup);
+            let folder = cleanup.folder;
+            cleanup.folder = folder.wrapping_add(1);
+            folder
+        };
+        let (files, age) = (self.inner.blobs.clone(), self.inner.blob_check.orphan_age);
+        let removed = self
+            .blocking(move |store| {
+                let found = match files.folder(folder, CHECK_FILES) {
+                    Ok(found) => found,
+                    Err(error) => {
+                        tracing::warn!(folder, %error, "blob cleanup: could not read the folder");
+                        return Ok(0);
+                    }
+                };
+                // One entry per blob (its final and its temporary name are one file to the cleanup).
+                let mut candidates = BTreeMap::new();
+                for file in found {
+                    let Ok(id) = BlobId::from_hex(&file.hex) else { continue };
+                    let old = file
+                        .modified
+                        .and_then(|at| SystemTime::now().duration_since(at).ok())
+                        .is_some_and(|gone| gone >= age);
+                    let entry = candidates.entry(id.to_text()).or_insert((file.hex.clone(), true));
+                    entry.1 &= old;
+                }
+                let keys: Vec<String> = candidates.keys().cloned().collect();
+                let known = store.blobs_known(&keys)?;
+                let mut removed = 0usize;
+                for (key, (hex, old)) in candidates {
+                    // Checked again right before: a blob registered meanwhile keeps its file.
+                    if !old || known.contains(&key) || store.blob_state(&key)?.is_some() {
+                        continue;
+                    }
+                    match files.remove(&hex) {
+                        Ok(()) => removed += 1,
+                        Err(error) => {
+                            tracing::warn!(blob = %key, %error, "blob cleanup: could not remove a stray file")
+                        }
+                    }
+                }
+                Ok(removed)
+            })
+            .await;
+        match removed {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, folder, "stray blob files removed"),
+            Err(error) => tracing::warn!(?error, "blob cleanup: stray files"),
+        }
+    }
+
     /// Garbage collection (janitor): unpinned and expired blobs go, rows first, then their files.
     pub(crate) async fn blob_gc(&self, now: i64) {
         let files = self.inner.blobs.clone();
@@ -392,5 +593,59 @@ impl Node {
             Ok(count) => tracing::debug!(count, "blobs removed"),
             Err(error) => tracing::warn!(?error, "blob garbage collection"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(list: &[(&str, Seen)]) -> Vec<(String, Seen)> {
+        list.iter().map(|(key, state)| ((*key).to_owned(), *state)).collect()
+    }
+
+    /// A file counts as gone only when it is missing twice, at least the grace apart; anything that proves nothing
+    /// changes nothing; a file that is back is forgotten.
+    #[test]
+    fn missing_twice_after_the_grace_is_lost() {
+        let mut cleanup = Cleanup::default();
+        let grace = 600_000;
+        assert!(cleanup.take(seen(&[("a", Seen::Missing), ("b", Seen::There)]), false, grace, 1_000).is_empty());
+        assert!(cleanup.take(seen(&[("a", Seen::Missing)]), false, grace, 1_000 + grace - 1).is_empty(), "too soon");
+        assert_eq!(cleanup.take(seen(&[("a", Seen::Missing)]), false, grace, 1_000 + grace), vec!["a".to_owned()]);
+        assert!(cleanup.suspects.is_empty(), "lost once, not again");
+        // Back before the second look: forgotten, the clock starts anew.
+        cleanup.take(seen(&[("c", Seen::Missing)]), false, grace, 0);
+        cleanup.take(seen(&[("c", Seen::There)]), false, grace, 10);
+        assert!(cleanup.take(seen(&[("c", Seen::Missing)]), false, grace, grace + 20).is_empty());
+        assert_eq!(cleanup.take(seen(&[("c", Seen::Missing)]), false, grace, 2 * grace + 20), vec!["c".to_owned()]);
+        // Locked, no rights: proves nothing, also not for a remembered one.
+        cleanup.take(seen(&[("d", Seen::Unknown)]), false, grace, 0);
+        assert!(cleanup.suspects.is_empty());
+        cleanup.take(seen(&[("e", Seen::Missing)]), false, grace, 0);
+        assert!(cleanup.take(seen(&[("e", Seen::Unknown)]), false, grace, 10 * grace).is_empty());
+    }
+
+    /// The walk goes on after the last row of a full step and starts again after a short one.
+    #[test]
+    fn the_walk_goes_on_and_starts_again() {
+        let mut cleanup = Cleanup::default();
+        cleanup.take(seen(&[("a", Seen::There), ("b", Seen::There)]), true, 1, 0);
+        assert_eq!(cleanup.after, "b");
+        cleanup.take(seen(&[("c", Seen::There)]), false, 1, 0);
+        assert_eq!(cleanup.after, "");
+        cleanup.take(Vec::new(), true, 1, 0);
+        assert_eq!(cleanup.after, "", "nothing found: from the start");
+    }
+
+    /// ATTACK (a flood of missing files, blobs that went meanwhile): the memory stays bounded and forgets in time.
+    #[test]
+    fn remembered_files_are_bounded_and_forgotten() {
+        let mut cleanup = Cleanup::default();
+        let flood: Vec<(String, Seen)> = (0..MAX_SUSPECTS + 100).map(|n| (format!("x{n}"), Seen::Missing)).collect();
+        cleanup.take(flood, false, 1, 0);
+        assert_eq!(cleanup.suspects.len(), MAX_SUSPECTS);
+        cleanup.take(Vec::new(), false, 1, SUSPECT_LIFETIME_MS);
+        assert!(cleanup.suspects.is_empty(), "forgotten after a week without a second look");
     }
 }

@@ -94,6 +94,27 @@ impl BlobId {
     pub fn hex(&self) -> String {
         self.0.iter().map(|byte| format!("{byte:02x}")).collect()
     }
+
+    /// Back from [`BlobId::hex`] (a file name): exactly 64 lower-case hex characters, nothing else.
+    pub fn from_hex(text: &str) -> CoreResult<Self> {
+        let digit = |byte: u8| match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            _ => None,
+        };
+        let bytes = text.as_bytes();
+        if bytes.len() != 64 {
+            return Err(CoreError::format("blob file name: 64 hex characters"));
+        }
+        let mut id = [0u8; 32];
+        for (slot, pair) in id.iter_mut().zip(bytes.chunks_exact(2)) {
+            match (digit(pair[0]), digit(pair[1])) {
+                (Some(high), Some(low)) => *slot = high << 4 | low,
+                _ => return Err(CoreError::format("blob file name: lower-case hex only")),
+            }
+        }
+        Ok(Self(id))
+    }
 }
 
 impl fmt::Display for BlobId {
@@ -306,6 +327,20 @@ mod tests {
         assert!(BlobId::parse("abc").is_err());
         assert!(BlobId::parse(&b64(&[1u8; 31])).is_err());
         assert!(BlobId::parse(&format!("{}=", id.to_text())).is_err());
+        // File names: back from hex, only the exact form.
+        assert_eq!(BlobId::from_hex(&id.hex())?, id);
+        let hex = id.hex();
+        for bad in [
+            hex.to_uppercase(),
+            hex[..63].to_owned(),
+            format!("{hex}0"),
+            format!("{}g", &hex[..63]),
+            format!("{}.part", &hex[..59]),
+            format!("{}ä", &hex[..62]),
+            String::new(),
+        ] {
+            assert!(BlobId::from_hex(&bad).is_err(), "{bad}");
+        }
         Ok(())
     }
 }

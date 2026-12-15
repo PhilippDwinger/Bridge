@@ -398,21 +398,38 @@ Owner-Knotens **„Neue Version“** (Version + 1, dieselben Hosts). Dahinter di
 - Die Kommandozeile braucht den Ordner des Owner-Knotens (Admin-Schlüssel); Owner ohne eigenen Knoten → später
   BridgeControll bzw. das SDK.
 - Stürzt ein Knoten zwischen dem Löschen der Zeile und der Datei ab, bleibt eine verwaiste Datei in `blobs/` (wird
-  nicht mehr ausgeliefert; Aufräumen verwaister Dateien folgt).
+  nicht mehr ausgeliefert). Das Aufräumen (§9.1) löscht sie nach einer Stunde.
 - Hochladen schickt die Teile nacheinander (Herunterladen ist parallel).
 - *Review 7*: Eine verworfene wartende Version (12 Fehlversuche ohne Fortschritt, Knoten voll, Kontingent) bleibt auf
   diesem Host abgelehnt, auch wenn ihre Dateien später auftauchen – der Owner veröffentlicht eine neue Version. Das
   ist bewusst streng (kein Wiederholungs-Sturm), kostet aber Verfügbarkeit, wenn alle Quellen über eine Stunde aus
   waren.
-- *Review 7*: Fehlt eine Blob-Datei dauerhaft (z. B. von Hand gelöscht), antwortet der Host `503` – ein Lesefehler ist
-  kein Beweis für Verlust. Erkennen und Neu-Holen dauerhaft fehlender Dateien folgt mit dem Aufräumen verwaister
-  Dateien.
+- *Review 7*: Fehlt eine Blob-Datei (z. B. von Hand gelöscht), antwortet der Host `503` – ein einzelner Lesefehler ist
+  kein Beweis für Verlust. Fehlt sie dauerhaft, erkennt das Aufräumen (§9.1) das und holt sie neu.
 - *Review 7*: Die Mindestrate gilt nur für Ströme. Kleine Antworten (≤ 1 MiB) an einen Leser, der nicht liest, halten
   eine Verbindung, bis die Verbindungs-Grenzen greifen (32 je Adresse, 1.024 je Knoten; hinter einem vertrauten Proxy
   nur die Knoten-Grenze).
 - *Review 7*: Die vorige Version zählt im Kontingent mit: Wer eine App mit lauter neuen Dateien aktualisiert, braucht
   Platz für aktuelle + vorige + neue Version.
 - Daten-Werkzeuge und Server-Code: Stufe 2 (§6).
+
+### 9.1 Aufräumen der Blob-Dateien (15.12.2026)
+Jeder Knoten prüft im Hintergrund, ob Datenbank und Ordner `blobs/` zusammenpassen. Standard: ein Schritt je Minute
+(`NodeConfig::blob_check`), unabhängig vom Netz.
+- **Fehlende Dateien**: Je Schritt höchstens 256 Blobs mit vorhandenen Teilen (der Reihe nach, danach von vorn). Fehlt
+  die Datei unter beiden Namen (fertig und `.part`), merkt sich der Knoten das. Fehlt sie bei einer späteren Prüfung
+  noch, mindestens 10 Minuten nach der ersten, gelten alle Teile als nicht mehr vorhanden: `have` leer, `present` 0,
+  nicht fertig. Eine gehostete App holt sie dann über die Reparatur (§4) von den anderen Hosts neu. Andere Fehler
+  (gesperrt, keine Rechte) beweisen nichts und ändern nichts. Gemerkt werden höchstens 4.096 Blobs; eine wieder da
+  seiende Datei wird vergessen.
+- **Verwaiste Dateien**: Je Schritt ein Unterordner (`00` … `ff`, der Reihe nach), darin höchstens 4.096 Einträge.
+  Eine Datei namens `<64 hex>` oder `<64 hex>.part`, zu der es keine Zeile gibt und die seit mindestens einer Stunde
+  nicht geändert wurde, wird gelöscht (beide Namen). Andere Namen und Ordner bleiben unberührt. Die Stunde schützt
+  einen Blob, der gerade wieder angelegt und geschrieben wird.
+- Ganzer Durchlauf: 256 Schritte für die Unterordner (gut 4 Stunden); bei wenigen Blobs ist jeder Blob jede Minute
+  dran.
+- Grenzen: Eine Datei, die nur dieser Knoten hatte (eigener Upload ohne zweiten Host), kommt nicht wieder; sie war
+  schon vorher verloren. Eine verwaiste Datei belegt bis zu gut 4 Stunden lang Platz, bevor ihr Unterordner dran ist.
 
 ## 10. Apps löschen (Phase 8, ADR 0028)
 - **Rückzug** = Log-Eintrag der Art `retire` (06 §3): `{"app","owner","card","owner_card"}` (Karten wie im Manifest),

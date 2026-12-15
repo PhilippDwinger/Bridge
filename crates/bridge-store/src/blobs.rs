@@ -620,6 +620,52 @@ impl Store {
         transaction.commit()?;
         Ok(unpinned.into_iter().map(|(id, _)| id).collect())
     }
+
+    /// The cleanup's walk over the rows (docs/07 §9.1): up to `max` blobs with present parts and an ID after `after`,
+    /// in ID order (an empty `after` starts at the beginning).
+    pub fn blobs_with_parts_after(&self, after: &str, max: usize) -> StoreResult<Vec<String>> {
+        let connection = self.lock()?;
+        let mut statement =
+            connection.prepare("SELECT id FROM blobs WHERE present > 0 AND id > ?1 ORDER BY id LIMIT ?2")?;
+        let rows = statement
+            .query_map(params![after, i64::try_from(max).unwrap_or(i64::MAX)], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The file of a blob is gone for good (docs/07 §9.1): no part is present any more, the blob is not complete -
+    /// the parts get fetched again where something pins them. Returns whether the row had parts.
+    pub fn blob_file_lost(&self, id: &str) -> StoreResult<bool> {
+        let changed = self.lock()?.execute(
+            "UPDATE blobs SET have = zeroblob(length(have)), present = 0, complete = 0 WHERE id = ?1 AND present > 0",
+            [id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Which of `ids` have a row (only the first [`MAX_KNOWN_QUERY`] are looked at).
+    pub fn blobs_known(&self, ids: &[String]) -> StoreResult<std::collections::HashSet<String>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare("SELECT 1 FROM blobs WHERE id = ?1")?;
+        let mut known = std::collections::HashSet::new();
+        for id in ids.iter().take(MAX_KNOWN_QUERY) {
+            if statement.exists([id])? {
+                known.insert(id.clone());
+            }
+        }
+        Ok(known)
+    }
+}
+
+/// The most IDs [`Store::blobs_known`] checks at once.
+pub const MAX_KNOWN_QUERY: usize = 4096;
+
+/// A file in the blob folder with the name of a blob (docs/07 §9.1): its hex ID and when it last changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobFile {
+    /// The blob's hex ID (the name without `.part`).
+    pub hex: String,
+    /// Last change (`None` if the file system does not say).
+    pub modified: Option<std::time::SystemTime>,
 }
 
 /// The bytes of blobs as files in one folder (see module docs). Plain I/O - the node verifies what it reads.
@@ -709,6 +755,46 @@ impl BlobFiles {
         let mut data = vec![0u8; len];
         file.read_exact(&mut data)?;
         Ok(data)
+    }
+
+    /// Whether the blob's file is there under one of its names. `Ok(false)` only when both are surely not there
+    /// (not found); any other error (locked, no rights) is passed on - it says nothing about the file.
+    pub fn exists(&self, hex: &str) -> std::io::Result<bool> {
+        let (done, part) = self.paths(hex)?;
+        for path in [done, part] {
+            match fs::metadata(&path) {
+                Ok(_) => return Ok(true),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(false)
+    }
+
+    /// The files with a blob's name in sub-folder `folder` (`00` … `ff`), at most `max` entries looked at: names
+    /// `<64 hex>` or `<64 hex>.part` that are plain files; everything else is left out. A missing folder is empty.
+    pub fn folder(&self, folder: u8, max: usize) -> std::io::Result<Vec<BlobFile>> {
+        let path = self.dir.join(format!("{folder:02x}"));
+        let entries = match fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut found = Vec::new();
+        for entry in entries.take(max) {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let hex = name.strip_suffix(".part").unwrap_or(&name);
+            let valid = hex.len() == HEX_LEN
+                && hex.starts_with(&format!("{folder:02x}"))
+                && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+            // `file_type` does not follow links: a link is no blob file.
+            if !valid || !entry.file_type()?.is_file() {
+                continue;
+            }
+            found.push(BlobFile { hex: hex.to_owned(), modified: entry.metadata()?.modified().ok() });
+        }
+        Ok(found)
     }
 
     /// Removes both names of a blob's file (missing files are fine).
@@ -926,6 +1012,74 @@ mod tests {
         for bad in ["../../etc/passwd", "AB", &"AB".repeat(32), &"g".repeat(64)] {
             assert!(files.write_part(bad, 1, 0, b"x").is_err(), "{bad}");
         }
+        Ok(())
+    }
+
+    /// The cleanup's view of the folder (docs/07 §9.1): only blob names, only plain files, a bounded look.
+    #[test]
+    fn exists_and_folder() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let files = BlobFiles::new(dir.path().join("blobs"));
+        let (done, part) = ("ab".repeat(32), format!("ab{}", "cd".repeat(31)));
+        assert!(!files.exists(&done)?, "nothing yet");
+        assert_eq!(files.folder(0xab, 100)?, Vec::new(), "no folder yet");
+        files.write_part(&done, 1, 0, b"x")?;
+        files.finish(&done)?;
+        files.write_part(&part, 1, 0, b"y")?;
+        assert!(files.exists(&done)? && files.exists(&part)?, "final name and temporary name");
+        assert!(files.exists("../../x").is_err(), "no path out of the folder");
+        // Strangers in the folder: other names, a folder with a blob name, a blob name of another sub-folder.
+        let folder = dir.path().join("blobs/ab");
+        std::fs::write(folder.join("notes.txt"), b"keep")?;
+        std::fs::write(folder.join("AB".repeat(32)), b"keep")?;
+        std::fs::write(folder.join(format!("{done}.tmp")), b"keep")?;
+        std::fs::write(folder.join("cd".repeat(32)), b"keep")?;
+        std::fs::create_dir(folder.join(format!("ab{}", "ef".repeat(31))))?;
+        let mut seen: Vec<String> = files.folder(0xab, 100)?.into_iter().map(|file| file.hex).collect();
+        seen.sort();
+        let mut wanted = vec![done.clone(), part.clone()];
+        wanted.sort();
+        assert_eq!(seen, wanted);
+        assert!(files.folder(0xab, 100)?.iter().all(|file| file.modified.is_some()));
+        assert!(files.folder(0xab, 2)?.len() <= 2, "bounded look");
+        files.remove(&done)?;
+        assert!(!files.exists(&done)?);
+        Ok(())
+    }
+
+    /// The rows' side of the cleanup: the walk, a lost file, known IDs.
+    #[test]
+    fn walk_lost_files_and_known_ids() -> StoreResult<()> {
+        let store = Store::open_in_memory()?;
+        for (id, size) in [("a", 65_537u64), ("b", 10), ("c", 10)] {
+            let hashes = vec![[1u8; 32]; if size > 65_536 { 2 } else { 1 }];
+            store.blob_add(&NewBlob { id, size, hashes: &hashes }, &pin("up:x", "x", 1 << 20), &LIMITS)?;
+        }
+        store.blob_add(&NewBlob { id: "e", size: 0, hashes: &[] }, &pin("up:x", "x", 1 << 20), &LIMITS)?;
+        assert_eq!(store.blobs_with_parts_after("", 10)?, Vec::<String>::new(), "no parts yet, an empty blob neither");
+        for (id, index) in [("a", 0), ("a", 1), ("c", 0)] {
+            store.blob_part_stored(id, index)?;
+        }
+        store.blob_set_complete("a", true)?;
+        assert_eq!(store.blobs_with_parts_after("", 10)?, vec!["a".to_owned(), "c".into()]);
+        assert_eq!(store.blobs_with_parts_after("a", 10)?, vec!["c".to_owned()]);
+        assert_eq!(store.blobs_with_parts_after("", 1)?, vec!["a".to_owned()], "bounded");
+        assert!(store.blobs_with_parts_after("c", 10)?.is_empty(), "at the end");
+        // The file of `a` is gone: no part any more, not complete, missing parts to fetch.
+        assert!(store.blob_file_lost("a")?);
+        assert_eq!(store.blob_state("a")?, Some(BlobState { size: 65_537, parts: 2, present: 0, complete: false }));
+        assert_eq!(store.blob_missing("a", 0, 10)?, vec![0, 1]);
+        assert!(!store.blob_file_lost("a")?, "nothing left to lose");
+        assert!(!store.blob_file_lost("b")? && !store.blob_file_lost("nope")?);
+        assert_eq!(store.blob_part_stored("a", 1)?, PartStored::Added { all: false }, "fetched again");
+        // Known IDs, bounded.
+        let asked = vec!["a".to_owned(), "nope".into(), "e".into()];
+        let known = store.blobs_known(&asked)?;
+        assert!(known.contains("a") && known.contains("e") && !known.contains("nope"));
+        let many: Vec<String> = (0..MAX_KNOWN_QUERY + 5)
+            .map(|n| if n == MAX_KNOWN_QUERY + 1 { "a".into() } else { format!("x{n}") })
+            .collect();
+        assert!(store.blobs_known(&many)?.is_empty(), "past the bound nothing is looked at");
         Ok(())
     }
 }
