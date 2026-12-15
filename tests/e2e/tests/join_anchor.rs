@@ -105,6 +105,19 @@ async fn a_forged_log_from_entry_0_is_refused_with_an_anchor() -> TestResult {
     let forged = TestNet::create_from(JoinMode::Open, &words, |_, _| Ok(())).await?;
     assert_eq!(forged.net, real.net);
     let lure = |head: Option<LogAnchor>| link_to(&real.net, &forged.owner.url, head);
+    // The forger makes the forged log longer than the anchor: a shorter one is refused before it is fetched (the
+    // next test) - here it is another log from entry 0 that is long enough. Without this the forged log reached the
+    // anchor's size only by the count of joins below, and one entry less meant the refusal never came.
+    for _ in 0..8 {
+        if forged.owner.status().size > anchor.size {
+            break;
+        }
+        forged.admin.invite(1, 1).await?;
+    }
+    wait_for("the forged log is witnessed past the anchor", || {
+        forged.owner.status().witnessed_size.is_some_and(|size| size > anchor.size)
+    })
+    .await?;
 
     // A client (Rust SDK) with the anchor is not fooled ...
     let fooled = Client::join(Identity::generate(&mut OsRng), &lure(Some(anchor))).await.map(|_| ());
@@ -121,7 +134,11 @@ async fn a_forged_log_from_entry_0_is_refused_with_an_anchor() -> TestResult {
     assert_eq!(anchored.status().size, 0, "the anchored node took the forged log");
     // The node shows the new size before it writes its warning: wait for the warnings, too.
     wait_for("the warning of the refusal", || warned("refused a network log that does not start with", &real.net))
-        .await?;
+        .await
+        .map_err(|error| {
+            let status = forged.owner.status();
+            format!("{error} (anchor {}, forged {} witnessed {:?})", anchor.size, status.size, status.witnessed_size)
+        })?;
     wait_for("the warning of the node", || warned("network log loaded without a join anchor", &real.net)).await?;
 
     // The real log grows on: the anchored link still works for a client and a node.
