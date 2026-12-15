@@ -21,6 +21,7 @@
 //! | `POST /api/wizard/start` · `short` · `confirm` · `check` · `create` · `cancel` | assistant "Neues BridgeNet" |
 //! | `POST /api/join/check` · `/api/join` | "Netz beitreten" |
 //! | `POST /api/qr` · `/api/settings` · `/api/quit` | QR code, start with the system, end the app |
+//! | `POST /api/notify` `{"on"}` · `/api/notify/test` | Windows notifications (docs/11 §24) |
 //! | `GET /api/designs` · `/api/designs/state`, `POST /api/designs/use` · `keep` · `revert` · `standard` · `motion` | design packages and motion (docs/14 §9) |
 //!
 //! Which `POST` routes are dangerous (the screens send them only after the system layer's confirmation, docs/14
@@ -102,6 +103,11 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
         ["restore"] => result(crate::backup::restore(app, &body).await),
         ["update", "check"] => result(crate::update::check(app).await),
         ["update", "install"] => result(crate::update::install(app, false).await),
+        ["notify"] => match body.get("on").and_then(Value::as_bool) {
+            Some(on) if body.len() == 1 => result(crate::notify::set(app, on)),
+            _ => Answer::error(400, texts::t("api.on_missing")),
+        },
+        ["notify", "test"] => result(crate::notify::test(app).await),
         ["update", "auto"] => match body.get("on").and_then(Value::as_bool) {
             Some(on) => result(crate::update::set_auto(app, on)),
             None => Answer::error(400, texts::t("api.on_missing")),

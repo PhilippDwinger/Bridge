@@ -1195,6 +1195,7 @@ pub async fn overview(app: &App) -> Value {
         },
         "public": crate::public::summary(app).await,
         "update": app.updater.status(),
+        "notify": crate::notify::view(app),
         "app_dir": app.options.app_dir.display().to_string(),
     })
 }

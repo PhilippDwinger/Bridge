@@ -665,6 +665,7 @@
         h('div', { class: 'bc-foot__row' }, autostartSwitch(data),
           data.startmenu && data.startmenu.supported ? h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button',
             text: data.startmenu.exists ? t('settings.startmenu_renew') : t('home.startmenu_add'), onclick: () => startmenuDialog(data.autostart.windows) }) : null)),
+      notifyCard(data.notify),
       h('section', { class: 'bc-card' }, h('h2', { class: 'bc-card__title', text: t('settings.updates') }), updates),
       h('section', { class: 'bc-card' },
         h('h2', { class: 'bc-card__title', text: t('settings.about') }),
@@ -727,6 +728,36 @@
       out.push(banner('info', [h('b', { text: t('update.done') }), ' ', t('update.done_from_to', { from: u.last.from, to: u.last.to })]));
     }
     return out;
+  }
+
+  // Windows notifications (docs/11 §24): the switch, a test notification and what Windows says about them.
+  function notifyCard(n) {
+    if (!n || !n.supported) {
+      return h('section', { class: 'bc-card' }, h('h2', { class: 'bc-card__title', text: t('notify.title') }),
+        h('p', { class: 'bc-muted bc-p0', text: t('notify.unsupported') }));
+    }
+    const sw = switchBox(t('notify.switch'), {
+      checked: n.on,
+      onchange: async (event) => {
+        const on = event.target.checked;
+        try {
+          await api('POST', '/api/notify', { on });
+          toast('ok', on ? t('notify.on') : t('notify.off'));
+        } catch (error) { event.target.checked = !on; toast('err', t('common.failed'), error.message); }
+      },
+    });
+    const off = h('p', { class: 'b-hint b-hint--err bc-p0', 'data-notify-off': '' }, icon('warn'), t('notify.windows_off'));
+    off.hidden = true;
+    const test = h('button', { class: 'b-btn b-btn--ghost b-btn--sm', type: 'button', text: t('notify.test') });
+    test.addEventListener('click', () => act(test, async () => {
+      const answer = await api('POST', '/api/notify/test', {});
+      off.hidden = answer.enabled !== false;
+      if (answer.enabled !== false) toast('ok', t('notify.test_sent'));
+    }));
+    return h('section', { class: 'bc-card', 'data-notify': n.on ? 'on' : 'off' },
+      h('h2', { class: 'bc-card__title', text: t('notify.title') }),
+      h('p', { class: 'bc-muted bc-p0', text: t('notify.hint') }),
+      h('div', { class: 'bc-foot__row' }, sw, test), off);
   }
 
   function updateRow(u) {

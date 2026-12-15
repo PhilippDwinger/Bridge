@@ -89,7 +89,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | BC | Owner-Backup, Netz wiederherstellen | fertig | bc `backup.rs`, bin `backup.rs` | bc-t `backup`, e2e `phase8_backup`, net-t `net_backup` | P8.5 | Knoten anderer PCs halten ein neues Backup erst nach Zustimmung (T47 Z2b-1); „auf n Hosts“ zählt die genannten |
 | BC | Installieren, Startmenü, Autostart | fertig | bc `startmenu.rs`, `autostart.rs` | bc-t `startmenu` | P8 | – |
 | BC | Alles Sichtbare Englisch, Text-Katalog | fertig | `texts/en.json` (bc, node, gate), core `text.rs` | Katalog-Tests je Programm | T40–44 | „Gerät 1“ (s. o.) |
-| BC | Windows-Benachrichtigungen (Meldung, Knoten aus) | geplant | – | – | P8.6 | alles |
+| BC | Windows-Benachrichtigungen (Knoten aus, Meldung, Mithost-Anfrage, Log-Alarm) | fertig | bc `notify.rs`, `powershell.rs`, Einstellungen „Notifications“ | bc-t `notify`, U (von Hand: `real_notification_arrives`) | P8.6 | Linux/macOS keine; Ausfall von Knoten anderer PCs wird nicht gemeldet |
 | BC | Tray-Symbol / Tauri-Hülle | geplant | – | – | T46 E8 | alles |
 | Design | Design-Pakete: Fundament, Standard, System-Schicht | fertig | `bridge-design`, bc `designs.rs`, `ui/system.*` | bc-t `designs`, U | T46 E2 | – |
 | Design | Bridge Signature | halb | `apps/bridgecontroll/designs/signature` | bc-t `designs` | T46 E5 | Teil 2 (Icons, Logos, Illustrationen) braucht Etappe 3 |

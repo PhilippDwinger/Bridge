@@ -1008,3 +1008,44 @@ des Anmelde-Knotens („Mit Bridge Login öffnen“). Jetzt ist die Seite von Br
   - BridgeControll: `/api/browser/login` unterschreibt nur für den eigenen Ursprung und mit einem gesiegelten Knoten;
     CSP und COOP der Seite.
   - Browser-Test des Fensters: Ursprung `127.0.0.1`, `via` geht an L.
+
+## 24. Windows-Benachrichtigungen (Phase 8, Schritt 6 Rest; 15.12.2026, ADR 0041)
+BridgeControll sagt Bescheid, wenn auf diesem PC etwas passiert, das Paddy wissen oder entscheiden muss, auch wenn die
+Seite von BridgeControll nicht offen ist.
+- **Wann** (je Knoten dieses PCs):
+  1. **Knoten ausgefallen**: Der Wächter gibt einen Knoten auf (Zustand `failed`: zu oft beendet, wird nicht mehr neu
+     gestartet). Ebenso das Tor (öffentlicher Eingang). Einmal je Ausfall; nach einem neuen Start wieder.
+  2. **Neue Meldung** (nur Owner-Knoten): offene Meldungen (`/v4/admin/reports`), die nach der zuletzt gesehenen
+     eingegangen sind (`received`).
+  3. **Neue Mithost-Anfrage** (jeder Knoten, docs/07 §11.6): offene Anfragen im Ordner des Knotens, nach der zuletzt
+     gesehenen eingegangen (`at`).
+  4. **Log-Alarm**: Die Zahl der Beweise gegen Log-Führer, die der Knoten hält, steigt (wie das rote Banner im
+     Dashboard).
+- **Inhalt**: nur der Netz-Name aus den eigenen Einstellungen (sonst der Knoten-Name) und Zahlen – **nie Text von
+  anderen** (Meldetext, Name einer Website, Name eines Mitglieds): Eine Windows-Meldung sieht aus wie eine vom System,
+  fremder Text darin wäre ein Weg für Täuschung. Steuerzeichen werden zu Leerzeichen, Titel ≤ 120, Text ≤ 300 Zeichen.
+- **Klick** auf die Meldung öffnet `http://127.0.0.1:<port>/#/netz/<id>` (beim Ausfall des Tors und beim Test die
+  Einstellungen) im Browser. Die Meldung enthält kein Geheimnis: Ohne Sitzung zeigt die Seite „nicht angemeldet“ – dann
+  BridgeControll über das Startmenü öffnen.
+- **Erstes Sehen**: Für einen Knoten ohne gespeicherten Stand gilt der heutige Stand als gesehen (keine Flut alter
+  Meldungen beim ersten Start). Der Stand liegt in `notify.json` im App-Ordner (`{"on", "seen": {<knoten>: {"reports",
+  "hosting", "evidence"}}}`, nur Knoten der Einstellungen, Datei ≤ 64 KiB).
+- **Grenzen**: Runde alle 30 s. Je Art und Knoten höchstens eine Meldung in 10 Minuten; was in der Pause dazukommt,
+  zählt die nächste mit („3 new reports“). Insgesamt höchstens 12 Meldungen je Stunde. Je Runde höchstens eine Abfrage
+  der Meldungen je laufendem Owner-Knoten (100 Zeilen).
+- **Ein/Aus**: Einstellungen → „Notifications“, Schalter „Windows notifications“ (Standard: an; `POST /api/notify
+  {"on"}`). Aus: es wird nichts gezeigt, der gesehene Stand läuft weiter (nach dem Einschalten keine Flut). „Send a test
+  notification“ (`POST /api/notify/test`) zeigt sofort eine Test-Meldung, auch wenn der Schalter aus ist, und sagt, ob
+  Windows Meldungen von BridgeControll zulässt (sonst Hinweis: Windows-Einstellungen → System → Benachrichtigungen).
+- **Technik** (Windows): Windows PowerShell 5.1 (`powershell.exe -NoProfile -NonInteractive -EncodedCommand`, ohne
+  Fenster, wie das Startmenü) mit `Windows.UI.Notifications.ToastNotificationManager`. Absender-Kennung
+  `Bridge4.BridgeControll`, angemeldet unter `HKCU\Software\Classes\AppUserModelId\Bridge4.BridgeControll`
+  (`DisplayName` „BridgeControll“, `IconUri` = `bridgecontroll4.ico` im App-Ordner) – das Skript schreibt den Eintrag
+  bei jeder Meldung (idempotent). Alle Werte stehen XML-maskiert in PowerShell-Strings mit einfachen Anführungszeichen
+  (`'` verdoppelt). Ein Fehler (kein PowerShell, Meldungen in Windows aus) landet im Log, nie ein Abbruch.
+- **Linux/macOS**: keine Meldungen; der Schalter sagt „only on Windows“.
+- **Abnahme** (bc-t `notify`, mit einem Ersatz für Windows, der die Meldungen sammelt): Ausfall eines Knotens → genau
+  eine Meldung, nach neuem Start und erneutem Ausfall wieder; neue Mithost-Anfrage → Meldung, alte beim ersten Sehen →
+  keine; Meldung → Meldung mit Zahl; Pause und Obergrenze; Schalter aus → nichts, danach keine Flut; Test-Meldung.
+  Angriffe: ein Netz-Name mit XML, Anführungszeichen und Steuerzeichen bricht weder aus dem XML noch aus dem Skript
+  aus (U); Text anderer kommt nie in eine Meldung; kaputte `notify.json` → wie ohne Datei.

@@ -61,6 +61,8 @@
     "startmenu",
     "update/check",
     "update/auto",
+    "notify",
+    "notify/test",
     "designs/use",
     "designs/keep",
     "designs/revert",

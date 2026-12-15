@@ -32,7 +32,7 @@ pub const ICON_ICO: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "
 /// The icon for Linux desktops.
 pub const ICON_SVG: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/logo/bridge4-app-icon.svg"));
 /// File name of the icon in the app folder.
-const ICON_FILE_WINDOWS: &str = "bridgecontroll4.ico";
+pub const ICON_FILE_WINDOWS: &str = "bridgecontroll4.ico";
 const ICON_FILE_XDG: &str = "bridgecontroll4.svg";
 /// File names of the XDG entries.
 const XDG_FILE: &str = "bridgecontroll.desktop";

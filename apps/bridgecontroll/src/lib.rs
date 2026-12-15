@@ -27,6 +27,7 @@ pub mod http;
 pub mod keeper;
 pub mod logfile;
 pub mod moderation;
+pub mod notify;
 pub mod ops;
 pub mod plugins;
 pub mod powershell;
@@ -123,6 +124,10 @@ pub struct Options {
     pub update: update::Source,
     /// Start with the standard design (`--standard`, docs/14 §7).
     pub standard: bool,
+    /// Where notifications go (docs/11 §24; tests put a stand-in here).
+    pub notifier: notify::SharedNotifier,
+    /// How often the notification round looks at the nodes.
+    pub notify_interval: Duration,
 }
 
 impl Options {
@@ -143,6 +148,8 @@ impl Options {
             program: None,
             update: update::Source::standard(),
             standard: false,
+            notifier: Arc::new(notify::SystemNotifier),
+            notify_interval: Duration::from_secs(30),
         }
     }
 }
@@ -179,6 +186,8 @@ pub struct App {
     pub renew_errors: sites::RenewErrors,
     /// The design packages, the chosen design and motion (docs/14).
     pub designs: designs::Designs,
+    /// Notifications: switch, what was seen (docs/11 §24).
+    pub notes: notify::Notes,
 }
 
 impl App {
@@ -334,6 +343,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         backup_errors: backup::Errors::default(),
         renew_errors: sites::RenewErrors::default(),
         designs: designs::Designs::load(&options.app_dir, options.standard),
+        notes: notify::Notes::load(&options.app_dir),
         options,
     });
     // The first start makes the start menu entries if one is missing (nothing on the desktop is touched then).
@@ -371,6 +381,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         tokio::spawn(backup::rounds(Arc::clone(&app))),
         tokio::spawn(sites::renew_rounds(Arc::clone(&app))),
         tokio::spawn(design_rounds(Arc::clone(&app))),
+        tokio::spawn(notify::rounds(Arc::clone(&app))),
     ];
     tracing::info!(port = addr.port(), "BridgeControll ready");
     Ok(Running { app, addr, tasks, _lock: lock })
