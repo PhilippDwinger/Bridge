@@ -104,6 +104,40 @@ pub fn assign_reader_ports(config: &mut AppConfig) {
     }
 }
 
+/// Before a node starts: its loopback reader port (BridgeControll's own choice, see [`assign_reader_ports`]) is still
+/// free, or another program took it meanwhile - then the node would never start. Then it gets a free one, saved, and
+/// the changed entry comes back. Not for a node that runs (it holds its port itself) or that does not use the reader.
+pub(crate) async fn free_reader_port(app: &App, entry: &NodeEntry) -> Option<NodeEntry> {
+    let port = entry.reader_port?;
+    let used = entry.public_url.is_some() && entry.reader != bridge_node::ReaderAccess::Off;
+    let state = app.supervisor.status(&entry.id).state;
+    if !used || matches!(state, RunState::Running | RunState::Waiting | RunState::Stopping) || port_free(port, false) {
+        return None;
+    }
+    let mut moved = None;
+    let saved = save(app, |config| {
+        let fresh = free_port(config, FIRST_READER_PORT, false, &[port]);
+        let slot = config.node_mut(&entry.id).ok_or(texts::t("ops.no_node"))?;
+        slot.reader_port = Some(fresh);
+        moved = Some(fresh);
+        Ok(())
+    })
+    .await;
+    match (saved, moved) {
+        (Ok(()), Some(fresh)) => {
+            tracing::warn!(node = %entry.id, taken = port, fresh, "reader port taken by another program - moved");
+            let mut changed = entry.clone();
+            changed.reader_port = Some(fresh);
+            Some(changed)
+        }
+        (Err(error), _) => {
+            tracing::warn!(%error, node = %entry.id, "reader port taken, a new one could not be saved");
+            None
+        }
+        (Ok(()), None) => None,
+    }
+}
+
 /// Writes the join link into the node's folder (owner-only, atomically) - or removes the file without a link.
 pub fn write_join_link(dir: &Path, link: Option<&str>) -> Result<(), String> {
     let path = dir.join(JOIN_LINK_FILE);
@@ -453,7 +487,7 @@ pub async fn create_net(
         }
     }
     let entry = entry_of(app, &entry.id).await.unwrap_or(entry);
-    app.start_node(&entry);
+    app.start_node(&entry).await;
     let mut answer = match wait_ready(&entry).await {
         Ok(()) => {
             // Public from the start: the genesis named the local address, the network learns the public one now.
@@ -702,7 +736,7 @@ pub async fn join(app: &App, request: JoinRequest) -> Result<Value, String> {
         set_login_autostart(app, true)?;
     }
     let entry = entry_of(app, &entry.id).await?;
-    app.start_node(&entry);
+    app.start_node(&entry).await;
     Ok(json!({
         "node": entry.id,
         "public": entry.public_url.as_ref().filter(|_| entry.public_key.is_some()),
@@ -912,7 +946,7 @@ pub async fn settings(app: &App, id: &str, body: &serde_json::Map<String, Value>
     .await?;
     if restart {
         app.supervisor.stop(id).await;
-        app.start_node(&changed);
+        app.start_node(&changed).await;
     }
     Ok(json!({"ok": true, "restarted": restart}))
 }

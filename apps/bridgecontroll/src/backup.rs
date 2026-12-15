@@ -180,6 +180,6 @@ pub async fn restore(app: &App, body: &Map<String, Value>) -> Result<Value, Stri
         Ok(())
     })
     .await?;
-    app.start_node(&entry);
+    app.start_node(&entry).await;
     Ok(json!({"node": entry.id, "net": restored.net.as_str(), "files": restored.files}))
 }

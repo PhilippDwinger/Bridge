@@ -413,7 +413,8 @@ Die Oberfläche für §2–§8 (ADR 0017 Nachtrag 2). Alles läuft über die Kno
   (Tailscale Funnel) dient über seinen **Leser-Port** (Prüfung 9): BridgeControll gibt ihm einen eigenen Port ab 7601
   (`reader_port` in `bridgecontroll.json`, ältere Dateien bekommen ihn beim Start, gespeichert mit der nächsten
   Änderung) und startet ihn mit `--reader-listen 127.0.0.1:<leser-port>`; ohne öffentliche Adresse ist es der
-  normale Port.
+  normale Port. Hat ein anderes Programm den Leser-Port belegt, während der Knoten aus war, bekommt er beim Start einen
+  freien (gespeichert); ein laufender Knoten behält seinen.
 - **Suche** (beim Tippen, `POST /v4/names/search`, höchstens 20): Name, Beschreibung, Schlagworte, Stufe des Inhabers,
   Kategorie. **Sicherer Modus** (Standard an) = sichere Suche des Knotens (keine 18+, keine Inhaber unter Stufe 2).
 - **Auflösen** (`POST /v4/names/resolve` am Leser des eigenen Knotens): Die Antwort wird geprüft wie fremde Daten

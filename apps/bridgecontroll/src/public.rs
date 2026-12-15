@@ -829,7 +829,7 @@ async fn restart(app: &App, before: &NodeEntry, after: &NodeEntry) -> bool {
         return false;
     }
     app.supervisor.stop(&before.id).await;
-    app.start_node(after);
+    app.start_node(after).await;
     true
 }
 

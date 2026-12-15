@@ -203,8 +203,11 @@ impl App {
         self.options.app_dir.join(LOGS_DIR).join(format!("{id}.log"))
     }
 
-    /// Starts a node process (see [`ops::node_args`]); its join link goes into a file in its folder first.
-    pub fn start_node(&self, entry: &NodeEntry) {
+    /// Starts a node process (see [`ops::node_args`]); its join link goes into a file in its folder first. A loopback
+    /// reader port that another program took meanwhile is replaced first ([`ops::free_reader_port`]).
+    pub async fn start_node(&self, entry: &NodeEntry) {
+        let moved = ops::free_reader_port(self, entry).await;
+        let entry = moved.as_ref().unwrap_or(entry);
         if let Err(error) = ops::write_join_link(&self.node_dir(entry), entry.join_link.as_deref()) {
             tracing::warn!(%error, node = %entry.id, "join link file");
         }
@@ -361,11 +364,12 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
     }
     if app.options.start_nodes {
         let config = app.config.lock().await;
-        for entry in config.nodes.iter().filter(|entry| entry.autostart) {
-            app.start_node(entry);
-        }
+        let starting: Vec<NodeEntry> = config.nodes.iter().filter(|entry| entry.autostart).cloned().collect();
         let public = config.nodes.iter().any(|entry| entry.public_key.is_some());
         drop(config);
+        for entry in &starting {
+            app.start_node(entry).await;
+        }
         if public {
             if let Err(error) = public::apply_gate(&app).await {
                 tracing::warn!(%error, "gate");

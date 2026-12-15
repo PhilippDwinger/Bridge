@@ -99,8 +99,6 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | Betrieb | Oracle-Dauer-Knoten, Konsole `bridge` | geplant | – | – | T48/P10 | alles |
 
 ## Bekannte Fehler und Testlücken
-- **Reader-Port belegt** (bc `config.rs`, `reader_port` wird einmal vergeben): belegt ein fremdes Programm ihn, startet
-  der Knoten nie, BridgeControll vergibt keinen neuen.
 - `phase4_attacks::manifests_types_signatures_hosts_and_rollback` lokal unter Windows rot (os error 10053), CI grün.
 - UI-Rauchtest (`smoke.py`) läuft nur unter Linux (Fake-Tailscale ist ein sh-Skript).
 - Dünn getestet (je 1 e2e-Test): App-Server-Code, Föderation, Owner-Backup, Records, Zustimmung je Website.

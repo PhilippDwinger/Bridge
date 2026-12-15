@@ -112,7 +112,7 @@ pub async fn set(app: &App, id: &str, body: &Map<String, Value>) -> Result<Value
     let restart = running && entry.storage_gib != Some(gib);
     if restart {
         app.supervisor.stop(id).await;
-        app.start_node(&changed);
+        app.start_node(&changed).await;
     }
     Ok(json!({"ok": true, "gib": gib, "restarted": restart}))
 }

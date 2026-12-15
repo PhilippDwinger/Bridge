@@ -17,6 +17,7 @@ mod notify;
 mod plugins;
 mod public;
 mod public_auto;
+mod reader_port;
 mod security;
 mod sites;
 mod startmenu;

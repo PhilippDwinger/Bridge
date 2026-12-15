@@ -175,7 +175,7 @@ async fn node_action(app: &App, id: &str, action: &str, body: &Map<String, Value
             let entry = app.config.lock().await.node(id).cloned();
             match entry {
                 Some(entry) => {
-                    app.start_node(&entry);
+                    app.start_node(&entry).await;
                     Answer::json(200, &json!({"ok": true}))
                 }
                 None => Answer::error(404, texts::t("api.no_node")),
