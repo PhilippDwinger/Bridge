@@ -86,7 +86,7 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | BC | Knoten verwalten (Start/Stop, Watchdog, Log, Einstellungen) | getestet | bc `supervisor.rs`, `ops.rs` | bc-t `control`, `supervision` | P3 | – |
 | BC | Owner-Dashboard (Mitglieder, Siegel, Log-Alarm, „Was kann mein Netz?“) | fertig | bc `ops.rs`, `ui/app.js` | bc-t `control`, `smoke.py` | P3/P7 | Mitglieds-Dashboard: eigene Stufe + „Your websites“ (T47 Z2a), „Hosting requests“ in jedem Dashboard (Z2b-1), Hosts/Adresse/„Public“ für Mitglieds-Websites (Z2b-2); Mitglieder heißen nach Siegel-Karte bzw. „Operator of <Knoten>“, Betreiber-Schlüssel stehen in der Liste (Z2d) |
 | BC | Bridge-Browser | fertig | bc `browser.rs` | bc-t `browser`, `security` | P4 | – (Login s. o.) |
-| BC | Selbst-Update | halb | bc `update.rs`, bin `release.rs`, `release.yml` | bc-t `update`, bin `tests/release.rs` | P8.4 | **inaktiv**: `RELEASE_KEYS` leer (T48) |
+| BC | Selbst-Update | fertig | bc `update.rs`, bin `release.rs`, `release.yml` | bc-t `update`, bin `tests/release.rs` | P8.4 | Schlüssel eingetragen (15.12., 0.2.0); aktiv, sobald `releases/bridgecontroll.json` für `bc-v0.2.0` unterschrieben ist; 0.2.0 einmal von Hand installieren |
 | BC | Owner-Backup, Netz wiederherstellen | fertig | bc `backup.rs`, bin `backup.rs` | bc-t `backup`, e2e `phase8_backup`, net-t `net_backup` | P8.5 | Knoten anderer PCs halten ein neues Backup erst nach Zustimmung (T47 Z2b-1); „auf n Hosts“ zählt die genannten |
 | BC | Installieren, Startmenü, Autostart | fertig | bc `startmenu.rs`, `autostart.rs` | bc-t `startmenu` | P8 | – |
 | BC | Alles Sichtbare Englisch, Text-Katalog | fertig | `texts/en.json` (bc, node, gate), core `text.rs` | Katalog-Tests je Programm | T40–44 | „Gerät 1“ (s. o.) |

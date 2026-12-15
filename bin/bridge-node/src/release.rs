@@ -20,8 +20,8 @@ use bridge_transport::download::{self, HostRule};
 use rand_core::OsRng;
 
 /// Paddy's public release keys (Base64url, 32 bytes) - BridgeControll trusts only announcements signed by one of them.
-/// Empty: self-update is off.
-pub const RELEASE_KEYS: &[&str] = &[];
+/// Empty: self-update is off. The first key: made by Paddy on 15.12.2026 (docs/12 §6).
+pub const RELEASE_KEYS: &[&str] = &["SPVg1BK8L-_Kwb6uLSEr72AkMzHaikIUH2X0eyTcfm4"];
 /// The files of a release lie below `<RELEASE_BASE><tag>/`.
 pub const RELEASE_BASE: &str = "https://github.com/PhilippDwinger/Bridge/releases/download/";
 /// Tags of BridgeControll releases: `bc-v<version>`.

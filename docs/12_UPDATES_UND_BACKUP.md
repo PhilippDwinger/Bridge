@@ -68,9 +68,10 @@ gescheitert; der nächste Durchlauf versucht es wieder.
 Werkzeug ist `bridge-node.exe` (ein Konsolen-Programm – BridgeControll selbst hat unter Windows kein Konsolenfenster);
 es liegt in jedem Release als `bridge-node-windows-x86_64.exe` und in den CI-Artifacts.
 1. **Einmalig**: `bridge-node.exe release keygen --out C:\Users\phili\BridgeRelease\release-key.txt` – zeigt den
-   öffentlichen Schlüssel; Claude trägt ihn in `RELEASE_KEYS` ein. Die Datei auf einen USB-Stick sichern.
-2. Claude erhöht die Version (`Cargo.toml`, `[workspace.package] version`) und committet; Paddy pusht und setzt den
-   Tag: `git tag bc-v0.2.0` und `git push origin bc-v0.2.0`.
+   öffentlichen Schlüssel; Claude trägt ihn in `RELEASE_KEYS` ein. Die Datei sichern (USB-Stick, externe Platte oder
+   ausgedruckt auf Papier bei den 24 Wörtern; kein Foto, keine Cloud). **Erledigt 15.12.2026** (erster Schlüssel).
+2. Claude erhöht die Version (`Cargo.toml`, `[workspace.package] version`), committet, pusht und setzt den Tag
+   (`git tag bc-v0.2.0`, `git push origin bc-v0.2.0`) – seit 08.12. pusht Claude selbst (CLAUDE.md).
 3. Der CI-Workflow `release.yml` (bei Tags `bc-v*`) prüft „Tag = Version in Cargo.toml“, legt das GitHub-Release
    `bc-v0.2.0` an und lädt `bridgecontroll-windows-x86_64.exe`, `bridgecontroll-linux-x86_64` und die beiden
    `bridge-node-…` hinein.

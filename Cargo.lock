@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-ai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bridge-core",
  "bridge-plugin-api",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bip39",
@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-design"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bridge-core",
  "serde_json",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-gate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-guard"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bridge-core",
  "bridge-store",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-net"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bridge-core",
  "bridge-guard",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-node"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bridge-core",
  "bridge-guard",
@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-node-bin"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bridge-ai",
  "bridge-core",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-oskey"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows-sys 0.61.2",
  "zeroize",
@@ -268,14 +268,14 @@ dependencies = [
 
 [[package]]
 name = "bridge-plugin-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bridge-core",
 ]
 
 [[package]]
 name = "bridge-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bridge-core",
  "bridge-transport",
@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bridge-core",
  "rusqlite",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-tests"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bridge-core",
  "bridge-guard",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-transport"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bridge-core",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "thiserror",
  "wasmi",
@@ -351,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "bridgecontroll"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bridge-core",
