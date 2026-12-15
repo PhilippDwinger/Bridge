@@ -1138,3 +1138,41 @@ Paddy (15.12.): Wer eine Website öffentlich aufruft, sieht nur die Melde-Mail, 
   - Angriff: Melde-Modus zusammen mit `via`, das Fenster nimmt die Seite nicht an.
   - An L: erst Anmelden, dann der Dialog; die zweite Meldung zeigt „schon gemeldet“.
 - Text-Katalog vollständig; Paddy-Test.
+
+## 26. Tray-Symbol (15.12.2026, ADR 0043)
+Paddy (08.12., docs/14 §7 Nr. 7): ein Symbol unten rechts mit „Open BridgeControll“, „Standard design“, „Quit“.
+
+### 26.1 Verhalten
+- Unter Windows zeigt BridgeControll beim Start ein Symbol im Infobereich (Bridge-Zeichen, Tooltip
+  „BridgeControll“). Linker Klick: wie „Open BridgeControll“. Rechter Klick: das Menü.
+  - **Open BridgeControll**: öffnet das Dashboard im Browser, angemeldet (neuer Anmelde-Link wie beim zweiten Start).
+  - **Standard design**: zurück auf das Standard-Design (Grund „Menü“, wie das Startmenü „BridgeControll (standard
+    design)“), dann wie „Open“.
+  - **Quit**: beendet BridgeControll wie „Quit“ auf der Startseite (Knoten werden sauber gestoppt). Das Symbol
+    verschwindet sofort.
+- Texte aus dem Katalog (`tray.*`), nicht aus dem Design – das Symbol gehört zum System.
+
+### 26.2 Umsetzung
+- Ein versteckter Prozess von Windows PowerShell 5.1 (`-Sta`, ohne Fenster) zeigt das Symbol
+  (`System.Windows.Forms.NotifyIcon`, `ContextMenuStrip`). Das Skript ist fest; Symbol-Pfad und Texte sind maskierte
+  Strings.
+- Ein Klick schreibt genau ein Wort als Zeile auf die Standardausgabe: `open`, `standard` oder `quit`. BridgeControll
+  liest die Leitung und tut das Passende. Andere Zeilen werden übergangen; eine Zeile hat höchstens 64 Byte (längere
+  werden verworfen). „Open“ und „Standard design“ höchstens einmal je 2 Sekunden.
+- Das Skript prüft alle 500 ms, ob seine Eingabe-Leitung zu ist (BridgeControll beendet oder abgestürzt). Dann nimmt es
+  das Symbol weg und endet.
+- Endet der Prozess von selbst, startet BridgeControll ihn nach 30 s neu, höchstens 5 Mal je Programmstart.
+- Ohne die Symbol-Datei (`bridgecontroll4.ico` im Datenordner, wie beim Startmenü) nimmt das Skript das Standard-Programmsymbol von
+  Windows.
+
+### 26.3 Grenzen
+- Nur Windows. Unter Linux und macOS gibt es kein Symbol.
+- Kein Schalter zum Abschalten (später, falls gewünscht).
+
+### 26.4 Abnahme
+- U: Das Skript enthält nur maskierte Texte, PowerShell liest es fehlerfrei. Zeilen: die drei Befehle, Fremdes und zu
+  lange Zeilen werden übergangen, „Open“ ist gebremst.
+- bc-t: ein nachgebildetes Symbol meldet `open` (Anmelde-Link geht auf), `standard` (Design ist danach Standard),
+  `quit` (BridgeControll endet).
+- Von Hand (Test mit `#[ignore]`): Das echte Symbol erscheint, und es verschwindet, wenn die Eingabe zugeht.
+

@@ -417,7 +417,7 @@ Mehrere unabhängige Wege; kein Design kann sie blockieren (Z6):
 | 4 | **Konsole `bridge design reset`** | Phase 10 | sobald die Konsole `bridge` existiert |
 | 5 | **„Keep this design?“** | Etappe 2 | nach jedem Wechsel auf ein anderes Design als Standard und nach jedem Import: 15 s Countdown in der System-Schicht, „Keep“ oder „Go back“; ohne „Keep“ zurück zum vorigen Design (wie bei der Windows-Bildschirmauflösung). **Der Server zählt mit**: ohne „Keep“ bis Ablauf + 5 s schaltet er selbst zurück – auch wenn die Seite kaputt, versteckt oder geschlossen ist; ein Neustart während des Countdowns startet mit dem vorigen Design. Zurück zu Standard braucht keinen Countdown |
 | 6 | **Automatisch** | Etappe 2 | Paket lädt nicht, ist kaputt, Prüfung schlägt beim Laden fehl, falsche Schnittstellen-Version, Sichtbarkeits-Prüfung schlägt fehl → Standard + Hinweis (mit Grund) |
-| 7 | **Tray-Symbol** „Standard design“ | Etappe 8 | Paddy 08.12.: „beides“ – Symbol unten rechts mit „Open BridgeControll“, „Standard design“, „Quit“. Gehört zum System (kein Design) |
+| 7 | **Tray-Symbol** „Standard design“ | Etappe 8 (gebaut 15.12., docs/11 §26, ADR 0043) | Paddy 08.12.: „beides“ – Symbol unten rechts mit „Open BridgeControll“, „Standard design“, „Quit“. Gehört zum System (kein Design) |
 
 ## 8. Import, Export, selber machen
 ### 8.1 Import

@@ -24,6 +24,7 @@ mod startmenu;
 mod storage;
 mod supervision;
 mod templates;
+mod tray;
 mod update;
 
 /// A file in `tests/` that is not listed above would never be compiled or run - this test names it.

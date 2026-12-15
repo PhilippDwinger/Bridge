@@ -91,7 +91,8 @@ net-t = `crates/bridge-net/tests`, U = Unit-Tests im Modul. **Teil**: P = Phase 
 | BC | Installieren, Startmenü, Autostart | fertig | bc `startmenu.rs`, `autostart.rs` | bc-t `startmenu` | P8 | – |
 | BC | Alles Sichtbare Englisch, Text-Katalog | fertig | `texts/en.json` (bc, node, gate), core `text.rs` | Katalog-Tests je Programm | T40–44 | „Gerät 1“ (s. o.) |
 | BC | Windows-Benachrichtigungen (Knoten aus, Meldung, Mithost-Anfrage, Log-Alarm) | fertig | bc `notify.rs`, `powershell.rs`, Einstellungen „Notifications“ | bc-t `notify`, U (von Hand: `real_notification_arrives`) | P8.6 | Linux/macOS keine; Ausfall von Knoten anderer PCs wird nicht gemeldet |
-| BC | Tray-Symbol / Tauri-Hülle | geplant | – | – | T46 E8 | alles |
+| BC | Tray-Symbol unten rechts: „Open BridgeControll“, „Standard design“, „Quit“ (Windows, versteckte PowerShell, Klicks nur über die Ausgabe-Leitung; ADR 0043) | fertig | `tray.rs` | bc-t `tray`, U `tray` (+ echtes Symbol von Hand) | 11 §26 | Paddy-Test (PLAN_TEIL47); Linux/macOS ohne Symbol |
+| BC | Tauri-Hülle | geplant | – | – | T46 E8 | alles |
 | Design | Design-Pakete: Fundament, Standard, System-Schicht | fertig | `bridge-design`, bc `designs.rs`, `ui/system.*` | bc-t `designs`, U | T46 E2 | – |
 | Design | Bridge Signature | halb | `apps/bridgecontroll/designs/signature` | bc-t `designs` | T46 E5 | Teil 2 (Icons, Logos, Illustrationen) braucht Etappe 3 |
 | Design | Grove-Familie (9 Stile) | getestet | `apps/bridgecontroll/designs/grove*` | bc-t `designs` | T46 E6 | – |

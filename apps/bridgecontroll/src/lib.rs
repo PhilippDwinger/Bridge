@@ -40,6 +40,7 @@ pub mod storage;
 pub mod supervisor;
 pub mod templates;
 pub mod texts;
+pub mod tray;
 pub mod update;
 pub mod wizard;
 
@@ -128,6 +129,10 @@ pub struct Options {
     pub notifier: notify::SharedNotifier,
     /// How often the notification round looks at the nodes.
     pub notify_interval: Duration,
+    /// The tray icon (docs/11 §26; `None`: none - the program sets it on Windows, tests put a stand-in here).
+    pub tray: Option<tray::SharedTray>,
+    /// After this long a tray icon process that ended by itself is started again.
+    pub tray_restart: Duration,
 }
 
 impl Options {
@@ -150,6 +155,8 @@ impl Options {
             standard: false,
             notifier: Arc::new(notify::SystemNotifier),
             notify_interval: Duration::from_secs(30),
+            tray: None,
+            tray_restart: Duration::from_secs(30),
         }
     }
 }
@@ -191,6 +198,12 @@ pub struct App {
 }
 
 impl App {
+    /// Ends the app as "Quit" on the start page does (the main loop stops the nodes cleanly).
+    pub fn request_quit(&self) {
+        self.quit.notify_waiters();
+        self.quit.notify_one();
+    }
+
     /// The data folder of a node.
     #[must_use]
     pub fn node_dir(&self, entry: &NodeEntry) -> PathBuf {
@@ -386,6 +399,7 @@ pub async fn start_locked(options: Options, lock: InstanceLock) -> Result<Runnin
         tokio::spawn(sites::renew_rounds(Arc::clone(&app))),
         tokio::spawn(design_rounds(Arc::clone(&app))),
         tokio::spawn(notify::rounds(Arc::clone(&app))),
+        tokio::spawn(tray::run(Arc::clone(&app))),
     ];
     tracing::info!(port = addr.port(), "BridgeControll ready");
     Ok(Running { app, addr, tasks, _lock: lock })

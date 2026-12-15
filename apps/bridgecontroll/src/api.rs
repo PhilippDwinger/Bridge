@@ -113,8 +113,7 @@ pub async fn route(app: &App, call: &Call<'_>) -> Answer {
             None => Answer::error(400, texts::t("api.on_missing")),
         },
         ["quit"] => {
-            app.quit.notify_waiters();
-            app.quit.notify_one();
+            app.request_quit();
             Answer::json(200, &json!({"ok": true}))
         }
         _ => Answer::error(404, texts::t("common.not_found")),

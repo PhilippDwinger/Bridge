@@ -181,6 +181,9 @@ async fn app(args: &[String]) -> ExitCode {
     options.custom_app_dir = custom;
     options.menu_dir = bridgecontroll::startmenu::system_dir();
     options.standard = parsed.standard;
+    if cfg!(windows) {
+        options.tray = Some(std::sync::Arc::new(bridgecontroll::tray::SystemTray));
+    }
     let running = match bridgecontroll::start_locked(options, lock).await {
         Ok(running) => running,
         Err(message) => {
