@@ -100,9 +100,14 @@ async fn only_a_newer_version_paddy_signed_is_taken() -> TestResult {
     assert_eq!((status, state["enabled"].clone(), state["available"].clone()), (200, json!(true), Value::Null));
     assert_eq!(state["auto"], json!(true), "automatic by default");
 
-    // Nothing announced yet; then an older version; then one signed by another key; then a file outside the place.
+    // Nothing announced yet (404: no update published - not an error); then an older version; then one signed by
+    // another key; then a file outside the place.
     let (status, answer) = app.post("/api/update/check", &json!({})).await?;
-    assert_eq!(status, 400, "{answer}");
+    assert_eq!(
+        (status, answer["available"].clone(), answer["error"].clone()),
+        (200, Value::Null, Value::Null),
+        "{answer}"
+    );
     let new_file = b"new program".to_vec();
     let hash = sha256(&new_file);
     server.put("/files/new", new_file.clone());

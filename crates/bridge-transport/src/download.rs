@@ -76,6 +76,13 @@ async fn start(url: &str, rule: &HostRule, timeout: Duration, max_bytes: u64) ->
     Ok(response)
 }
 
+/// Whether `error` (of [`fetch`] or [`download_to`]) is the host's answer "not there" (`404`) - the host was reached and
+/// has no such file, unlike a connection that failed.
+#[must_use]
+pub fn is_not_found(error: &TransportError) -> bool {
+    matches!(error, TransportError::Connection(message) if message == "HTTP 404")
+}
+
 /// GETs `url` (at most `max_bytes`, answer `200` only) and returns the body.
 pub async fn fetch(url: &str, rule: &HostRule, max_bytes: usize, timeout: Duration) -> TransportResult<Vec<u8>> {
     let mut response = start(url, rule, timeout, max_bytes as u64).await?;
@@ -201,6 +208,13 @@ mod tests {
         }
         let strict = HostRule { hosts: vec!["127.0.0.1".into()], allow_http: false };
         assert!(matches!(fetch(&format!("{base}/file"), &strict, 100, wait).await, Err(TransportError::Refused(_))));
+        // "Not there" is told apart from failures: only a real 404 of an allowed host.
+        let missing = fetch(&format!("{base}/missing"), &local(), 100, wait).await;
+        assert!(missing.as_ref().is_err_and(is_not_found), "{missing:?}");
+        let refused = fetch(&format!("{base}/missing"), &strict, 100, wait).await;
+        assert!(refused.as_ref().is_err_and(|error| !is_not_found(error)), "a host outside the rule is no 404");
+        assert!(!is_not_found(&TransportError::Connection("HTTP 500".into())));
+        assert!(!is_not_found(&TransportError::TooLarge));
         assert!(matches!(fetch(&format!("{base}/file"), &local(), 5, wait).await, Err(TransportError::TooLarge)));
         assert_eq!(
             fetch(&format!("{base}/file"), &local(), 11, wait).await.map_err(|e| e.to_string())?,

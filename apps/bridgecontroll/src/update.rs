@@ -263,9 +263,13 @@ async fn latest(source: &Source) -> Result<Option<Release>, String> {
         return Err(texts::t("update.no_key").into());
     }
     let platform = platform().ok_or(texts::t("update.no_platform"))?;
-    let bytes = download::fetch(&source.announcement, &source.rule, MAX_ANNOUNCEMENT_BYTES, ANNOUNCEMENT_TIMEOUT)
-        .await
-        .map_err(|e| texts::fill("update.announcement_unreachable", &[("error", &e.to_string())]))?;
+    let bytes =
+        match download::fetch(&source.announcement, &source.rule, MAX_ANNOUNCEMENT_BYTES, ANNOUNCEMENT_TIMEOUT).await {
+            Ok(bytes) => bytes,
+            // GitHub was reached and has no signed announcement yet: nothing newer is published - no error (docs/12 §9).
+            Err(error) if download::is_not_found(&error) => return Ok(None),
+            Err(error) => return Err(texts::fill("update.announcement_unreachable", &[("error", &error.to_string())])),
+        };
     let (release, _) = verify_announcement(&bytes, &source.keys, now_ms())
         .map_err(|e| texts::fill("update.announcement_refused", &[("error", &e.to_string())]))?;
     if release.version <= own_version() {

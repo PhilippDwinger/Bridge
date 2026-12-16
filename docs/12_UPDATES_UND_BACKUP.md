@@ -107,6 +107,9 @@ es liegt in jedem Release als `bridge-node-windows-x86_64.exe` und in den CI-Art
 - BridgeControll (Linux, echtes Programm in einem Testordner, Update-Server lokal): Update gefunden, geladen, Programm
   ersetzt, neue Version läuft; kaputtes Update → zurück auf die alte Version, Vermerk; falsche Unterschrift, falscher
   Hash, ältere Version → nichts passiert. Die Test-Schalter (Adresse, Schlüssel) gibt es nur in Debug-Builds.
+  Antwortet GitHub auf die Ankündigung mit `404` (noch keine unterschriebene Datei veröffentlicht), ist das **kein
+  Fehler**, sondern „nichts Neueres da“ („up to date“); andere Fehler (keine Verbindung, falsche Unterschrift) bleiben
+  Fehler (16.12., Paddys Test: „Update announcement not reachable: HTTP 404“).
 - `release keygen` / `sign` / `verify` mit einem lokalen Release (nur die vorhandenen Plattformen, Hash dessen, was
   wirklich geladen wurde, falscher Schlüssel, falscher Tag).
 - UI-Rauchtest Bilder 38–39 (Update da, Dialog) mit einer lokalen, echt unterschriebenen Ankündigung.
