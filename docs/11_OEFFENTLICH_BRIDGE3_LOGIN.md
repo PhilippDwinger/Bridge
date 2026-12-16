@@ -1239,7 +1239,8 @@ Die Datei (unter Windows im DPAPI-Umschlag) enthält dann statt des Admin-Schlü
 | `POST /api/nodes/<id>/pin-remove` `{"pin"}` | entfernt die PIN (gefährlich: Bestätigung der System-Schicht) |
 | `POST /api/nodes/<id>/pin-forgot` `{"words","pin"}` | neue PIN mit den 24 Wörtern (gefährlich) |
 | `POST /api/pin/minutes` `{"minutes"}` | Wartezeit |
-- Im Owner-Dashboard: `pin: {set, unlocked, until, minutes, choices, wait}` (`until`, `wait` in ms ab jetzt). Oberfläche: Karte „Bridge PIN“ (Set PIN, Change,
+- Im Owner-Dashboard: `pin: {set, unlocked, until, minutes, choices, wait}` (`until` in ganzen Minuten, `wait` in
+  Sekunden auf 5 aufgerundet – grob, damit die Oberfläche nicht bei jeder Abfrage neu zeichnet). Oberfläche: Karte „Bridge PIN“ (Set PIN, Change,
   Remove, Forgot PIN, Lock after), Anzeige „Locked“ / „Unlocked – locks in … min“ mit „Lock now“. Jede Eingabe von PIN
   und 24 Wörtern geschieht in der System-Schicht.
 - **Kommandozeile**: Ist der Schlüssel gesperrt, fragt `bridge-node` nach „Bridge PIN“ (wie bei `net rescue`: unter

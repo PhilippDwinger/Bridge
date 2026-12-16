@@ -238,9 +238,11 @@ fn levels(computers: usize) -> Value {
 /// The files part of a dashboard: rows, levels, computers.
 pub async fn view(app: &App, entry: &NodeEntry) -> Value {
     let rows = rows(app, entry).await;
-    let computers = match state_of(app, entry).await {
-        Ok((_, state)) => computers(&holders(&state, now_ms())),
-        Err(_) => 0,
+    // Counted under the read lock (this runs on every dashboard poll - no copy of the whole state).
+    let computers = {
+        let cache = app.poller.cache(&entry.id);
+        let cache = cache.read().await;
+        cache.net.as_ref().map_or(0, |view| computers(&holders(&view.state, now_ms())))
     };
     let files: Vec<Value> = rows.iter().map(|row| row.to_value(app.files.error(&row.id).as_ref())).collect();
     json!({"files": files, "levels": levels(computers), "computers": computers, "max_bytes": MAX_FILE_BYTES})

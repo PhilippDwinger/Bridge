@@ -59,6 +59,11 @@ async fn the_admin_key_is_locked_with_a_bridge_pin() -> TestResult {
     assert!(answer["error"].as_str().is_some_and(|text| !text.contains("[[")), "no marker in the text: {answer}");
     let (status, _) = app.post(&format!("{base}/backup"), &json!({})).await?;
     assert_eq!(status, 423);
+    // Reading: the dashboard and the websites list need no key; the reports do (the screens offer "Unlock").
+    let (status, _) = app.get(&format!("{base}/net-sites")).await?;
+    assert_eq!(status, 200);
+    let (status, answer) = app.get(&format!("{base}/reports")).await?;
+    assert!(status == 423 && answer["pin"] == json!(owner), "{status} {answer}");
     let (_, dash) = app.get(&format!("{base}/dashboard")).await?;
     assert_eq!(dash["backup"]["error"], json!("Waiting for your Bridge PIN."), "{}", dash["backup"]);
 
@@ -121,7 +126,7 @@ async fn the_admin_key_is_locked_with_a_bridge_pin() -> TestResult {
     assert_eq!(status, 400, "{answer}");
     assert!(answer["error"].as_str().is_some_and(|text| text.contains("Wait")), "{answer}");
     let wait = pin_state(&app, &owner).await?["wait"].as_u64().ok_or("no wait")?;
-    assert!(wait > 20_000 && wait <= 30_000, "{wait}");
+    assert!((20..=30).contains(&wait) && wait % 5 == 0, "seconds, in steps of 5: {wait}");
     assert_eq!(invite(&app, &owner).await?.0, 423, "still locked");
 
     // Not an owner node, not a node: refused.

@@ -71,7 +71,11 @@ pub const MAX_SITES_SCANNED: usize = 5_000;
 /// finds name, description, tags, owner ID and owner name; `public=1` only those visitors from the Internet may see.
 /// `next`: where the next page starts (`null`: no more).
 pub async fn net_sites(app: &App, id: &str, query: &str) -> Result<Value, String> {
-    let (entry, _) = owner_of(app, id).await?;
+    // Only reads the log: no admin key needed (it may be locked with the Bridge PIN).
+    let entry = entry_of(app, id).await?;
+    if entry.role != NodeRole::Owner {
+        return Err(texts::t("ops.owner_only").into());
+    }
     let search = query_value(query, "q").trim().to_lowercase();
     let after = query_value(query, "after");
     if !after.is_empty() {

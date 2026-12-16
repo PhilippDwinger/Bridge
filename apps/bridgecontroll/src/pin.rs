@@ -180,18 +180,21 @@ impl Pins {
         Ok(())
     }
 
-    /// The PIN state of owner node `id` (data folder `dir`) for the dashboard.
+    /// The PIN state of owner node `id` (data folder `dir`) for the dashboard: `until` in whole minutes, `wait` in
+    /// seconds rounded up to 5 - coarse on purpose, so the screens (which draw anew when the data changes) do not
+    /// redraw the dashboard on every poll.
     #[must_use]
     pub fn view(&self, id: &str, dir: &Path) -> Value {
         let now = Instant::now();
-        let ms = |duration: Duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+        let minutes = |duration: Duration| duration.as_secs().div_ceil(60);
+        let seconds = |duration: Duration| duration.as_secs().div_ceil(5).max(1) * 5;
         json!({
             "set": admin_pin::is_locked(dir),
             "unlocked": self.until(id).is_some(),
-            "until": self.until(id).map(|until| ms(until.saturating_duration_since(now))),
+            "until": self.until(id).map(|until| minutes(until.saturating_duration_since(now))),
             "minutes": self.minutes(),
             "choices": MINUTES,
-            "wait": self.wait_left(id, now).map(ms),
+            "wait": self.wait_left(id, now).map(seconds),
         })
     }
 }

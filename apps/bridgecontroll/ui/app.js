@@ -237,6 +237,7 @@
     if (!response.ok) {
       const error = new Error(data.error || t('common.error_status', { status: response.status }));
       error.field = typeof data.field === 'string' ? data.field : null;
+      error.pin = response.status === 423 && typeof data.pin === 'string' ? data.pin : null;
       throw error;
     }
     return data;
@@ -1451,7 +1452,7 @@
     try {
       reportState.data = await api('GET', '/api/nodes/' + id + '/reports?status=' + reportState.status);
     } catch (error) {
-      reportState.data = { status: reportState.status, reports: [], error: error.message };
+      reportState.data = { status: reportState.status, reports: [], error: error.message, pin: error.pin || null };
     }
   }
 
@@ -2471,9 +2472,9 @@
     const state = !p.set ? pill('warn', t('pin.none')) : p.unlocked ? pill('ok', t('pin.unlocked')) : pill('neutral', t('pin.locked_pill'));
     const lines = [];
     if (!p.set) lines.push(h('p', { class: 'bc-muted bc-p0', text: t('pin.none_text') }));
-    else if (p.unlocked) lines.push(h('p', { class: 'bc-muted bc-p0', text: t('pin.unlocked_text', { minutes: Math.max(1, Math.ceil((p.until || 0) / 60000)) }) }));
+    else if (p.unlocked) lines.push(h('p', { class: 'bc-muted bc-p0', text: t('pin.unlocked_text', { minutes: Math.max(1, p.until || 0) }) }));
     else lines.push(h('p', { class: 'bc-muted bc-p0', text: t('pin.locked_text') }));
-    if (p.wait) lines.push(h('p', { class: 'bc-muted bc-p0', text: t('pin.wait_text', { seconds: Math.ceil(p.wait / 1000) }) }));
+    if (p.wait) lines.push(h('p', { class: 'bc-muted bc-p0', text: t('pin.wait_text', { seconds: p.wait }) }));
     const actions = !p.set ? [button(t('pin.set'), 'secondary', setPin)]
       : [p.unlocked ? button(t('pin.lock_now'), 'secondary', lockNow) : button(t('pin.unlock'), 'primary', unlockNow),
         button(t('pin.change'), 'ghost', setPin), button(t('pin.forgot'), 'ghost', forgotPin), button(t('pin.remove'), 'ghost', removePin)];
@@ -3077,7 +3078,12 @@
           refresh();
         } }), h('span', { text: label }))));
     const rows = [];
-    if (r.error) rows.push(h('div', { class: 'b-banner b-banner--warn', role: 'status' }, icon('warn'), h('span', { class: 'b-banner__text', text: t('reports.failed', { error: r.error }) })));
+    // Reading the reports needs the admin key: locked with the Bridge PIN, an "Unlock" instead of an error.
+    if (r.error && r.pin) {
+      rows.push(h('div', { class: 'b-banner b-banner--info', role: 'status' }, icon('info'), h('span', { class: 'b-banner__text', text: t('reports.locked') }),
+        h('button', { class: 'b-btn b-btn--secondary b-btn--sm', type: 'button', text: t('pin.unlock'),
+          onclick: () => pinPrompt(r.pin).then((ok) => { if (ok) { reportState.at = 0; refresh(); } }) })));
+    } else if (r.error) rows.push(h('div', { class: 'b-banner b-banner--warn', role: 'status' }, icon('warn'), h('span', { class: 'b-banner__text', text: t('reports.failed', { error: r.error }) })));
     const operatorId = data.operator ? data.operator.id : null;
     for (const report of r.reports) rows.push(reportRow(ownerId, report, operatorId));
     if (!r.error && !r.reports.length) {

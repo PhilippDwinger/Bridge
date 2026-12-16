@@ -974,6 +974,7 @@
   "reports.label_text_app": "The admins mark the name and its app as 18+ (one year, entry in the log). In a network without 18+ the name no longer resolves and no node delivers the app.",
   "reports.label_title": "Mark {target} as 18+?",
   "reports.lead": "Members report names and apps of your network. A report sets off nothing by itself – you decide and act (mark, ban, revoke; everything is in the transparency log).",
+  "reports.locked": "The reports are locked with your Bridge PIN - unlock to read them.",
   "reports.marked_done": "Marked as done",
   "reports.no_id": "no report ID",
   "reports.no_text": "(no text)",
